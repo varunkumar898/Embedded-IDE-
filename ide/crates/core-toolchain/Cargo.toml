@@ -1,0 +1,12 @@
+[package]
+name = "core-toolchain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+which = "7.0"
+regex = { workspace = true }
+semver = "1.0"

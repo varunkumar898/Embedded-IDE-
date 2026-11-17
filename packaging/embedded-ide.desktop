@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Embedded IDE
+GenericName=Cross-Platform Embedded Systems IDE
+Comment=Professional Rust-powered IDE for STM32, NXP, ESP32, RP2040, and Nordic Microcontrollers
+Exec=embedded-ide-app %F
+Icon=embedded-ide
+Terminal=false
+Type=Application
+Categories=Development;IDE;Debugger;Electronics;Engineering;
+MimeType=application/x-elf;application/x-uf2;application/x-svd;text/x-csrc;text/x-c++src;text/x-rust;
+Keywords=embedded;stm32;esp32;nxp;cortex-m;riscv;debugger;ghidra;disassembly;
+StartupNotify=true

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Embedded IDE AppImage Entrypoint
+SELF=$(readlink -f "$0")
+HERE=${SELF%/*}
+
+export PATH="${HERE}/usr/bin:${PATH}"
+export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH}"
+export XDG_DATA_DIRS="${HERE}/usr/share:${XDG_DATA_DIRS}"
+
+# Check for udev rules presence for ST-LINK / CMSIS-DAP access
+if [ ! -f /etc/udev/rules.d/60-embedded-ide-probes.rules ] && [ -w /etc/udev/rules.d ]; then
+    echo "Notice: Installing probe udev rules to /etc/udev/rules.d/60-embedded-ide-probes.rules..."
+    cp "${HERE}/usr/share/udev/60-embedded-ide-probes.rules" /etc/udev/rules.d/ 2>/dev/null || true
+fi
+
+exec "${HERE}/usr/bin/embedded-ide-app" "$@"

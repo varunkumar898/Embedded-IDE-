@@ -1,0 +1,12 @@
+[package]
+name = "core-flash"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+core-transport = { path = "../core-transport" }
+core-device-db = { path = "../core-device-db" }

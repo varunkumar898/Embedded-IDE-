@@ -1,0 +1,26 @@
+[package]
+name = "embedded-ide-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+egui = { version = "0.31.1", features = ["default_fonts"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+camino = { workspace = true }
+core-project = { path = "../core-project" }
+core-toolchain = { path = "../core-toolchain" }
+core-build = { path = "../core-build" }
+core-device-db = { path = "../core-device-db" }
+core-transport = { path = "../core-transport" }
+core-debug = { path = "../core-debug" }
+core-serial = { path = "../core-serial" }
+core-disasm = { path = "../core-disasm" }
+core-re = { path = "../core-re" }
+core-flash = { path = "../core-flash" }
+core-lsp = { path = "../core-lsp" }

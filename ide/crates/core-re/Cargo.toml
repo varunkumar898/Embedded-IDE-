@@ -1,0 +1,11 @@
+[package]
+name = "core-re"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror = { workspace = true }
+serde = { workspace = true }
+core-device-db = { path = "../core-device-db" }
+core-disasm = { path = "../core-disasm" }
