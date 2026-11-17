@@ -33,44 +33,38 @@ impl ReverseEngineeringView {
         ui.vertical(|ui| {
             // Top Workspace Header
             ui.horizontal(|ui| {
-                ui.heading("🔍 Ghidra-Style Reverse-Engineering Workspace");
-                ui.separator();
-                ui.colored_label(
-                    Color32::from_rgb(100, 200, 255),
-                    format!("Engine: {}", state.analysis_engine),
-                );
-                ui.separator();
+                ui.colored_label(crate::theme::ObsidianTokens::TEXT_1, "REVERSE ENGINEERING & GHIDRA WORKSPACE");
+                ui.add_space(crate::theme::ObsidianTokens::SPACE_8);
+                crate::glass::GlassPrimitives::glass_pill(ui, state.analysis_engine, true);
+
                 let ent = state.entropy_profile.overall_entropy;
-                ui.label(format!("Global Entropy: {:.2} / 8.00 bits", ent));
-                if ent > 7.0 {
-                    ui.colored_label(Color32::from_rgb(255, 80, 80), "[Encrypted / Packed]");
-                } else {
-                    ui.colored_label(Color32::from_rgb(80, 220, 100), "[Standard Code & Data]");
-                }
+                let ent_text = format!("{:.2} / 8.00 bits", ent);
+                ui.add_space(crate::theme::ObsidianTokens::SPACE_8);
+                crate::glass::GlassPrimitives::glass_stat_tile(ui, "Global Entropy", &ent_text, Some(crate::theme::ObsidianTokens::ACCENT));
             });
 
-            ui.add_space(4.0);
+            ui.add_space(crate::theme::ObsidianTokens::SPACE_8);
 
-            // Sub-Tab Navigation Bar
+            // Sub-Tab Navigation Bar with Glass Pills
             ui.horizontal(|ui| {
                 let tabs = [
-                    (ReSubTab::Decompiler, "🧪 Ghidra Decompiler"),
-                    (ReSubTab::VectorTable, "⚡ Vector Table & Base"),
-                    (ReSubTab::Functions, "🔬 Discovered Functions"),
-                    (ReSubTab::FlirtSignatures, "🏷 FLIRT Library Signatures"),
+                    (ReSubTab::Decompiler, "🧪 Decompiler"),
+                    (ReSubTab::VectorTable, "⚡ Vector Table"),
+                    (ReSubTab::Functions, "🔬 Functions"),
+                    (ReSubTab::FlirtSignatures, "🏷 FLIRT Signatures"),
                     (ReSubTab::EntropyMap, "📊 Entropy Heatmap"),
-                    (ReSubTab::Strings, "🔤 String Inspector"),
+                    (ReSubTab::Strings, "🔤 Strings"),
                 ];
 
                 for (tab, label) in tabs {
                     let is_active = *state.active_tab == tab;
-                    if ui.selectable_label(is_active, label).clicked() {
+                    if crate::glass::GlassPrimitives::glass_pill(ui, label, is_active).clicked() {
                         *state.active_tab = tab;
                     }
                 }
             });
 
-            ui.separator();
+            ui.add_space(crate::theme::ObsidianTokens::SPACE_8);
 
             // Render Active Sub-Tab
             match *state.active_tab {

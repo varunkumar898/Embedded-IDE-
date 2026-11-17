@@ -1,225 +1,284 @@
-use crate::glass::GlassPrimitives;
-use crate::theme::ObsidianTokens;
-use core_project::{Framework, Language, ProjectConfig, TargetMcu, TargetVendor};
-use egui::Ui;
+use crate::theme::MatteBlackTheme;
+use core_project::ProjectConfig;
+use egui::{RichText, Ui};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone)]
+pub enum ProjectExplorerAction {
+    OpenFile(PathBuf),
+    CreateFile(String),
+    CreateFolder(String),
+    OpenFolder(PathBuf),
+    Refresh,
+}
+
+pub struct ProjectExplorerViewState<'a> {
+    pub project: &'a mut Option<ProjectConfig>,
+    pub expanded_dirs: &'a mut HashSet<PathBuf>,
+    pub selected_path: &'a mut Option<PathBuf>,
+    pub new_item_name: &'a mut String,
+    pub show_new_file_input: &'a mut bool,
+    pub show_new_folder_input: &'a mut bool,
+}
 
 pub struct ProjectExplorerView;
 
 impl ProjectExplorerView {
     pub fn render(
         ui: &mut Ui,
-        project: &mut Option<ProjectConfig>,
-    ) -> Option<String> {
-        let mut file_to_open = None;
+        state: &mut ProjectExplorerViewState,
+    ) -> Option<ProjectExplorerAction> {
+        let mut action = None;
 
         ui.vertical(|ui| {
+            // Header bar
             ui.horizontal(|ui| {
-                ui.colored_label(ObsidianTokens::TEXT_1, "📁 PROJECT EXPLORER");
-            });
-            ui.add_space(ObsidianTokens::SPACE_4);
-
-            if let Some(cfg) = project {
-                ui.horizontal(|ui| {
-                    ui.colored_label(ObsidianTokens::TEXT_1, &cfg.name);
-                    ui.add_space(ObsidianTokens::SPACE_4);
-                    GlassPrimitives::glass_pill(ui, &cfg.active_config, true);
+                ui.label(RichText::new("📁 PROJECT EXPLORER").color(MatteBlackTheme::TEXT_1).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("🔄").on_hover_text("Refresh file tree").clicked() {
+                        action = Some(ProjectExplorerAction::Refresh);
+                    }
+                    if ui.button("📄+").on_hover_text("New File").clicked() {
+                        *state.show_new_file_input = !*state.show_new_file_input;
+                        *state.show_new_folder_input = false;
+                    }
+                    if ui.button("📁+").on_hover_text("New Folder").clicked() {
+                        *state.show_new_folder_input = !*state.show_new_folder_input;
+                        *state.show_new_file_input = false;
+                    }
                 });
+            });
 
-                ui.add_space(ObsidianTokens::SPACE_4);
-                ui.colored_label(
-                    ObsidianTokens::TEXT_3,
-                    format!("{} • {} (Flash: {}KB / RAM: {}KB)",
-                        cfg.target.part_number,
-                        cfg.target.core,
-                        cfg.target.flash_bytes / 1024,
-                        cfg.target.ram_bytes / 1024,
-                    ),
-                );
-
-                ui.add_space(ObsidianTokens::SPACE_8);
-
-                egui::CollapsingHeader::new(format!("📁 {}", cfg.name))
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        egui::CollapsingHeader::new("📁 src")
-                            .default_open(true)
-                            .show(ui, |ui| {
-                                let main_ext = match cfg.language {
-                                    Language::C => "main.c",
-                                    Language::Cpp => "main.cpp",
-                                    Language::Rust => "main.rs",
-                                };
-
-                                if ui.button(format!("📄 {}", main_ext)).clicked() {
-                                    file_to_open = Some(main_ext.to_string());
-                                }
-                            });
-
-                        match cfg.language {
-                            Language::C | Language::Cpp => {
-                                if ui.button("📄 CMakeLists.txt").clicked() {
-                                    file_to_open = Some("CMakeLists.txt".to_string());
-                                }
-                            }
-                            Language::Rust => {
-                                if ui.button("📄 Cargo.toml").clicked() {
-                                    file_to_open = Some("Cargo.toml".to_string());
-                                }
-                                if ui.button("📄 memory.x").clicked() {
-                                    file_to_open = Some("memory.x".to_string());
-                                }
-                            }
-                        }
-
-                        if ui.button(format!("⚙ {}.ide.toml", cfg.name)).clicked() {
-                            file_to_open = Some(format!("{}.ide.toml", cfg.name));
-                        }
-                    });
-            } else {
-                ui.label("No project open.");
-            }
-
-            ui.add_space(8.0);
             ui.separator();
-            ui.strong("STM32 Microcontroller Families:");
 
-            if ui.button("Nucleo-F401RE (C / Cube HAL)").clicked() {
-                let target = TargetMcu {
-                    vendor: TargetVendor::Stm32,
-                    family: "STM32F4".into(),
-                    part_number: "STM32F401RE".into(),
-                    core: "Cortex-M4".into(),
-                    flash_bytes: 512 * 1024,
-                    ram_bytes: 96 * 1024,
-                    svd_file: Some("STM32F401.svd".into()),
-                };
-                *project = Some(ProjectConfig::default_for(
-                    "stm32f401-blink-c",
-                    target,
-                    Language::C,
-                    Framework::Stm32CubeHal,
-                ));
-                file_to_open = Some("main.c".to_string());
+            // Quick Create Inputs
+            if *state.show_new_file_input {
+                ui.horizontal(|ui| {
+                    ui.label("File:");
+                    ui.add(egui::TextEdit::singleline(state.new_item_name).hint_text("filename.c"));
+                    if ui.button("Create").clicked() && !state.new_item_name.is_empty() {
+                        action = Some(ProjectExplorerAction::CreateFile(state.new_item_name.clone()));
+                        state.new_item_name.clear();
+                        *state.show_new_file_input = false;
+                    }
+                    if ui.button("✖").clicked() {
+                        *state.show_new_file_input = false;
+                    }
+                });
+                ui.separator();
             }
 
-            if ui.button("Nucleo-F401RE (Rust / Embassy)").clicked() {
-                let target = TargetMcu {
-                    vendor: TargetVendor::Stm32,
-                    family: "STM32F4".into(),
-                    part_number: "STM32F401RE".into(),
-                    core: "Cortex-M4".into(),
-                    flash_bytes: 512 * 1024,
-                    ram_bytes: 96 * 1024,
-                    svd_file: Some("STM32F401.svd".into()),
-                };
-                *project = Some(ProjectConfig::default_for(
-                    "stm32f401-blink-rust",
-                    target,
-                    Language::Rust,
-                    Framework::Embassy,
-                ));
-                file_to_open = Some("main.rs".to_string());
+            if *state.show_new_folder_input {
+                ui.horizontal(|ui| {
+                    ui.label("Folder:");
+                    ui.add(egui::TextEdit::singleline(state.new_item_name).hint_text("folder_name"));
+                    if ui.button("Create").clicked() && !state.new_item_name.is_empty() {
+                        action = Some(ProjectExplorerAction::CreateFolder(state.new_item_name.clone()));
+                        state.new_item_name.clear();
+                        *state.show_new_folder_input = false;
+                    }
+                    if ui.button("✖").clicked() {
+                        *state.show_new_folder_input = false;
+                    }
+                });
+                ui.separator();
             }
 
-            if ui.button("Blue Pill STM32F103 (C / Baremetal)").clicked() {
-                let target = TargetMcu {
-                    vendor: TargetVendor::Stm32,
-                    family: "STM32F1".into(),
-                    part_number: "STM32F103C8".into(),
-                    core: "Cortex-M3".into(),
-                    flash_bytes: 64 * 1024,
-                    ram_bytes: 20 * 1024,
-                    svd_file: Some("STM32F103.svd".into()),
-                };
-                *project = Some(ProjectConfig::default_for(
-                    "stm32f103-bluepill-c",
-                    target,
-                    Language::C,
-                    Framework::Baremetal,
-                ));
-                file_to_open = Some("main.c".to_string());
+            let Some(cfg) = state.project.as_ref() else {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(24.0);
+                    ui.colored_label(MatteBlackTheme::TEXT_1, "No project open in workbench.");
+                    ui.colored_label(MatteBlackTheme::TEXT_2, "Create a project via File ▸ New Embedded Project\nor open an existing workspace folder.");
+                });
+                return;
+            };
+
+            // Project identity bar
+            ui.horizontal(|ui| {
+                ui.colored_label(MatteBlackTheme::ACCENT, "📦");
+                ui.colored_label(MatteBlackTheme::TEXT_1, RichText::new(&cfg.name).strong());
+                ui.colored_label(MatteBlackTheme::TEXT_3, format!("[{}]", cfg.active_config));
+            });
+
+            ui.colored_label(
+                MatteBlackTheme::TEXT_3,
+                format!(
+                    "{} ({}) • Flash: {} KB | RAM: {} KB",
+                    cfg.target.part_number,
+                    cfg.target.core,
+                    cfg.target.flash_bytes / 1024,
+                    cfg.target.ram_bytes / 1024,
+                ),
+            );
+
+            ui.add_space(4.0);
+            ui.separator();
+
+            // Locate root directory
+            let root_dir = if let Some(ref dir) = cfg.project_dir {
+                dir.as_std_path().to_path_buf()
+            } else {
+                PathBuf::from("projects").join(&cfg.name)
+            };
+
+            if !root_dir.exists() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(16.0);
+                    ui.colored_label(
+                        MatteBlackTheme::WARN,
+                        format!("Project directory '{}' does not exist on disk.", root_dir.display()),
+                    );
+                    ui.add_space(8.0);
+                    if ui.button("✨ Initialize Project Files on Disk").clicked() {
+                        let _ = std::fs::create_dir_all(&root_dir);
+                        action = Some(ProjectExplorerAction::Refresh);
+                    }
+                });
+                return;
             }
 
-            if ui.button("Nucleo-H743ZI (C / High-Performance)").clicked() {
-                let target = TargetMcu {
-                    vendor: TargetVendor::Stm32,
-                    family: "STM32H7".into(),
-                    part_number: "STM32H743ZI".into(),
-                    core: "Cortex-M7".into(),
-                    flash_bytes: 2048 * 1024,
-                    ram_bytes: 1024 * 1024,
-                    svd_file: Some("STM32H743.svd".into()),
-                };
-                *project = Some(ProjectConfig::default_for(
-                    "stm32h743-cube-c",
-                    target,
-                    Language::C,
-                    Framework::Stm32CubeHal,
-                ));
-                file_to_open = Some("main.c".to_string());
+            // Real recursive file tree
+            egui::ScrollArea::both().show(ui, |ui| {
+                render_dir_node(
+                    ui,
+                    &root_dir,
+                    &root_dir,
+                    state.expanded_dirs,
+                    state.selected_path,
+                    &mut action,
+                    0,
+                );
+            });
+        });
+
+        action
+    }
+}
+
+fn render_dir_node(
+    ui: &mut Ui,
+    dir: &Path,
+    _root_dir: &Path,
+    expanded_dirs: &mut HashSet<PathBuf>,
+    selected_path: &mut Option<PathBuf>,
+    action: &mut Option<ProjectExplorerAction>,
+    depth: usize,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+
+        // Skip noisy cache / VCS folders
+        if name == ".git" || name == "target" && depth == 0 || name == "incremental" {
+            continue;
+        }
+
+        if path.is_dir() {
+            dirs.push((name, path));
+        } else {
+            files.push((name, path));
+        }
+    }
+
+    dirs.sort_by(|a, b| a.0.cmp(&b.0));
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let indent = (depth as f32) * 14.0;
+
+    // Render directories
+    for (name, path) in dirs {
+        let is_expanded = expanded_dirs.contains(&path);
+
+        ui.horizontal(|ui| {
+            if indent > 0.0 {
+                ui.add_space(indent);
             }
 
-            if ui.button("Nucleo-G431KB (C / Mixed Signal)").clicked() {
-                let target = TargetMcu {
-                    vendor: TargetVendor::Stm32,
-                    family: "STM32G4".into(),
-                    part_number: "STM32G431KB".into(),
-                    core: "Cortex-M4".into(),
-                    flash_bytes: 128 * 1024,
-                    ram_bytes: 32 * 1024,
-                    svd_file: Some("STM32G431.svd".into()),
-                };
-                *project = Some(ProjectConfig::default_for(
-                    "stm32g431-cube-c",
-                    target,
-                    Language::C,
-                    Framework::Stm32CubeHal,
-                ));
-                file_to_open = Some("main.c".to_string());
+            let toggle_icon = if is_expanded { "▼" } else { "▶" };
+            if ui.small_button(toggle_icon).clicked() {
+                if is_expanded {
+                    expanded_dirs.remove(&path);
+                } else {
+                    expanded_dirs.insert(path.clone());
+                }
             }
 
-            ui.add_space(6.0);
-            ui.strong("Other MCU Platforms:");
-
-            if ui.button("NXP MIMXRT1062 (C / MCUXpresso)").clicked() {
-                let target = TargetMcu {
-                    vendor: TargetVendor::Nxp,
-                    family: "i.MX RT1060".into(),
-                    part_number: "MIMXRT1062".into(),
-                    core: "Cortex-M7".into(),
-                    flash_bytes: 8192 * 1024,
-                    ram_bytes: 1024 * 1024,
-                    svd_file: Some("MIMXRT1062.svd".into()),
-                };
-                *project = Some(ProjectConfig::default_for(
-                    "nxp-imxrt1062-blink-c",
-                    target,
-                    Language::C,
-                    Framework::NxpMcuxpresso,
-                ));
-                file_to_open = Some("main.c".to_string());
-            }
-
-            if ui.button("ESP32-C3 (Rust / RISC-V)").clicked() {
-                let target = TargetMcu {
-                    vendor: TargetVendor::Espressif,
-                    family: "ESP32-C3".into(),
-                    part_number: "ESP32-C3".into(),
-                    core: "RISC-V RV32IMC".into(),
-                    flash_bytes: 4096 * 1024,
-                    ram_bytes: 400 * 1024,
-                    svd_file: Some("esp32c3.svd".into()),
-                };
-                *project = Some(ProjectConfig::default_for(
-                    "esp32c3-blink-rust",
-                    target,
-                    Language::Rust,
-                    Framework::Baremetal,
-                ));
-                file_to_open = Some("main.rs".to_string());
+            let dir_label = RichText::new(format!("📁 {}", name)).color(MatteBlackTheme::TEXT_1);
+            if ui.selectable_label(selected_path.as_ref() == Some(&path), dir_label).clicked() {
+                *selected_path = Some(path.clone());
+                if is_expanded {
+                    expanded_dirs.remove(&path);
+                } else {
+                    expanded_dirs.insert(path.clone());
+                }
             }
         });
 
-        file_to_open
+        if is_expanded {
+            render_dir_node(
+                ui,
+                &path,
+                _root_dir,
+                expanded_dirs,
+                selected_path,
+                action,
+                depth + 1,
+            );
+        }
+    }
+
+    // Render files
+    for (name, path) in files {
+        let icon = file_icon_for(&name);
+        let is_selected = selected_path.as_ref() == Some(&path);
+
+        ui.horizontal(|ui| {
+            if indent > 0.0 {
+                ui.add_space(indent + 16.0);
+            } else {
+                ui.add_space(16.0);
+            }
+
+            let file_label = RichText::new(format!("{} {}", icon, name)).color(if is_selected {
+                MatteBlackTheme::ACCENT
+            } else {
+                MatteBlackTheme::TEXT_1
+            });
+
+            if ui.selectable_label(is_selected, file_label).clicked() {
+                *selected_path = Some(path.clone());
+                *action = Some(ProjectExplorerAction::OpenFile(path.clone()));
+            }
+        });
+    }
+}
+
+fn file_icon_for(filename: &str) -> &'static str {
+    if filename.ends_with(".c") || filename.ends_with(".cpp") || filename.ends_with(".cc") {
+        "🔵"
+    } else if filename.ends_with(".h") || filename.ends_with(".hpp") {
+        "🟨"
+    } else if filename.ends_with(".rs") {
+        "🦀"
+    } else if filename.ends_with(".s") || filename.ends_with(".S") || filename.ends_with(".asm") {
+        "⚡"
+    } else if filename.ends_with(".ld") || filename.ends_with(".x") || filename == "CMakeLists.txt" {
+        "📜"
+    } else if filename.ends_with(".toml") || filename.ends_with(".json") || filename.ends_with(".ioc") {
+        "⚙"
+    } else if filename.ends_with(".map") || filename.ends_with(".elf") || filename.ends_with(".bin") || filename.ends_with(".hex") {
+        "📦"
+    } else if filename.ends_with(".su") {
+        "📊"
+    } else {
+        "📄"
     }
 }

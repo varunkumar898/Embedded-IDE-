@@ -372,10 +372,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-detect"
+version = "0.1.0"
+dependencies = [
+ "core-device-db",
+ "core-transport",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "core-devconfig"
+version = "0.1.0"
+dependencies = [
+ "core-device-db",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "core-device-db"
 version = "0.1.0"
 dependencies = [
  "core-project",
+ "regex",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -416,6 +440,18 @@ name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+
+[[package]]
+name = "core-framework"
+version = "0.1.0"
+dependencies = [
+ "core-device-db",
+ "core-project",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
 
 [[package]]
 name = "core-graphics"
@@ -590,6 +626,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
+name = "duplicate"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e92f10a49176cbffacaedabfaa11d51db1ea0f80a83c26e1873b43cd1742c24"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "proc-macro2-diagnostics",
+]
+
+[[package]]
 name = "ecolor"
 version = "0.31.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -690,6 +737,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui_dock"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ea7536fb0243aea55c1ca123a41a18253e16520d427a7213da584b9e2cb3973"
+dependencies = [
+ "duplicate",
+ "egui",
+ "paste",
+]
+
+[[package]]
 name = "egui_glow"
 version = "0.31.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -729,9 +787,12 @@ dependencies = [
  "camino",
  "core-build",
  "core-debug",
+ "core-detect",
+ "core-devconfig",
  "core-device-db",
  "core-disasm",
  "core-flash",
+ "core-framework",
  "core-lsp",
  "core-project",
  "core-re",
@@ -740,6 +801,8 @@ dependencies = [
  "core-transport",
  "eframe",
  "egui",
+ "egui_dock",
+ "image",
  "serde",
  "serde_json",
  "tokio",
@@ -2055,6 +2118,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "proc-macro2-diagnostics"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af066a9c399a26e020ada66a034357a868728e72cd426f3adcd35f80d88d88c8"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "version_check",
 ]
 
 [[package]]

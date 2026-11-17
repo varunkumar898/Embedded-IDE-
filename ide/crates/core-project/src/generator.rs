@@ -20,7 +20,8 @@ pub fn generate_project(opts: &ProjectTemplateOptions) -> Result<ProjectConfig, 
     let src_dir = project_dir.join("src");
     fs::create_dir_all(src_dir.as_std_path())?;
 
-    let config = ProjectConfig::default_for(&opts.name, opts.target.clone(), opts.language, opts.framework);
+    let mut config = ProjectConfig::default_for(&opts.name, opts.target.clone(), opts.language, opts.framework);
+    config.project_dir = Some(project_dir.to_path_buf());
 
     // Save project configuration: <name>.ide.toml
     let project_file = project_dir.join(format!("{}.ide.toml", opts.name));

@@ -1,5 +1,6 @@
 //! `core-build`: Compilation runner, diagnostic parsing, build footprint analyzer, and linker map viewer.
 
+pub mod complexity;
 pub mod map_parser;
 pub mod runner;
 pub mod stack_usage;
@@ -8,6 +9,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use complexity::{ComplexityRisk, CyclomaticAnalyzer, FunctionComplexity};
 pub use map_parser::{LinkerMapParser, LinkerMapReport, MemoryRegionUsage, ObjectContribution, SymbolFootprint};
 pub use runner::{BuildLogEntry, BuildLogKind, BuildResult, BuildRunner, CMakeBuildRunner, CargoBuildRunner, SimulatedBuildRunner};
 pub use stack_usage::{StackUsageParser, StackUsageRecord};

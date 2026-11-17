@@ -1,0 +1,607 @@
+use core_project::{Language, TargetVendor};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FrameworkKind {
+    BareMetalCmsis,
+    Stm32CubeHal,
+    Stm32CubeLl,
+    Arduino,
+    EspIdf,
+    Zephyr,
+    FreeRtosStandalone,
+    PicoSdk,
+    McuxpressoSdk,
+    RustEmbassy,
+    RustRtic,
+    RustCortexM,
+    MicroPython,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StarterExample {
+    Blink,
+    UartHello,
+    EmptyMinimal,
+}
+
+impl FrameworkKind {
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::BareMetalCmsis => "Bare-Metal (CMSIS + Startup + Linker)",
+            Self::Stm32CubeHal => "STM32Cube HAL (ST Hardware Abstraction)",
+            Self::Stm32CubeLl => "STM32Cube LL (Low-Layer Drivers)",
+            Self::Arduino => "Arduino Framework (STM32duino / ESP32 / RP2040)",
+            Self::EspIdf => "ESP-IDF (Espressif IoT Development Framework)",
+            Self::Zephyr => "Zephyr RTOS",
+            Self::FreeRtosStandalone => "FreeRTOS (Standalone Kernel)",
+            Self::PicoSdk => "Raspberry Pi Pico SDK",
+            Self::McuxpressoSdk => "NXP MCUXpresso SDK",
+            Self::RustEmbassy => "Rust: Embassy (Async Embedded)",
+            Self::RustRtic => "Rust: RTIC (Real-Time Interrupt-driven)",
+            Self::RustCortexM => "Rust: cortex-m-rt + HAL Crate",
+            Self::MicroPython => "MicroPython / CircuitPython",
+        }
+    }
+
+    pub fn build_system(&self) -> &'static str {
+        match self {
+            Self::BareMetalCmsis | Self::Stm32CubeHal | Self::Stm32CubeLl | Self::PicoSdk | Self::McuxpressoSdk | Self::FreeRtosStandalone => "CMake + Ninja",
+            Self::Arduino => "Arduino CLI / CMake",
+            Self::EspIdf => "idf.py (CMake + Ninja)",
+            Self::Zephyr => "west (CMake + Ninja)",
+            Self::RustEmbassy | Self::RustRtic | Self::RustCortexM => "Cargo",
+            Self::MicroPython => "REPL / UF2 / Flash Tool",
+        }
+    }
+
+    pub fn required_toolchain(&self) -> &'static str {
+        match self {
+            Self::BareMetalCmsis | Self::Stm32CubeHal | Self::Stm32CubeLl | Self::PicoSdk | Self::McuxpressoSdk | Self::FreeRtosStandalone => "arm-none-eabi-gcc",
+            Self::Arduino => "arduino-cli",
+            Self::EspIdf => "esp-idf-tools",
+            Self::Zephyr => "zephyr-sdk",
+            Self::RustEmbassy | Self::RustRtic | Self::RustCortexM => "rustc + cargo",
+            Self::MicroPython => "python",
+        }
+    }
+
+    pub fn language(&self) -> Language {
+        match self {
+            Self::RustEmbassy | Self::RustRtic | Self::RustCortexM => Language::Rust,
+            _ => Language::C,
+        }
+    }
+
+    pub fn is_compatible_with(&self, vendor: &str, family: &str) -> (bool, Option<&'static str>) {
+        let v_lower = vendor.to_lowercase();
+        let f_lower = family.to_lowercase();
+
+        match self {
+            Self::BareMetalCmsis => (true, None),
+            Self::Stm32CubeHal | Self::Stm32CubeLl => {
+                if v_lower.contains("st") || f_lower.contains("stm32") {
+                    (true, None)
+                } else {
+                    (false, Some("STM32Cube HAL/LL requires an STM32 MCU"))
+                }
+            }
+            Self::EspIdf => {
+                if v_lower.contains("espressif") || f_lower.contains("esp32") {
+                    (true, None)
+                } else {
+                    (false, Some("ESP-IDF requires an Espressif ESP32 target"))
+                }
+            }
+            Self::PicoSdk => {
+                if v_lower.contains("raspberry") || f_lower.contains("rp2040") || f_lower.contains("rp2350") {
+                    (true, None)
+                } else {
+                    (false, Some("Pico SDK requires Raspberry Pi RP2040/RP2350"))
+                }
+            }
+            Self::McuxpressoSdk => {
+                if v_lower.contains("nxp") || f_lower.contains("lpc") || f_lower.contains("mcx") || f_lower.contains("i.mx") {
+                    (true, None)
+                } else {
+                    (false, Some("MCUXpresso SDK requires an NXP MCU"))
+                }
+            }
+            Self::Arduino => (true, None),
+            Self::Zephyr => (true, None),
+            Self::FreeRtosStandalone => (true, None),
+            Self::RustEmbassy | Self::RustRtic | Self::RustCortexM => (true, None),
+            Self::MicroPython => {
+                if f_lower.contains("rp2040") || f_lower.contains("esp32") || f_lower.contains("stm32") {
+                    (true, None)
+                } else {
+                    (false, Some("MicroPython firmware available for RP2040, ESP32, STM32"))
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FrameworkTemplate {
+    pub kind: FrameworkKind,
+    pub title: String,
+    pub description: String,
+    pub default_entry_file: String,
+    pub default_entry_content: String,
+    pub sample_linker_script: Option<String>,
+}
+
+impl FrameworkTemplate {
+    pub fn for_kind(kind: FrameworkKind, part_number: &str) -> Self {
+        let tree = generate_framework_tree(kind, part_number, TargetVendor::Stm32, StarterExample::Blink);
+        let entry_file = tree.entry_file.clone();
+        let entry_content = tree
+            .files
+            .iter()
+            .find(|(path, _)| path == &entry_file)
+            .map(|(_, content)| content.clone())
+            .unwrap_or_else(|| format!("/* Entry for {part_number} */\nint main(void) {{ while(1); }}\n"));
+
+        let description = match kind {
+            FrameworkKind::BareMetalCmsis => "Lightweight CMSIS register access, startup vector table, and clean linker script.",
+            FrameworkKind::Stm32CubeHal => "Standard STM32Cube HAL initialization, SysTick timebase, and peripheral handles.",
+            FrameworkKind::Stm32CubeLl => "Ultra-fast, zero-overhead ST Low-Layer drivers with register-level macros.",
+            FrameworkKind::Arduino => "Arduino framework wiring with setup() and loop() methods.",
+            FrameworkKind::EspIdf => "Official Espressif IoT Development Framework with FreeRTOS multitasking.",
+            FrameworkKind::Zephyr => "Scalable real-time operating system with devicetree hardware definitions.",
+            FrameworkKind::FreeRtosStandalone => "Portable, deterministic FreeRTOS real-time kernel with pre-configured task queues.",
+            FrameworkKind::PicoSdk => "Official C/C++ SDK for Raspberry Pi RP2040 and RP2350 microcontrollers.",
+            FrameworkKind::McuxpressoSdk => "NXP Software Development Kit for i.MX RT, LPC, and MCX architectures.",
+            FrameworkKind::RustEmbassy => "Modern async/await embedded framework for ARM Cortex-M and RISC-V.",
+            FrameworkKind::RustRtic => "Real-Time Interrupt-driven Concurrency framework for hard real-time systems.",
+            FrameworkKind::RustCortexM => "Minimal no_std Rust application with cortex-m-rt runtime entry point.",
+            FrameworkKind::MicroPython => "Python 3 runtime for microcontrollers with interactive serial REPL.",
+        };
+
+        Self {
+            kind,
+            title: kind.display_name().into(),
+            description: description.into(),
+            default_entry_file: entry_file,
+            default_entry_content: entry_content,
+            sample_linker_script: tree.linker_script,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GeneratedFileTree {
+    pub files: Vec<(String, String)>,
+    pub entry_file: String,
+    pub linker_script: Option<String>,
+    pub build_system: &'static str,
+    pub required_toolchain: &'static str,
+}
+
+pub fn generate_framework_tree(
+    kind: FrameworkKind,
+    part_number: &str,
+    _vendor: TargetVendor,
+    example: StarterExample,
+) -> GeneratedFileTree {
+    let mut files = Vec::new();
+    let entry_file: String;
+    let mut linker_script = None;
+
+    match kind {
+        FrameworkKind::Stm32CubeHal => {
+            entry_file = "Core/Src/main.c".into();
+            linker_script = Some("STM32_FLASH.ld".into());
+
+            let main_body = match example {
+                StarterExample::Blink => r#"    while (1) {
+        HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_5);
+        HAL_Delay(500);
+    }"#,
+                StarterExample::UartHello => r#"    const char *msg = "Hello from STM32Cube HAL!\r\n";
+    while (1) {
+        HAL_UART_Transmit(&huart2, (uint8_t*)msg, strlen(msg), 100);
+        HAL_Delay(1000);
+    }"#,
+                StarterExample::EmptyMinimal => r#"    while (1) {
+    }"#,
+            };
+
+            files.push((
+                entry_file.clone(),
+                format!(
+                    r#"/* USER CODE BEGIN Header */
+/**
+  ******************************************************************************
+  * @file           : main.c
+  * @brief          : Main program body for {part_number}
+  ******************************************************************************
+  */
+/* USER CODE END Header */
+
+#include "main.h"
+
+void SystemClock_Config(void);
+static void MX_GPIO_Init(void);
+
+int main(void) {{
+    /* MCU Configuration--------------------------------------------------------*/
+    /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
+    HAL_Init();
+
+    /* Configure the system clock */
+    SystemClock_Config();
+
+    /* Initialize all configured peripherals */
+    MX_GPIO_Init();
+
+    /* USER CODE BEGIN 2 */
+    /* USER CODE END 2 */
+
+    /* Infinite loop */
+    /* USER CODE BEGIN WHILE */
+{main_body}
+    /* USER CODE END WHILE */
+}}
+
+void SystemClock_Config(void) {{
+    /* Default system clock configuration */
+}}
+
+static void MX_GPIO_Init(void) {{
+    /* GPIO Ports Clock Enable */
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+}}
+"#
+                ),
+            ));
+
+            files.push((
+                "Core/Inc/main.h".into(),
+                r#"#ifndef __MAIN_H
+#define __MAIN_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#include "stm32f4xx_hal.h"
+
+void Error_Handler(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* __MAIN_H */
+"#
+                .into(),
+            ));
+
+            files.push((
+                "CMakeLists.txt".into(),
+                format!(
+                    r#"cmake_minimum_required(VERSION 3.22)
+project({part_number}_app C CXX ASM)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
+
+add_executable(${{PROJECT_NAME}}
+    Core/Src/main.c
+)
+
+target_include_directories(${{PROJECT_NAME}} PRIVATE
+    Core/Inc
+)
+
+target_link_options(${{PROJECT_NAME}} PRIVATE
+    -T${{CMAKE_CURRENT_SOURCE_DIR}}/STM32_FLASH.ld
+    -Wl,-Map=${{PROJECT_NAME}}.map,--cref
+    --specs=nano.specs
+)
+"#
+                ),
+            ));
+
+            files.push((
+                "STM32_FLASH.ld".into(),
+                format!(
+                    r#"/* Linker script for {part_number} */
+MEMORY
+{{
+  RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 96K
+  FLASH  (rx)     : ORIGIN = 0x08000000,   LENGTH = 512K
+}}
+
+ENTRY(Reset_Handler)
+
+SECTIONS
+{{
+  .text :
+  {{
+    KEEP(*(.isr_vector))
+    *(.text*)
+    *(.rodata*)
+    _etext = .;
+  }} > FLASH
+
+  .data :
+  {{
+    _sdata = .;
+    *(.data*)
+    _edata = .;
+  }} > RAM AT> FLASH
+
+  .bss :
+  {{
+    _sbss = .;
+    *(.bss*)
+    *(COMMON)
+    _ebss = .;
+  }} > RAM
+}}
+"#
+                ),
+            ));
+        }
+
+        FrameworkKind::RustEmbassy => {
+            entry_file = "src/main.rs".into();
+            linker_script = Some("memory.x".into());
+
+            files.push((
+                entry_file.clone(),
+                format!(
+                    r#"//! Embassy async firmware for {part_number}
+#![no_std]
+#![no_main]
+
+use embassy_executor::Spawner;
+use embassy_time::{{Duration, Timer}};
+use panic_probe as _;
+
+#[embassy_executor::main]
+async fn main(_spawner: Spawner) {{
+    let mut counter: u32 = 0;
+    loop {{
+        counter = counter.wrapping_add(1);
+        Timer::after(Duration::from_millis(500)).await;
+    }}
+}}
+"#
+                ),
+            ));
+
+            files.push((
+                "Cargo.toml".into(),
+                r#"[package]
+name = "embedded-app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+embassy-executor = { version = "0.6", features = ["arch-cortex-m", "executor-thread"] }
+embassy-time = { version = "0.3" }
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+panic-probe = "0.3"
+"#
+                .into(),
+            ));
+
+            files.push((
+                ".cargo/config.toml".into(),
+                r#"[target.thumbv7em-none-eabihf]
+runner = "probe-rs run --chip STM32F401RETx"
+
+[build]
+target = "thumbv7em-none-eabihf"
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))']
+rustflags = [
+  "-C", "linker=flip-link",
+  "-C", "link-arg=-Tlink.x",
+]
+"#
+                .into(),
+            ));
+
+            files.push((
+                "memory.x".into(),
+                r#"MEMORY
+{
+  FLASH : ORIGIN = 0x08000000, LENGTH = 512K
+  RAM : ORIGIN = 0x20000000, LENGTH = 96K
+}
+"#
+                .into(),
+            ));
+        }
+
+        FrameworkKind::EspIdf => {
+            entry_file = "main/main.c".into();
+
+            files.push((
+                entry_file.clone(),
+                format!(
+                    r#"/* ESP-IDF Application for {part_number} */
+#include <stdio.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_log.h"
+
+static const char *TAG = "APP";
+
+void app_main(void) {{
+    ESP_LOGI(TAG, "Starting application on {part_number}...");
+    while (1) {{
+        ESP_LOGI(TAG, "Heartbeat tick");
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }}
+}}
+"#
+                ),
+            ));
+
+            files.push((
+                "CMakeLists.txt".into(),
+                "cmake_minimum_required(VERSION 3.16)\ninclude($ENV{IDF_PATH}/tools/cmake/project.cmake)\nproject(esp_app)\n".into(),
+            ));
+
+            files.push((
+                "main/CMakeLists.txt".into(),
+                "idf_component_register(SRCS \"main.c\" INCLUDE_DIRS \".\")\n".into(),
+            ));
+        }
+
+        FrameworkKind::PicoSdk => {
+            entry_file = "src/main.c".into();
+
+            files.push((
+                entry_file.clone(),
+                format!(
+                    r#"/* Raspberry Pi Pico SDK application for {part_number} */
+#include <stdio.h>
+#include "pico/stdlib.h"
+
+int main() {{
+    stdio_init_all();
+    const uint LED_PIN = 25;
+    gpio_init(LED_PIN);
+    gpio_set_dir(LED_PIN, GPIO_OUT);
+
+    while (true) {{
+        gpio_put(LED_PIN, 1);
+        sleep_ms(500);
+        gpio_put(LED_PIN, 0);
+        sleep_ms(500);
+    }}
+}}
+"#
+                ),
+            ));
+
+            files.push((
+                "CMakeLists.txt".into(),
+                r#"cmake_minimum_required(VERSION 3.13)
+include(pico_sdk_import.cmake)
+project(pico_app C CXX ASM)
+pico_sdk_init()
+
+add_executable(pico_app src/main.c)
+target_link_libraries(pico_app pico_stdlib)
+pico_add_extra_outputs(pico_app)
+"#
+                .into(),
+            ));
+        }
+
+        _ => {
+            entry_file = "src/main.c".into();
+            linker_script = Some("linker.ld".into());
+
+            files.push((
+                entry_file.clone(),
+                format!(
+                    r#"/* Bare-metal firmware for {part_number} */
+#include <stdint.h>
+
+int main(void) {{
+    volatile uint32_t count = 0;
+    while (1) {{
+        count++;
+    }}
+}}
+"#
+                ),
+            ));
+
+            files.push((
+                "CMakeLists.txt".into(),
+                format!(
+                    r#"cmake_minimum_required(VERSION 3.20)
+project({part_number}_app C ASM)
+
+add_executable(${{PROJECT_NAME}} src/main.c)
+target_link_options(${{PROJECT_NAME}} PRIVATE -T${{CMAKE_CURRENT_SOURCE_DIR}}/linker.ld)
+"#
+                ),
+            ));
+
+            files.push((
+                "linker.ld".into(),
+                r#"MEMORY
+{
+  FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 256K
+  RAM (rwx)  : ORIGIN = 0x20000000, LENGTH = 64K
+}
+
+ENTRY(main)
+SECTIONS
+{
+  .text : { *(.text*) *(.rodata*) } > FLASH
+  .data : { *(.data*) } > RAM AT> FLASH
+  .bss  : { *(.bss*) } > RAM
+}
+"#
+                .into(),
+            ));
+        }
+    }
+
+    GeneratedFileTree {
+        files,
+        entry_file,
+        linker_script,
+        build_system: kind.build_system(),
+        required_toolchain: kind.required_toolchain(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_framework_compatibility() {
+        let (ok, err) = FrameworkKind::Stm32CubeHal.is_compatible_with("STMicroelectronics", "STM32F4");
+        assert!(ok);
+        assert!(err.is_none());
+
+        let (ok_esp, err_esp) = FrameworkKind::EspIdf.is_compatible_with("STMicroelectronics", "STM32F4");
+        assert!(!ok_esp);
+        assert!(err_esp.is_some());
+
+        let (ok_pico, _) = FrameworkKind::PicoSdk.is_compatible_with("Raspberry Pi", "RP2040");
+        assert!(ok_pico);
+    }
+
+    #[test]
+    fn test_generate_stm32_hal_tree() {
+        let tree = generate_framework_tree(
+            FrameworkKind::Stm32CubeHal,
+            "STM32F401RE",
+            TargetVendor::Stm32,
+            StarterExample::Blink,
+        );
+        assert_eq!(tree.entry_file, "Core/Src/main.c");
+        assert!(tree.files.iter().any(|(p, _)| p == "CMakeLists.txt"));
+        assert!(tree.files.iter().any(|(p, _)| p == "STM32_FLASH.ld"));
+        assert!(tree.files.iter().any(|(p, _)| p == "Core/Inc/main.h"));
+    }
+
+    #[test]
+    fn test_generate_rust_embassy_tree() {
+        let tree = generate_framework_tree(
+            FrameworkKind::RustEmbassy,
+            "STM32F401RE",
+            TargetVendor::Stm32,
+            StarterExample::Blink,
+        );
+        assert_eq!(tree.entry_file, "src/main.rs");
+        assert!(tree.files.iter().any(|(p, _)| p == "Cargo.toml"));
+        assert!(tree.files.iter().any(|(p, _)| p == "memory.x"));
+    }
+}

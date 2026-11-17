@@ -1,21 +1,23 @@
-use crate::glass::GlassPrimitives;
-use crate::theme::ObsidianTokens;
+use crate::theme::MatteBlackTheme;
 use core_build::{Diagnostic, DiagnosticSeverity};
 use egui::{
-    text::LayoutJob, Color32, FontId, Rect, Sense, TextFormat, Ui, Vec2,
+    text::LayoutJob, Color32, FontId, Key, Modifiers, Rect, RichText, Sense, Stroke, TextFormat, Ui, Vec2,
 };
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub struct EditorTab {
     pub file_name: String,
-    #[allow(dead_code)]
     pub path: String,
+    pub full_path: Option<PathBuf>,
     pub content: String,
     pub language: String,
     pub is_dirty: bool,
     pub breakpoints: HashSet<u32>,
     pub selected_line: usize,
+    pub cursor_col: usize,
+    pub scroll_to_line: Option<usize>,
 }
 
 impl EditorTab {
@@ -23,13 +25,72 @@ impl EditorTab {
         Self {
             file_name: file_name.to_string(),
             path: path.to_string(),
+            full_path: None,
             content: content.to_string(),
             language: language.to_string(),
             is_dirty: false,
             breakpoints: HashSet::new(),
             selected_line: 1,
+            cursor_col: 1,
+            scroll_to_line: None,
         }
     }
+
+    pub fn from_file(path: &std::path::Path) -> Result<Self, std::io::Error> {
+        let content = std::fs::read_to_string(path)?;
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("untitled")
+            .to_string();
+
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let language = match ext {
+            "c" | "h" => "C",
+            "cpp" | "hpp" | "cc" => "C++",
+            "rs" => "Rust",
+            "s" | "S" | "asm" => "Assembly",
+            "ld" | "x" => "Linker Script",
+            "toml" => "TOML",
+            "json" => "JSON",
+            "md" => "Markdown",
+            _ => "Plain Text",
+        };
+
+        Ok(Self {
+            file_name,
+            path: path.to_string_lossy().to_string(),
+            full_path: Some(path.to_path_buf()),
+            content,
+            language: language.to_string(),
+            is_dirty: false,
+            breakpoints: HashSet::new(),
+            selected_line: 1,
+            cursor_col: 1,
+            scroll_to_line: None,
+        })
+    }
+
+    pub fn save_to_disk(&mut self) -> Result<(), std::io::Error> {
+        if let Some(ref p) = self.full_path {
+            std::fs::write(p, &self.content)?;
+            self.is_dirty = false;
+        }
+        Ok(())
+    }
+}
+
+pub enum EditorAction {
+    Save,
+    CloseTab(usize),
+    SelectTab(usize),
+    ToggleBreakpoint(u32),
+}
+
+pub struct EditorViewState<'a> {
+    pub tabs: &'a mut [EditorTab],
+    pub active_tab_idx: usize,
+    pub diagnostics: &'a [Diagnostic],
 }
 
 pub struct EditorView;
@@ -37,44 +98,110 @@ pub struct EditorView;
 impl EditorView {
     pub fn render(
         ui: &mut Ui,
-        tab: &mut EditorTab,
-        diagnostics: &[Diagnostic],
-    ) {
-        ui.vertical(|ui| {
-            // Header bar
-            ui.horizontal(|ui| {
-                let tab_label = format!("{} {}", if tab.is_dirty { "●" } else { "" }, tab.file_name);
-                GlassPrimitives::glass_pill(ui, &tab_label, true);
+        state: &mut EditorViewState,
+    ) -> Option<EditorAction> {
+        let mut action = None;
 
-                ui.colored_label(ObsidianTokens::TEXT_3, format!("• {}", tab.language));
+        if state.tabs.is_empty() {
+            ui.vertical_centered(|ui| {
+                ui.add_space(48.0);
+                ui.colored_label(MatteBlackTheme::TEXT_1, "No files open in editor.");
+                ui.colored_label(
+                    MatteBlackTheme::TEXT_2,
+                    "Select a file in the Project Explorer or use File ▸ Open File to begin editing.",
+                );
+            });
+            return None;
+        }
+
+        let active_idx = state.active_tab_idx.min(state.tabs.len().saturating_sub(1));
+
+        // Keyboard Shortcut: Ctrl+S saves active tab
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)) {
+            action = Some(EditorAction::Save);
+        }
+
+        ui.vertical(|ui| {
+            // Tab Strip Row
+            ui.horizontal(|ui| {
+                for (idx, tab) in state.tabs.iter().enumerate() {
+                    let is_active = idx == active_idx;
+                    let tab_title = format!(
+                        "{}{}",
+                        if tab.is_dirty { "● " } else { "" },
+                        tab.file_name
+                    );
+
+                    let (bg, border) = if is_active {
+                        (MatteBlackTheme::BG_3, MatteBlackTheme::ACCENT)
+                    } else {
+                        (MatteBlackTheme::BG_2, MatteBlackTheme::BORDER)
+                    };
+
+                    egui::Frame::NONE
+                        .fill(bg)
+                        .stroke(Stroke::new(1.0_f32, border))
+                        .corner_radius(egui::CornerRadius::same(2))
+                        .inner_margin(egui::Margin::symmetric(8, 4))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let label_color = if is_active {
+                                    MatteBlackTheme::TEXT_1
+                                } else {
+                                    MatteBlackTheme::TEXT_2
+                                };
+
+                                if ui.selectable_label(is_active, RichText::new(&tab_title).color(label_color)).clicked() {
+                                    action = Some(EditorAction::SelectTab(idx));
+                                }
+
+                                if ui.small_button("×").on_hover_text("Close tab").clicked() {
+                                    action = Some(EditorAction::CloseTab(idx));
+                                }
+                            });
+                        });
+                }
+
+                // Right-aligned status indicators
+                let cur_tab = &state.tabs[active_idx];
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.colored_label(ObsidianTokens::TEXT_3, format!("{}:{}", tab.selected_line, 1));
-                    ui.colored_label(ObsidianTokens::TEXT_3, "UTF-8 • LF");
+                    if ui.button("💾 Save (Ctrl+S)").clicked() {
+                        action = Some(EditorAction::Save);
+                    }
+                    ui.colored_label(
+                        MatteBlackTheme::TEXT_3,
+                        format!("{}:{}", cur_tab.selected_line, cur_tab.cursor_col),
+                    );
+                    ui.colored_label(MatteBlackTheme::TEXT_3, format!("• {}", cur_tab.language));
+                    ui.colored_label(MatteBlackTheme::TEXT_3, "UTF-8 • LF");
                 });
             });
 
-            ui.add_space(ObsidianTokens::SPACE_4);
+            ui.separator();
 
-            // Editor body: Line gutter + Code text
+            // Active Tab Content
+            let tab = &mut state.tabs[active_idx];
+            let font_id = FontId::monospace(13.0);
+            let line_height = ui.fonts(|f| f.row_height(&font_id));
+
             egui::ScrollArea::both()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let lines: Vec<&str> = tab.content.lines().collect();
-                    let font_id = FontId::monospace(13.0);
-                    let line_height = ui.fonts(|f| f.row_height(&font_id));
+                    let line_count = tab.content.lines().count().max(1);
 
                     ui.horizontal_top(|ui| {
-                        // Gutter: Breakpoint dots & Line numbers
-                        let gutter_width = 48.0;
+                        // Gutter: Breakpoints & Line numbers
+                        let gutter_width = 52.0;
+                        let total_height = (line_count as f32) * line_height;
                         let (gutter_rect, _) = ui.allocate_exact_size(
-                            Vec2::new(gutter_width, lines.len() as f32 * line_height),
+                            Vec2::new(gutter_width, total_height),
                             Sense::click(),
                         );
 
                         let painter = ui.painter();
-                        let mut toggle_bp_line = None;
+                        let mut clicked_bp_line = None;
 
-                        for (i, _) in lines.iter().enumerate() {
+                        for i in 0..line_count {
                             let line_num = (i + 1) as u32;
                             let line_y = gutter_rect.top() + (i as f32) * line_height;
                             let line_box = Rect::from_min_size(
@@ -82,19 +209,14 @@ impl EditorView {
                                 Vec2::new(gutter_width, line_height),
                             );
 
-                            // Check hover / click on gutter for breakpoint toggle
                             if ui.rect_contains_pointer(line_box) {
-                                painter.rect_filled(
-                                    line_box,
-                                    0.0,
-                                    ObsidianTokens::GLASS_2,
-                                );
-                                if ui.input(|i| i.pointer.primary_clicked()) {
-                                    toggle_bp_line = Some(line_num);
+                                painter.rect_filled(line_box, 0.0, MatteBlackTheme::BG_3);
+                                if ui.input(|inp| inp.pointer.primary_clicked()) {
+                                    clicked_bp_line = Some(line_num);
                                 }
                             }
 
-                            // Render breakpoint dot
+                            // Render Breakpoint
                             if tab.breakpoints.contains(&line_num) {
                                 painter.circle_filled(
                                     egui::pos2(gutter_rect.left() + 10.0, line_y + line_height / 2.0),
@@ -103,96 +225,92 @@ impl EditorView {
                                 );
                             }
 
-                            // Render diagnostic indicator in gutter
-                            let has_error = diagnostics.iter().any(|d| d.line == line_num && d.severity == DiagnosticSeverity::Error);
-                            let has_warning = diagnostics.iter().any(|d| d.line == line_num && d.severity == DiagnosticSeverity::Warning);
+                            // Render Diagnostic Indicator
+                            let has_error = state.diagnostics.iter().any(|d| d.line == line_num && d.severity == DiagnosticSeverity::Error);
+                            let has_warn = state.diagnostics.iter().any(|d| d.line == line_num && d.severity == DiagnosticSeverity::Warning);
+
                             if has_error {
                                 painter.circle_filled(
-                                    egui::pos2(gutter_rect.left() + 10.0, line_y + line_height / 2.0),
-                                    3.0,
-                                    Color32::from_rgb(255, 70, 70),
+                                    egui::pos2(gutter_rect.left() + 20.0, line_y + line_height / 2.0),
+                                    3.5,
+                                    MatteBlackTheme::ERR,
                                 );
-                            } else if has_warning {
+                            } else if has_warn {
                                 painter.circle_filled(
-                                    egui::pos2(gutter_rect.left() + 10.0, line_y + line_height / 2.0),
-                                    3.0,
-                                    Color32::from_rgb(255, 190, 40),
+                                    egui::pos2(gutter_rect.left() + 20.0, line_y + line_height / 2.0),
+                                    3.5,
+                                    MatteBlackTheme::WARN,
                                 );
                             }
 
-                            // Render line number text
+                            // Line number text
                             painter.text(
-                                egui::pos2(gutter_rect.right() - 8.0, line_y),
+                                egui::pos2(gutter_rect.right() - 6.0, line_y),
                                 egui::Align2::RIGHT_TOP,
                                 format!("{}", line_num),
                                 font_id.clone(),
-                                ObsidianTokens::TEXT_3,
+                                MatteBlackTheme::TEXT_3,
                             );
                         }
 
-                        if let Some(line) = toggle_bp_line {
+                        if let Some(line) = clicked_bp_line {
                             if tab.breakpoints.contains(&line) {
                                 tab.breakpoints.remove(&line);
                             } else {
                                 tab.breakpoints.insert(line);
                             }
+                            action = Some(EditorAction::ToggleBreakpoint(line));
                         }
 
-                        // Gutter separator line
+                        // Gutter border
                         painter.line_segment(
                             [
                                 egui::pos2(gutter_rect.right(), gutter_rect.top()),
                                 egui::pos2(gutter_rect.right(), gutter_rect.bottom()),
                             ],
-                            ObsidianTokens::stroke_glass(),
+                            Stroke::new(1.0_f32, MatteBlackTheme::BORDER),
                         );
 
                         ui.add_space(8.0);
 
-                        // Code area with syntax highlighting
-                        ui.vertical(|ui| {
-                            for (i, line) in lines.iter().enumerate() {
-                                let line_num = (i + 1) as u32;
-                                let is_active = tab.selected_line == (i + 1);
+                        // Multiline Code Editor
+                        let prev_content = tab.content.clone();
+                        let mut layouter = |ui: &egui::Ui, text: &str, wrap_width: f32| {
+                            let mut job = highlight_code(text, font_id.clone());
+                            job.wrap.max_width = wrap_width;
+                            ui.fonts(|f| f.layout_job(job))
+                        };
 
-                                let job = highlight_code_line(line, font_id.clone());
+                        let output = egui::TextEdit::multiline(&mut tab.content)
+                            .font(font_id.clone())
+                            .text_color(MatteBlackTheme::TEXT_1)
+                            .frame(false)
+                            .layouter(&mut layouter)
+                            .desired_width(f32::INFINITY)
+                            .show(ui);
 
-                                ui.horizontal(|ui| {
-                                    if is_active {
-                                        ui.painter().rect_filled(
-                                            Rect::from_min_size(
-                                                ui.cursor().min,
-                                                Vec2::new(ui.available_width(), line_height),
-                                            ),
-                                            0.0,
-                                            ObsidianTokens::ACCENT_SOFT,
-                                        );
-                                    }
+                        if tab.content != prev_content {
+                            tab.is_dirty = true;
+                        }
 
-                                    let resp = ui.label(job);
-                                    if resp.clicked() {
-                                        tab.selected_line = i + 1;
-                                    }
-
-                                    // Check if this line has diagnostic annotations
-                                    for diag in diagnostics.iter().filter(|d| d.line == line_num) {
-                                        let (color, icon) = match diag.severity {
-                                            DiagnosticSeverity::Error => (Color32::from_rgb(255, 80, 80), "ⓧ"),
-                                            DiagnosticSeverity::Warning => (Color32::from_rgb(255, 190, 40), "⚠"),
-                                            DiagnosticSeverity::Note => (ObsidianTokens::ACCENT, "ℹ"),
-                                        };
-                                        ui.colored_label(color, format!("{} {}", icon, diag.message));
-                                    }
-                                });
-                            }
-                        });
+                        // Update cursor line/col
+                        if let Some(cursor_range) = output.cursor_range {
+                            let idx = cursor_range.primary.ccursor.index;
+                            let prefix = &tab.content[..idx.min(tab.content.len())];
+                            let line = prefix.lines().count().max(1);
+                            let col = prefix.lines().last().map(|l| l.len() + 1).unwrap_or(1);
+                            tab.selected_line = line;
+                            tab.cursor_col = col;
+                        }
                     });
                 });
         });
+
+        action
     }
 }
 
-fn highlight_code_line(line: &str, font_id: FontId) -> LayoutJob {
+fn highlight_code(code: &str, font_id: FontId) -> LayoutJob {
     let mut job = LayoutJob::default();
 
     let text_format = |color: Color32| TextFormat {
@@ -201,59 +319,60 @@ fn highlight_code_line(line: &str, font_id: FontId) -> LayoutJob {
         ..Default::default()
     };
 
-    let kw_color = ObsidianTokens::TEXT_1;
-    let type_color = Color32::from_rgb(140, 200, 255);
-    let string_color = ObsidianTokens::ACCENT;
-    let comment_color = ObsidianTokens::TEXT_3;
-    let number_color = Color32::from_rgb(180, 230, 200);
-    let default_color = ObsidianTokens::TEXT_2;
+    let kw_color = Color32::from_rgb(180, 140, 255); // Purple keyword
+    let type_color = Color32::from_rgb(100, 190, 255); // Cyan type
+    let string_color = Color32::from_rgb(255, 180, 100); // Orange string
+    let comment_color = MatteBlackTheme::TEXT_3; // Dark grey comment
+    let number_color = Color32::from_rgb(140, 220, 160); // Mint number
+    let default_color = MatteBlackTheme::TEXT_1;
 
-    let trimmed = line.trim_start();
-    if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') {
-        job.append(line, 0.0, text_format(comment_color));
-        return job;
-    }
-
-    if trimmed.starts_with('"') {
-        job.append(line, 0.0, text_format(string_color));
-        return job;
-    }
-
-    let words = line.split_inclusive(|c: char| !c.is_alphanumeric() && c != '_');
-    for word in words {
-        let clean = word.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_');
-        let trailing = &word[clean.len()..];
-
-        let is_keyword = matches!(
-            clean,
-            "fn" | "let" | "mut" | "pub" | "struct" | "enum" | "impl" | "use" | "mod"
-                | "if" | "else" | "match" | "loop" | "while" | "for" | "in" | "return"
-                | "int" | "void" | "char" | "volatile" | "static" | "const" | "uint32_t"
-                | "uint16_t" | "uint8_t" | "extern" | "auto" | "break" | "continue"
-        );
-
-        let is_type = matches!(
-            clean,
-            "u8" | "u16" | "u32" | "u64" | "usize" | "i8" | "i16" | "i32" | "i64"
-                | "bool" | "String" | "Option" | "Result" | "Vec" | "PanicInfo"
-        );
-
-        let is_number = clean.chars().next().is_some_and(|c| c.is_ascii_digit());
-
-        let color = if is_keyword {
-            kw_color
-        } else if is_type {
-            type_color
-        } else if is_number {
-            number_color
-        } else {
-            default_color
-        };
-
-        job.append(clean, 0.0, text_format(color));
-        if !trailing.is_empty() {
-            job.append(trailing, 0.0, text_format(default_color));
+    for line in code.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') {
+            job.append(line, 0.0, text_format(comment_color));
+            job.append("\n", 0.0, text_format(default_color));
+            continue;
         }
+
+        let words = line.split_inclusive(|c: char| !c.is_alphanumeric() && c != '_');
+        for word in words {
+            let clean = word.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_');
+            let trailing = &word[clean.len()..];
+
+            let is_keyword = matches!(
+                clean,
+                "fn" | "let" | "mut" | "pub" | "struct" | "enum" | "impl" | "use" | "mod"
+                    | "if" | "else" | "match" | "loop" | "while" | "for" | "in" | "return"
+                    | "int" | "void" | "char" | "volatile" | "static" | "const" | "uint32_t"
+                    | "uint16_t" | "uint8_t" | "int32_t" | "extern" | "auto" | "break" | "continue"
+            );
+
+            let is_type = matches!(
+                clean,
+                "u8" | "u16" | "u32" | "u64" | "usize" | "i8" | "i16" | "i32" | "i64"
+                    | "bool" | "String" | "Option" | "Result" | "Vec" | "HAL_StatusTypeDef"
+                    | "GPIO_InitTypeDef" | "UART_HandleTypeDef"
+            );
+
+            let is_number = clean.chars().next().is_some_and(|c| c.is_ascii_digit());
+
+            let color = if is_keyword {
+                kw_color
+            } else if is_type {
+                type_color
+            } else if is_number {
+                number_color
+            } else {
+                default_color
+            };
+
+            job.append(clean, 0.0, text_format(color));
+            if !trailing.is_empty() {
+                let tr_color = if trailing.contains('"') { string_color } else { default_color };
+                job.append(trailing, 0.0, text_format(tr_color));
+            }
+        }
+        job.append("\n", 0.0, text_format(default_color));
     }
 
     job

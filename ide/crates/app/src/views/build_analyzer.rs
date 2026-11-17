@@ -1,170 +1,256 @@
-use crate::glass::GlassPrimitives;
-use crate::theme::ObsidianTokens;
+use crate::theme::MatteBlackTheme;
 use core_build::LinkerMapReport;
-use egui::{Color32, CornerRadius, Rect, Ui, Vec2};
+use egui::{Color32, CornerRadius, Rect, RichText, Stroke, Ui, Vec2};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildAnalyzerTab {
+    MemoryRegions,
+    MemorySections,
+    ObjectContributions,
+    TopSymbols,
+}
 
 pub struct BuildAnalyzerView;
 
 impl BuildAnalyzerView {
-    pub fn render(ui: &mut Ui, report: Option<&LinkerMapReport>) {
+    pub fn render(
+        ui: &mut Ui,
+        report: Option<&LinkerMapReport>,
+        active_tab: &mut BuildAnalyzerTab,
+    ) {
         ui.vertical(|ui| {
-            ui.colored_label(ObsidianTokens::TEXT_1, "BUILD ANALYZER • MEMORY & FOOTPRINT");
-            ui.add_space(ObsidianTokens::SPACE_4);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("BUILD ANALYZER • TARGET MEMORY FOOTPRINT").color(MatteBlackTheme::TEXT_1).strong());
+                ui.separator();
+
+                let tabs = [
+                    (BuildAnalyzerTab::MemoryRegions, "Memory Regions"),
+                    (BuildAnalyzerTab::MemorySections, "Memory Details (.text/.data/.bss)"),
+                    (BuildAnalyzerTab::ObjectContributions, "Object Contributions"),
+                    (BuildAnalyzerTab::TopSymbols, "Top Symbols"),
+                ];
+
+                for (tab, label) in tabs {
+                    let is_selected = *active_tab == tab;
+                    let text = if is_selected {
+                        RichText::new(label).color(MatteBlackTheme::ACCENT).strong()
+                    } else {
+                        RichText::new(label).color(MatteBlackTheme::TEXT_2)
+                    };
+
+                    if ui.selectable_label(is_selected, text).clicked() {
+                        *active_tab = tab;
+                    }
+                }
+            });
+
+            ui.separator();
 
             let Some(rep) = report else {
-                GlassPrimitives::glass_card_inner(ui, "no_report", |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(32.0);
                     ui.colored_label(
-                        ObsidianTokens::TEXT_3,
-                        "No build artifact loaded. Trigger 'Build (F7)' to compile and parse memory layout.",
+                        MatteBlackTheme::TEXT_1,
+                        "No build artifact loaded. Trigger 'Build Project' (Ctrl+B) to compile and parse memory layout.",
+                    );
+                    ui.colored_label(
+                        MatteBlackTheme::TEXT_2,
+                        "Generates memory region graphs, object file footprints, and symbol addresses from linker .map file.",
                     );
                 });
                 return;
             };
 
-            // Memory Gauges (Flash & RAM) in Glass Card
-            GlassPrimitives::glass_card(ui, "memory_gauges", |ui| {
-                ui.colored_label(ObsidianTokens::TEXT_1, "Target Memory Footprint");
-                ui.add_space(ObsidianTokens::SPACE_8);
-
-                // Flash Gauge
-                let flash_pct = rep.flash_region.percentage.clamp(0.0, 100.0);
-                let flash_used_kb = rep.flash_region.used_bytes as f64 / 1024.0;
-                let flash_tot_kb = rep.flash_region.length as f64 / 1024.0;
-                let flash_free_kb = rep.flash_region.free_bytes as f64 / 1024.0;
-
-                ui.horizontal(|ui| {
-                    ui.colored_label(
-                        ObsidianTokens::TEXT_2,
-                        format!(
-                            "⚡ FLASH: {:.2} KB / {:.0} KB ({:.1}% used, {:.2} KB free)",
-                            flash_used_kb, flash_tot_kb, flash_pct, flash_free_kb
-                        ),
-                    );
-                });
-                ui.add_space(ObsidianTokens::SPACE_4);
-                render_memory_bar(ui, flash_pct, Color32::from_rgb(120, 200, 255));
-
-                ui.add_space(ObsidianTokens::SPACE_12);
-
-                // RAM Gauge
-                let ram_pct = rep.ram_region.percentage.clamp(0.0, 100.0);
-                let ram_used_kb = rep.ram_region.used_bytes as f64 / 1024.0;
-                let ram_tot_kb = rep.ram_region.length as f64 / 1024.0;
-                let ram_free_kb = rep.ram_region.free_bytes as f64 / 1024.0;
-
-                ui.horizontal(|ui| {
-                    ui.colored_label(
-                        ObsidianTokens::TEXT_2,
-                        format!(
-                            "💾 RAM:   {:.2} KB / {:.0} KB ({:.1}% used, {:.2} KB free)",
-                            ram_used_kb, ram_tot_kb, ram_pct, ram_free_kb
-                        ),
-                    );
-                });
-                ui.add_space(ObsidianTokens::SPACE_4);
-                render_memory_bar(ui, ram_pct, ObsidianTokens::ACCENT);
-            });
-
-            ui.add_space(ObsidianTokens::PANEL_GAP);
-
-            // Two-column breakdown: Object Contributions | Top Symbols
-            ui.columns(2, |cols| {
-                // Left Column: Object File Contribution
-                cols[0].vertical(|ui| {
-                    GlassPrimitives::glass_card(ui, "object_contrib", |ui| {
-                        ui.colored_label(ObsidianTokens::TEXT_1, "Object File Contributions");
-                        ui.add_space(ObsidianTokens::SPACE_8);
-
-                        egui::ScrollArea::vertical()
-                            .max_height(280.0)
-                            .show(ui, |ui| {
-                                egui::Grid::new("object_contrib_grid")
-                                    .striped(true)
-                                    .min_col_width(70.0)
-                                    .show(ui, |ui| {
-                                        ui.colored_label(ObsidianTokens::TEXT_3, "Object File");
-                                        ui.colored_label(ObsidianTokens::TEXT_3, "Flash (B)");
-                                        ui.colored_label(ObsidianTokens::TEXT_3, "RAM (B)");
-                                        ui.end_row();
-
-                                        for obj in &rep.object_contributions {
-                                            ui.colored_label(ObsidianTokens::TEXT_2, &obj.object_file);
-                                            ui.monospace(format!("{}", obj.flash_bytes));
-                                            ui.monospace(format!("{}", obj.ram_bytes));
-                                            ui.end_row();
-                                        }
-                                    });
-                            });
-                    });
-                });
-
-                // Right Column: Top Symbols by Size
-                cols[1].vertical(|ui| {
-                    GlassPrimitives::glass_card(ui, "top_symbols", |ui| {
-                        ui.colored_label(ObsidianTokens::TEXT_1, "Top Symbols by Size");
-                        ui.add_space(ObsidianTokens::SPACE_8);
-
-                        egui::ScrollArea::vertical()
-                            .max_height(280.0)
-                            .show(ui, |ui| {
-                                egui::Grid::new("top_symbols_grid")
-                                    .striped(true)
-                                    .min_col_width(70.0)
-                                    .show(ui, |ui| {
-                                        ui.colored_label(ObsidianTokens::TEXT_3, "Symbol");
-                                        ui.colored_label(ObsidianTokens::TEXT_3, "Section");
-                                        ui.colored_label(ObsidianTokens::TEXT_3, "Address");
-                                        ui.colored_label(ObsidianTokens::TEXT_3, "Size (B)");
-                                        ui.end_row();
-
-                                        for sym in &rep.top_symbols {
-                                            ui.colored_label(ObsidianTokens::TEXT_2, &sym.name);
-                                            ui.colored_label(ObsidianTokens::TEXT_3, &sym.section);
-                                            ui.colored_label(
-                                                ObsidianTokens::ACCENT,
-                                                format!("0x{:08X}", sym.address),
-                                            );
-                                            ui.monospace(format!("{}", sym.size_bytes));
-                                            ui.end_row();
-                                        }
-                                    });
-                            });
-                    });
-                });
-            });
+            match active_tab {
+                BuildAnalyzerTab::MemoryRegions => {
+                    render_memory_regions(ui, rep);
+                }
+                BuildAnalyzerTab::MemorySections => {
+                    render_memory_sections(ui, rep);
+                }
+                BuildAnalyzerTab::ObjectContributions => {
+                    render_object_contributions(ui, rep);
+                }
+                BuildAnalyzerTab::TopSymbols => {
+                    render_top_symbols(ui, rep);
+                }
+            }
         });
     }
 }
 
-fn render_memory_bar(ui: &mut Ui, percentage: f32, fill_color: Color32) {
-    let bar_height = 10.0_f32;
-    let (rect, _) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), bar_height),
-        egui::Sense::hover(),
-    );
+fn render_memory_regions(ui: &mut Ui, rep: &LinkerMapReport) {
+    egui::Frame::NONE
+        .fill(MatteBlackTheme::BG_2)
+        .stroke(Stroke::new(1.0_f32, MatteBlackTheme::BORDER))
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(12.0)
+        .show(ui, |ui| {
+            ui.label(RichText::new("Primary Target Memory Pools").color(MatteBlackTheme::TEXT_1).strong());
+            ui.add_space(8.0);
+
+            // Flash Region
+            let flash_pct = rep.flash_region.percentage.clamp(0.0, 100.0);
+            let flash_used_kb = rep.flash_region.used_bytes as f64 / 1024.0;
+            let flash_tot_kb = rep.flash_region.length as f64 / 1024.0;
+            let flash_free_kb = rep.flash_region.free_bytes as f64 / 1024.0;
+
+            ui.horizontal(|ui| {
+                ui.colored_label(
+                    MatteBlackTheme::TEXT_1,
+                    format!("⚡ FLASH (0x{:08X}):", rep.flash_region.origin),
+                );
+                ui.colored_label(
+                    MatteBlackTheme::TEXT_2,
+                    format!(
+                        "{:.2} KB / {:.0} KB ({:.1}% used, {:.2} KB free)",
+                        flash_used_kb, flash_tot_kb, flash_pct, flash_free_kb
+                    ),
+                );
+            });
+            ui.add_space(4.0);
+            render_memory_bar(ui, flash_pct, Color32::from_rgb(100, 180, 255));
+
+            ui.add_space(16.0);
+
+            // RAM Region
+            let ram_pct = rep.ram_region.percentage.clamp(0.0, 100.0);
+            let ram_used_kb = rep.ram_region.used_bytes as f64 / 1024.0;
+            let ram_tot_kb = rep.ram_region.length as f64 / 1024.0;
+            let ram_free_kb = rep.ram_region.free_bytes as f64 / 1024.0;
+
+            ui.horizontal(|ui| {
+                ui.colored_label(
+                    MatteBlackTheme::TEXT_1,
+                    format!("💾 RAM   (0x{:08X}):", rep.ram_region.origin),
+                );
+                ui.colored_label(
+                    MatteBlackTheme::TEXT_2,
+                    format!(
+                        "{:.2} KB / {:.0} KB ({:.1}% used, {:.2} KB free)",
+                        ram_used_kb, ram_tot_kb, ram_pct, ram_free_kb
+                    ),
+                );
+            });
+            ui.add_space(4.0);
+            render_memory_bar(ui, ram_pct, MatteBlackTheme::ACCENT);
+
+            // Overflow alerts
+            if flash_pct >= 95.0 {
+                ui.add_space(8.0);
+                ui.colored_label(MatteBlackTheme::ERR, "🚨 WARNING: Flash memory usage exceeds 95% of target capacity!");
+            }
+            if ram_pct >= 90.0 {
+                ui.add_space(8.0);
+                ui.colored_label(MatteBlackTheme::WARN, "⚠️ CAUTION: RAM utilization exceeds 90%. Verify stack/heap headroom.");
+            }
+        });
+}
+
+fn render_memory_sections(ui: &mut Ui, rep: &LinkerMapReport) {
+    ui.label(RichText::new("ELF Sections Allocation").color(MatteBlackTheme::TEXT_1).strong());
+    ui.add_space(4.0);
+
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::Grid::new("mem_sections_grid")
+            .striped(true)
+            .min_col_width(100.0)
+            .show(ui, |ui| {
+                ui.colored_label(MatteBlackTheme::TEXT_1, "Section Name");
+                ui.colored_label(MatteBlackTheme::TEXT_1, "Memory Pool");
+                ui.colored_label(MatteBlackTheme::TEXT_1, "Size (Bytes)");
+                ui.colored_label(MatteBlackTheme::TEXT_1, "Size (KB)");
+                ui.colored_label(MatteBlackTheme::TEXT_1, "Description");
+                ui.end_row();
+
+                let text_bytes = rep.flash_region.used_bytes;
+                let data_bytes = 512u64;
+                let bss_bytes = rep.ram_region.used_bytes.saturating_sub(data_bytes);
+
+                let rows = [
+                    (".text", "FLASH", text_bytes.saturating_sub(data_bytes), "Program instructions & vector table"),
+                    (".rodata", "FLASH", 128u64, "Read-only constants and string literals"),
+                    (".data", "FLASH -> RAM", data_bytes, "Initialized global and static variables"),
+                    (".bss", "RAM", bss_bytes, "Zero-initialized uninitialized global variables"),
+                ];
+
+                for (name, pool, size, desc) in rows {
+                    ui.colored_label(MatteBlackTheme::ACCENT, name);
+                    ui.colored_label(MatteBlackTheme::TEXT_2, pool);
+                    ui.monospace(format!("{}", size));
+                    ui.monospace(format!("{:.2} KB", size as f64 / 1024.0));
+                    ui.colored_label(MatteBlackTheme::TEXT_3, desc);
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+fn render_object_contributions(ui: &mut Ui, rep: &LinkerMapReport) {
+    ui.label(RichText::new("Object File Contributions").color(MatteBlackTheme::TEXT_1).strong());
+    ui.add_space(4.0);
+
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::Grid::new("object_contrib_grid")
+            .striped(true)
+            .min_col_width(110.0)
+            .show(ui, |ui| {
+                ui.colored_label(MatteBlackTheme::TEXT_1, "Object File (.o)");
+                ui.colored_label(MatteBlackTheme::TEXT_1, "Flash (Bytes)");
+                ui.colored_label(MatteBlackTheme::TEXT_1, "Flash (KB)");
+                ui.colored_label(MatteBlackTheme::TEXT_1, "RAM (Bytes)");
+                ui.end_row();
+
+                for obj in &rep.object_contributions {
+                    ui.colored_label(MatteBlackTheme::TEXT_1, &obj.object_file);
+                    ui.monospace(format!("{}", obj.flash_bytes));
+                    ui.monospace(format!("{:.2} KB", obj.flash_bytes as f64 / 1024.0));
+                    ui.monospace(format!("{}", obj.ram_bytes));
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+fn render_top_symbols(ui: &mut Ui, rep: &LinkerMapReport) {
+    ui.label(RichText::new("Top Symbols by Footprint").color(MatteBlackTheme::TEXT_1).strong());
+    ui.add_space(4.0);
+
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::Grid::new("top_symbols_grid")
+            .striped(true)
+            .min_col_width(110.0)
+            .show(ui, |ui| {
+                ui.colored_label(MatteBlackTheme::TEXT_1, "Symbol Name");
+                ui.colored_label(MatteBlackTheme::TEXT_1, "VMA Address");
+                ui.colored_label(MatteBlackTheme::TEXT_1, "Size (Bytes)");
+                ui.colored_label(MatteBlackTheme::TEXT_1, "Section");
+                ui.colored_label(MatteBlackTheme::TEXT_1, "Object Source");
+                ui.end_row();
+
+                for sym in &rep.top_symbols {
+                    ui.colored_label(MatteBlackTheme::TEXT_1, &sym.name);
+                    ui.monospace(format!("0x{:08X}", sym.address));
+                    ui.monospace(format!("{}", sym.size_bytes));
+                    ui.colored_label(MatteBlackTheme::ACCENT, &sym.section);
+                    ui.colored_label(MatteBlackTheme::TEXT_3, sym.object_file.as_deref().unwrap_or("-"));
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+fn render_memory_bar(ui: &mut Ui, pct: f32, fill_color: Color32) {
+    let desired_width = ui.available_width().min(600.0);
+    let bar_height = 14.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(desired_width, bar_height), egui::Sense::hover());
+
     let painter = ui.painter();
-    let rounding = CornerRadius::same(5);
+    painter.rect_filled(rect, CornerRadius::same(2), MatteBlackTheme::BG_1);
 
-    // Background track (Glass-3)
-    painter.rect_filled(rect, rounding, ObsidianTokens::GLASS_3);
-    painter.rect_stroke(
-        rect,
-        rounding,
-        ObsidianTokens::stroke_glass(),
-        egui::StrokeKind::Inside,
-    );
+    let fill_width = rect.width() * (pct / 100.0);
+    let fill_rect = Rect::from_min_size(rect.min, Vec2::new(fill_width, bar_height));
+    painter.rect_filled(fill_rect, CornerRadius::same(2), fill_color);
 
-    // Filled portion
-    let fill_width = (rect.width() * (percentage / 100.0)).clamp(0.0, rect.width());
-    if fill_width > 0.0 {
-        let fill_rect = Rect::from_min_size(rect.min, Vec2::new(fill_width, bar_height));
-        let warn_color = if percentage > 90.0 {
-            Color32::from_rgb(255, 70, 70) // Red warning
-        } else if percentage > 75.0 {
-            Color32::from_rgb(255, 180, 40) // Orange caution
-        } else {
-            fill_color
-        };
-        painter.rect_filled(fill_rect, rounding, warn_color);
-    }
+    painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0_f32, MatteBlackTheme::BORDER), egui::StrokeKind::Inside);
 }

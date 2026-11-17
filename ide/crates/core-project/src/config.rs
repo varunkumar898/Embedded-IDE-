@@ -17,7 +17,7 @@ pub enum ProjectError {
     Unsupported(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TargetVendor {
     Stm32,
@@ -25,8 +25,16 @@ pub enum TargetVendor {
     Espressif,
     Nordic,
     RaspberryPi,
+    Microchip,
+    TexasInstruments,
+    Renesas,
+    GigaDevice,
+    Wch,
+    SiliconLabs,
+    Infineon,
     GenericArm,
     GenericRiscV,
+    Generic,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +148,8 @@ pub struct ProjectConfig {
     pub active_config: String,
     pub configs: BTreeMap<String, BuildConfig>,
     pub probe: ProbeConfig,
+    #[serde(default)]
+    pub project_dir: Option<Utf8PathBuf>,
 }
 
 impl ProjectConfig {
@@ -180,6 +190,7 @@ impl ProjectConfig {
             active_config: "Debug".into(),
             configs,
             probe: ProbeConfig::default(),
+            project_dir: None,
         }
     }
 }

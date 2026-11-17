@@ -1,6 +1,8 @@
+use crate::glass::GlassPrimitives;
+use crate::theme::ObsidianTokens;
 use core_debug::{DebugConfiguration, DebugInterface, ResetType};
 use core_transport::ProbeDescriptor;
-use egui::{Color32, Ui};
+use egui::Ui;
 
 pub struct DebugConfigDialog;
 
@@ -12,27 +14,27 @@ impl DebugConfigDialog {
         on_launch: &mut impl FnMut(),
     ) {
         ui.vertical(|ui| {
-            ui.heading("Debug Configurations (STM32CubeIDE Style)");
-            ui.label("Configure SWD/JTAG debug probes, reset strategies, and trace options.");
-            ui.add_space(8.0);
+            ui.colored_label(ObsidianTokens::TEXT_1, "DEBUG CONFIGURATIONS");
+            ui.colored_label(ObsidianTokens::TEXT_3, "SWD/JTAG interface settings, clock speeds, and reset strategies.");
+            ui.add_space(ObsidianTokens::SPACE_8);
 
-            ui.group(|ui| {
-                ui.strong("Target & Hardware Probe");
-                ui.separator();
+            GlassPrimitives::glass_card_inner(ui, "debug_config_inner", |ui| {
+                ui.colored_label(ObsidianTokens::TEXT_1, "Target & Hardware Probe");
+                ui.add_space(ObsidianTokens::SPACE_8);
 
                 egui::Grid::new("debug_config_grid")
                     .striped(true)
                     .min_col_width(140.0)
                     .show(ui, |ui| {
-                        ui.label("Configuration Name:");
+                        ui.colored_label(ObsidianTokens::TEXT_3, "Configuration Name:");
                         ui.text_edit_singleline(&mut config.config_name);
                         ui.end_row();
 
-                        ui.label("Target Microcontroller:");
+                        ui.colored_label(ObsidianTokens::TEXT_3, "Target Chip:");
                         ui.monospace(&config.target_chip);
                         ui.end_row();
 
-                        ui.label("Debug Probe:");
+                        ui.colored_label(ObsidianTokens::TEXT_3, "Debug Probe:");
                         egui::ComboBox::from_id_salt("probe_select")
                             .selected_text(&config.probe_identifier)
                             .show_ui(ui, |ui| {
@@ -46,14 +48,18 @@ impl DebugConfigDialog {
                             });
                         ui.end_row();
 
-                        ui.label("Debug Interface:");
+                        ui.colored_label(ObsidianTokens::TEXT_3, "Interface:");
                         ui.horizontal(|ui| {
-                            ui.selectable_value(&mut config.interface, DebugInterface::Swd, "SWD (Serial Wire)");
-                            ui.selectable_value(&mut config.interface, DebugInterface::Jtag, "JTAG");
+                            if GlassPrimitives::glass_pill(ui, "SWD", config.interface == DebugInterface::Swd).clicked() {
+                                config.interface = DebugInterface::Swd;
+                            }
+                            if GlassPrimitives::glass_pill(ui, "JTAG", config.interface == DebugInterface::Jtag).clicked() {
+                                config.interface = DebugInterface::Jtag;
+                            }
                         });
                         ui.end_row();
 
-                        ui.label("Interface Clock Speed:");
+                        ui.colored_label(ObsidianTokens::TEXT_3, "Clock Speed:");
                         egui::ComboBox::from_id_salt("speed_select")
                             .selected_text(format!("{} kHz", config.speed_khz))
                             .show_ui(ui, |ui| {
@@ -63,7 +69,7 @@ impl DebugConfigDialog {
                             });
                         ui.end_row();
 
-                        ui.label("Reset Strategy:");
+                        ui.colored_label(ObsidianTokens::TEXT_3, "Reset Strategy:");
                         egui::ComboBox::from_id_salt("reset_select")
                             .selected_text(match config.reset_type {
                                 ResetType::Software => "Software System Reset",
@@ -79,15 +85,15 @@ impl DebugConfigDialog {
                             });
                         ui.end_row();
 
-                        ui.label("Connect Under Reset:");
-                        ui.checkbox(&mut config.connect_under_reset, "Halt target before executing bootloader");
+                        ui.colored_label(ObsidianTokens::TEXT_3, "Connect Under Reset:");
+                        ui.checkbox(&mut config.connect_under_reset, "Halt target before bootloader");
                         ui.end_row();
 
-                        ui.label("Startup Breakpoint:");
-                        ui.checkbox(&mut config.run_to_main, "Break at main() function automatically");
+                        ui.colored_label(ObsidianTokens::TEXT_3, "Startup Breakpoint:");
+                        ui.checkbox(&mut config.run_to_main, "Break at main()");
                         ui.end_row();
 
-                        ui.label("Trace & Telemetry:");
+                        ui.colored_label(ObsidianTokens::TEXT_3, "Trace & Telemetry:");
                         ui.horizontal(|ui| {
                             ui.checkbox(&mut config.enable_rtt, "SEGGER RTT");
                             ui.checkbox(&mut config.enable_semihosting, "Semihosting");
@@ -96,12 +102,12 @@ impl DebugConfigDialog {
                     });
             });
 
-            ui.add_space(10.0);
+            ui.add_space(ObsidianTokens::SPACE_12);
             ui.horizontal(|ui| {
-                if ui.button("🚀 Start Debug Session").clicked() {
+                if GlassPrimitives::glass_button(ui, "🚀 Launch Debug Session").clicked() {
                     on_launch();
                 }
-                ui.colored_label(Color32::from_rgb(100, 200, 255), "Settings automatically saved to .ide.toml");
+                ui.colored_label(ObsidianTokens::TEXT_3, "Stored in .ide.toml");
             });
         });
     }

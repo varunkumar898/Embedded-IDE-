@@ -55,7 +55,7 @@ impl DebugView {
                 ui.colored_label(ObsidianTokens::TEXT_1, "HARDWARE DEBUGGER");
                 ui.add_space(ObsidianTokens::SPACE_8);
 
-                let is_running = matches!(state.execution_state, TargetExecutionState::Running);
+                let _is_running = matches!(state.execution_state, TargetExecutionState::Running);
                 let (status_str, is_pos) = match state.execution_state {
                     TargetExecutionState::Disconnected => ("DISCONNECTED", false),
                     TargetExecutionState::Connected => ("CONNECTED", true),

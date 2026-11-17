@@ -24,3 +24,8 @@ core-disasm = { path = "../core-disasm" }
 core-re = { path = "../core-re" }
 core-flash = { path = "../core-flash" }
 core-lsp = { path = "../core-lsp" }
+core-detect = { path = "../core-detect" }
+core-framework = { path = "../core-framework" }
+core-devconfig = { path = "../core-devconfig" }
+egui_dock = "0.16"
+image = { version = "0.25", default-features = false, features = ["png"] }

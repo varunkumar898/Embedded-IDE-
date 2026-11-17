@@ -1,6 +1,8 @@
+use crate::glass::GlassPrimitives;
+use crate::theme::ObsidianTokens;
 use core_device_db::{DeviceDatabase, DeviceDefinition};
 use core_project::{Framework, Language, ProjectTemplateOptions, TargetVendor};
-use egui::{Color32, Ui};
+use egui::Ui;
 
 #[derive(Debug, Clone)]
 pub struct NewProjectWizardState {
@@ -171,10 +173,10 @@ impl NewProjectWizard {
                     });
             });
 
-            ui.add_space(10.0);
+            ui.add_space(ObsidianTokens::SPACE_12);
 
             ui.horizontal(|ui| {
-                if ui.button("🚀 Create & Initialize Project").clicked() {
+                if GlassPrimitives::glass_button(ui, "🚀 Create & Initialize Project").clicked() {
                     if let Ok(dev) = db.get(&state.selected_part) {
                         let target_mcu = dev.to_target_mcu();
                         let proj_path = camino::Utf8PathBuf::from(&state.output_dir).join(&state.project_name);
@@ -187,7 +189,7 @@ impl NewProjectWizard {
                         });
                     }
                 }
-                ui.colored_label(Color32::from_rgb(100, 200, 255), "Generates linker script, startup code, CMake/Cargo presets");
+                ui.colored_label(ObsidianTokens::TEXT_3, "Generates linker script, startup code, CMake/Cargo presets");
             });
         });
 
@@ -196,16 +198,10 @@ impl NewProjectWizard {
 
     fn render_chip_spec_badge(ui: &mut Ui, dev: &DeviceDefinition) {
         ui.horizontal(|ui| {
-            ui.label("Core Architecture:");
-            ui.colored_label(Color32::from_rgb(255, 200, 50), &dev.core);
-            ui.separator();
-            ui.label("Clock:");
-            ui.colored_label(Color32::from_rgb(100, 220, 100), format!("{} MHz", dev.default_clock_hz / 1_000_000));
-            ui.separator();
             let target = dev.to_target_mcu();
-            ui.label(format!("FLASH: {} KB", target.flash_bytes / 1024));
-            ui.separator();
-            ui.label(format!("RAM: {} KB", target.ram_bytes / 1024));
+            let clock_mhz = dev.default_clock_hz / 1_000_000;
+            let summary = format!("{} • {}MHz • {}KB Flash • {}KB RAM", dev.core, clock_mhz, target.flash_bytes / 1024, target.ram_bytes / 1024);
+            GlassPrimitives::glass_pill(ui, &summary, true);
         });
     }
 }
