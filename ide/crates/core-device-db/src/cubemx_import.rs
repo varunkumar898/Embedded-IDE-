@@ -29,10 +29,18 @@ impl CubeMxImporter {
                         if path.is_dir() {
                             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                             if name.starts_with("STM32CubeIDE") || name.starts_with("STM32CubeMX") {
-                                let mcu_db = path.join("plugins").join("com.st.stm32cube.common.mx_").join("db").join("mcu");
+                                let mcu_db = path
+                                    .join("plugins")
+                                    .join("com.st.stm32cube.common.mx_")
+                                    .join("db")
+                                    .join("mcu");
                                 installs.push(CubeMxInstallation {
                                     root_path: path.clone(),
-                                    mcu_db_path: if mcu_db.exists() { mcu_db } else { path.join("db").join("mcu") },
+                                    mcu_db_path: if mcu_db.exists() {
+                                        mcu_db
+                                    } else {
+                                        path.join("db").join("mcu")
+                                    },
                                     version: name.to_string(),
                                 });
                             }

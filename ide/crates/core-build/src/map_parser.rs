@@ -48,17 +48,15 @@ impl LinkerMapParser {
         // Regex for Memory Configuration:
         // FLASH   0x0000000008000000  0x0000000000080000  xr
         // RAM     0x0000000020000000  0x0000000000018000  xrw
-        let mem_re = Regex::new(
-            r"^\s*([A-Za-z0-9_]+)\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+([rxw]+)",
-        )
-        .unwrap();
+        let mem_re =
+            Regex::new(r"^\s*([A-Za-z0-9_]+)\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+([rxw]+)")
+                .unwrap();
 
         // Regex for section allocation line:
         //  .text.main     0x0000000008000180       0x3c src/main.o
-        let sec_re = Regex::new(
-            r"^\s*(\.[a-zA-Z0-9_\.]+)\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+(.*\.o)$",
-        )
-        .unwrap();
+        let sec_re =
+            Regex::new(r"^\s*(\.[a-zA-Z0-9_\.]+)\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+(.*\.o)$")
+                .unwrap();
 
         // Regex for symbol definition line:
         //                0x0000000008000180                main
@@ -71,10 +69,10 @@ impl LinkerMapParser {
             // Check Memory Configuration
             if let Some(caps) = mem_re.captures(line) {
                 let name = caps.get(1).map_or("", |m| m.as_str());
-                let origin = u64::from_str_radix(caps.get(2).map_or("0", |m| m.as_str()), 16)
-                    .unwrap_or(0);
-                let length = u64::from_str_radix(caps.get(3).map_or("0", |m| m.as_str()), 16)
-                    .unwrap_or(0);
+                let origin =
+                    u64::from_str_radix(caps.get(2).map_or("0", |m| m.as_str()), 16).unwrap_or(0);
+                let length =
+                    u64::from_str_radix(caps.get(3).map_or("0", |m| m.as_str()), 16).unwrap_or(0);
 
                 if name.eq_ignore_ascii_case("FLASH") || name.eq_ignore_ascii_case("ROM") {
                     report.flash_region.name = name.to_string();
@@ -90,17 +88,19 @@ impl LinkerMapParser {
             // Check Section Allocation
             if let Some(caps) = sec_re.captures(line) {
                 let sec = caps.get(1).map_or("", |m| m.as_str()).to_string();
-                let addr = u64::from_str_radix(caps.get(2).map_or("0", |m| m.as_str()), 16)
-                    .unwrap_or(0);
-                let size = u64::from_str_radix(caps.get(3).map_or("0", |m| m.as_str()), 16)
-                    .unwrap_or(0);
+                let addr =
+                    u64::from_str_radix(caps.get(2).map_or("0", |m| m.as_str()), 16).unwrap_or(0);
+                let size =
+                    u64::from_str_radix(caps.get(3).map_or("0", |m| m.as_str()), 16).unwrap_or(0);
                 let obj = caps.get(4).map_or("", |m| m.as_str()).to_string();
 
                 current_sec_name = sec.clone();
                 current_obj_name = Some(obj.clone());
 
                 let is_ram = sec.starts_with(".data") || sec.starts_with(".bss");
-                let is_flash = sec.starts_with(".text") || sec.starts_with(".rodata") || sec.starts_with(".isr_vector");
+                let is_flash = sec.starts_with(".text")
+                    || sec.starts_with(".rodata")
+                    || sec.starts_with(".isr_vector");
 
                 let entry = object_map.entry(obj.clone()).or_insert((0, 0));
                 if is_flash {
@@ -123,8 +123,8 @@ impl LinkerMapParser {
                     });
                 }
             } else if let Some(caps) = sym_re.captures(line) {
-                let addr = u64::from_str_radix(caps.get(1).map_or("0", |m| m.as_str()), 16)
-                    .unwrap_or(0);
+                let addr =
+                    u64::from_str_radix(caps.get(1).map_or("0", |m| m.as_str()), 16).unwrap_or(0);
                 let sym_name = caps.get(2).map_or("", |m| m.as_str()).to_string();
 
                 if !sym_name.starts_with('.') && !sym_name.starts_with('_') {

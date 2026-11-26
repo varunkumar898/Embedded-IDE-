@@ -1,0 +1,158 @@
+backend::tests::test_backend_dispatcher_auto: test
+backend::tests::test_base64_decode: test
+backend::tests::test_build_server_status_evaluation_all_states: test
+backend::tests::test_detector_rate_limiting_runs_at_most_once_per_interval: test
+backend::tests::test_remote_build_config_defaults: test
+complexity::tests::test_c_cyclomatic_complexity: test
+complexity::tests::test_rust_cyclomatic_complexity: test
+map_parser::tests::test_parse_gnu_ld_map_sample: test
+runner::tests::test_core_to_target_triple_mapping: test
+stack_usage::tests::test_parse_su_file: test
+tests::test_build_footprint_calculation: test
+tests::test_parse_gcc_diagnostics: test
+tests::test_parse_rustc_diagnostics: test
+
+13 tests, 0 benchmarks
+fault_analyzer::tests::test_decode_null_pointer_deref: test
+multicore::tests::test_multicore_mapping: test
+rtos::tests::test_rtos_stack_metrics: test
+stlink::tests::test_stlink_enter_swd_and_halt_and_read_mem: test
+stlink::tests::test_stlink_identify_chip_in_db: test
+stlink::tests::test_stlink_read_core_registers: test
+stlink::tests::test_stlink_read_flash_size_f1: test
+stlink::tests::test_stlink_read_version_packet_framing: test
+stlink::tests::test_stlink_voltage_reading: test
+tests::test_mock_debug_session_lifecycle: test
+
+10 tests, 0 benchmarks
+tests::test_classify_stlink: test
+tests::test_classify_uart_bridges: test
+tests::test_match_stm32_idcode: test
+
+3 tests, 0 benchmarks
+tests::test_merge_user_code: test
+
+1 test, 0 benchmarks
+cmsis_pack::tests::test_parse_pdsc_sample: test
+cubemx_import::tests::test_cubemx_detection_mock: test
+family::tests::test_chip_family_registry_logic_only: test
+family::tests::test_stm32f1_family_logic_only: test
+family::tests::test_stm32f4_family_logic_only: test
+index::tests::test_device_index_filter: test
+index::tests::test_device_index_min_flash: test
+tests::test_device_db_lookup: test
+tests::test_device_query_instant: test
+
+9 tests, 0 benchmarks
+diff::tests::test_asm_diff_summary: test
+dwarf::tests::test_dwarf_line_mapping_lookup: test
+tests::test_generate_sample_stm32_blink: test
+tests::test_interleaved_generation: test
+thumb::tests::test_thumb_disasm_full: test
+
+5 tests, 0 benchmarks
+esp_uart::tests::test_identify_esp32_variants: test
+esp_uart::tests::test_slip_encode_decode_roundtrip: test
+esp_uart::tests::test_sync_packet_generation: test
+flashing_backend::tests::test_an3155_uart_backend: test
+flashing_backend::tests::test_fallback_backend_initialization: test
+stm32_uart::tests::test_an3155_command_packet: test
+stm32_uart::tests::test_bootloader_read_and_write_memory: test
+stm32_uart::tests::test_bootloader_sync_and_get_id: test
+stm32_uart::tests::test_chip_pid_identification: test
+stm32_uart::tests::test_encode_address_checksum: test
+stm32_uart::tests::test_encode_write_packet: test
+tests::test_flasher_session_esp32_uart: test
+tests::test_flasher_session_success: test
+uf2::tests::test_uf2_roundtrip_rp2040: test
+
+14 tests, 0 benchmarks
+tests::test_framework_compatibility: test
+tests::test_generate_rust_embassy_tree: test
+tests::test_generate_stm32_hal_tree: test
+
+3 tests, 0 benchmarks
+tests::test_completion_request_generation: test
+tests::test_did_open_notification: test
+tests::test_lsp_message_framing: test
+tests::test_lsp_server_mapping: test
+
+4 tests, 0 benchmarks
+config::tests::test_project_config_roundtrip: test
+generator::tests::test_generate_c_project: test
+generator::tests::test_generate_rust_project: test
+importer::tests::test_import_stub_cubemx: test
+
+4 tests, 0 benchmarks
+entropy::tests::test_entropy_profile: test
+flirt::tests::test_flirt_match_hardfault: test
+ghidra_bridge::tests::test_ghidra_bridge_fallback: test
+prologue_scanner::tests::test_scan_thumb_functions: test
+tests::test_entropy_uniform_vs_constant: test
+tests::test_extract_strings: test
+tests::test_parse_cortex_m_vector_table: test
+vector_table::tests::test_parse_cortex_m_vectors_with_irqs: test
+
+8 tests, 0 benchmarks
+tests::test_c_fixed_point_round_trip: test
+tests::test_plot_stream_parser: test
+tests::test_plot_stream_parser_negative_floats: test
+tests::test_serial_port_config_dtr_rts_default_off: test
+tests::test_serial_port_state_messages: test
+tests::test_telemetry_ring_buffer_hex: test
+tests::test_wiring_check_banner_formatting: test
+win32_serial::tests::test_serial_config_formatting: test
+
+8 tests, 0 benchmarks
+tests::test_arm_toolchain_classification: test
+tests::test_rust_target_scan: test
+tests::test_scan_finds_cargo_and_rustc: test
+
+3 tests, 0 benchmarks
+discovery::tests::test_com_port_display_formatting: test
+discovery::tests::test_live_scan_serial_ports: test
+discovery::tests::test_scan_nucleo_composite_devices: test
+discovery::tests::test_stlink_pid_validation: test
+driver_helper::tests::test_device_lock_manager: test
+driver_helper::tests::test_driver_assessment_mock: test
+driver_helper::tests::test_generate_winusb_inf: test
+hotplug::tests::test_hotplug_delta: test
+session_log::tests::test_civil_calendar_algorithm: test
+session_log::tests::test_structured_session_logger: test
+tests::test_transport_manager_facade: test
+
+11 tests, 0 benchmarks
+enumeration::tests::test_live_devices: test
+enumeration::tests::test_non_stlink_ignored: test
+enumeration::tests::test_stlink_pid_parsing: test
+inf_gen::tests::test_inf_generation_arm64: test
+
+4 tests, 0 benchmarks
+instance_lock_tests::test_live_platform_process_checks: test
+instance_lock_tests::test_lock_acquire_fresh: test
+instance_lock_tests::test_lock_blocks_second_instance: test
+instance_lock_tests::test_lock_detects_pid_reuse: test
+instance_lock_tests::test_lock_guard_raii_drop: test
+instance_lock_tests::test_lock_recovers_corrupt_json: test
+instance_lock_tests::test_lock_recovers_empty_file: test
+instance_lock_tests::test_lock_recovers_stale_pid: test
+theme::tests::test_best_on_color: test
+theme::tests::test_no_hardcoded_colors_outside_theme: test
+theme::tests::test_wcag_theme_contrast_tokens: test
+
+11 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks
+0 tests, 0 benchmarks

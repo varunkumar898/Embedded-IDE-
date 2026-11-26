@@ -101,7 +101,10 @@ impl MultiCoreManager {
                     is_primary: false,
                 },
             ]
-        } else if chip_upper.contains("ESP32") && !chip_upper.contains("ESP32-C3") && !chip_upper.contains("ESP32-C6") {
+        } else if chip_upper.contains("ESP32")
+            && !chip_upper.contains("ESP32-C3")
+            && !chip_upper.contains("ESP32-C6")
+        {
             vec![
                 CoreDescriptor {
                     core_id: 0,
@@ -120,15 +123,13 @@ impl MultiCoreManager {
             ]
         } else {
             // Single-core target (STM32F4, LPC1768, ESP32-C3, etc.)
-            vec![
-                CoreDescriptor {
-                    core_id: 0,
-                    name: "Core 0 (Primary CPU)".into(),
-                    architecture: "Standard CPU Core".into(),
-                    clock_mhz: 84,
-                    is_primary: true,
-                },
-            ]
+            vec![CoreDescriptor {
+                core_id: 0,
+                name: "Core 0 (Primary CPU)".into(),
+                architecture: "Standard CPU Core".into(),
+                clock_mhz: 84,
+                is_primary: true,
+            }]
         }
     }
 }

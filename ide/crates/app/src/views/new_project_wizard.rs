@@ -145,6 +145,9 @@ impl NewProjectWizard {
                                 Framework::Embassy => "Embassy (Rust Async)",
                                 Framework::FreeRtos => "FreeRTOS Kernel",
                                 Framework::Zephyr => "Zephyr RTOS",
+                                Framework::PicoSdk => "Raspberry Pi Pico SDK",
+                                Framework::Arduino => "Arduino Framework",
+                                Framework::MicroPython => "MicroPython",
                             })
                             .show_ui(ui, |ui| {
                                 match state.selected_vendor {
@@ -200,7 +203,13 @@ impl NewProjectWizard {
         ui.horizontal(|ui| {
             let target = dev.to_target_mcu();
             let clock_mhz = dev.default_clock_hz / 1_000_000;
-            let summary = format!("{} • {}MHz • {}KB Flash • {}KB RAM", dev.core, clock_mhz, target.flash_bytes / 1024, target.ram_bytes / 1024);
+            let summary = format!(
+                "{} • {}MHz • {}KB Flash • {}KB RAM",
+                dev.core,
+                clock_mhz,
+                target.flash_bytes / 1024,
+                target.ram_bytes / 1024
+            );
             GlassPrimitives::glass_pill(ui, &summary, true);
         });
     }

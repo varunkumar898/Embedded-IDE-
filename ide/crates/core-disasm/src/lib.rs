@@ -98,8 +98,8 @@ impl DisassemblyEngine {
             0x70, 0x47, // bx lr
         ];
 
-        let instrs = ThumbDisassembler::disassemble(&code, 0x08000100, Some(&dwarf))
-            .unwrap_or_default();
+        let instrs =
+            ThumbDisassembler::disassemble(&code, 0x08000100, Some(&dwarf)).unwrap_or_default();
 
         (instrs, dwarf)
     }

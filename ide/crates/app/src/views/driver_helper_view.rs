@@ -1,7 +1,9 @@
 use crate::glass::GlassPrimitives;
 use crate::theme::ObsidianTokens;
-use core_transport::{DeviceDriverStatus, DriverHealth, DriverHelper, ProbeDescriptor, SerialPortDescriptor};
-use egui::{Color32, Ui};
+use core_transport::{
+    DeviceDriverStatus, DriverHealth, DriverHelper, ProbeDescriptor, SerialPortDescriptor,
+};
+use egui::Ui;
 
 pub struct DriverHelperView;
 
@@ -54,11 +56,11 @@ impl DriverHelperView {
 
                                     match status.health {
                                         DriverHealth::Ok => {
-                                            ui.colored_label(ObsidianTokens::ACCENT, "✔ Ready");
+                                            ui.colored_label(ObsidianTokens::OK_TEXT, "✔ Ready");
                                             ui.colored_label(ObsidianTokens::TEXT_3, "Driver binding active");
                                         }
                                         DriverHealth::NeedsWinUsbDriver => {
-                                            ui.colored_label(Color32::from_rgb(255, 180, 40), "⚠ Needs WinUSB");
+                                            ui.colored_label(ObsidianTokens::WARN_TEXT, "⚠ Needs WinUSB");
                                             if GlassPrimitives::glass_button(ui, "Bind WinUSB").clicked() {
                                                 *status_message = Some(format!(
                                                     "Generated signed WinUSB INF for {}.",
@@ -67,13 +69,13 @@ impl DriverHelperView {
                                             }
                                         }
                                         DriverHealth::NeedsUdevPermission => {
-                                            ui.colored_label(Color32::from_rgb(255, 180, 40), "⚠ Missing udev");
+                                            ui.colored_label(ObsidianTokens::WARN_TEXT, "⚠ Missing udev");
                                             if GlassPrimitives::glass_button(ui, "Install udev").clicked() {
                                                 *status_message = Some("Installed 99-embedded-ide.udev.rules.".into());
                                             }
                                         }
                                         DriverHealth::ConflictingDriver => {
-                                            ui.colored_label(Color32::from_rgb(255, 80, 80), "✘ Conflict");
+                                            ui.colored_label(ObsidianTokens::ERR_TEXT, "✘ Conflict");
                                             ui.colored_label(ObsidianTokens::TEXT_2, &status.recommended_action);
                                         }
                                     }
@@ -107,7 +109,7 @@ impl DriverHelperView {
                                         for port in ports {
                                             ui.colored_label(ObsidianTokens::TEXT_1, &port.port_name);
                                             ui.colored_label(ObsidianTokens::TEXT_2, port.product.as_deref().unwrap_or("Serial Adapter"));
-                                            ui.colored_label(ObsidianTokens::ACCENT, "● In-Kernel");
+                                            ui.colored_label(ObsidianTokens::OK_TEXT, "● In-Kernel");
                                             ui.end_row();
                                         }
                                     });

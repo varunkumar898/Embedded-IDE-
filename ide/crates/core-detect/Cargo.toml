@@ -11,3 +11,4 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 core-device-db = { path = "../core-device-db" }
 core-transport = { path = "../core-transport" }
+core-winusb = { path = "../core-winusb" }

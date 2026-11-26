@@ -29,19 +29,44 @@ impl FlirtMatcher {
         FlirtSignature {
             name: "memset",
             library: "newlib / libc",
-            pattern: &[Some(0x00), Some(0x28), Some(0x08), Some(0xD0), Some(0x00), Some(0x20)],
+            pattern: &[
+                Some(0x00),
+                Some(0x28),
+                Some(0x08),
+                Some(0xD0),
+                Some(0x00),
+                Some(0x20),
+            ],
         },
         // FreeRTOS: vTaskStartScheduler
         FlirtSignature {
             name: "vTaskStartScheduler",
             library: "FreeRTOS Kernel",
-            pattern: &[Some(0x80), Some(0xB5), Some(0x00), Some(0x20), None, None, Some(0x70), Some(0x47)],
+            pattern: &[
+                Some(0x80),
+                Some(0xB5),
+                Some(0x00),
+                Some(0x20),
+                None,
+                None,
+                Some(0x70),
+                Some(0x47),
+            ],
         },
         // SystemInit skeleton
         FlirtSignature {
             name: "SystemInit",
             library: "CMSIS Device HAL",
-            pattern: &[Some(0x48), None, Some(0x01), Some(0x21), Some(0x01), Some(0x60), Some(0x70), Some(0x47)],
+            pattern: &[
+                Some(0x48),
+                None,
+                Some(0x01),
+                Some(0x21),
+                Some(0x01),
+                Some(0x60),
+                Some(0x70),
+                Some(0x47),
+            ],
         },
     ];
 

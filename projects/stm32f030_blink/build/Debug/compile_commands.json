@@ -1,0 +1,14 @@
+[
+{
+  "directory": "C:/Users/varun/Desktop/Embedded IDE/projects/stm32f030_blink/build/Debug",
+  "command": "C:\\PROGRA~2\\ARMGNU~1\\14EFD8~1.2RE\\bin\\AR19DD~1.EXE -I\"C:/Users/varun/Desktop/Embedded IDE/projects/stm32f030_blink/src\" -mcpu=cortex-m0 -mthumb -std=gnu11 -o CMakeFiles\\stm32f030_blink.dir\\src\\main.c.obj -c \"C:\\Users\\varun\\Desktop\\Embedded IDE\\projects\\stm32f030_blink\\src\\main.c\"",
+  "file": "C:/Users/varun/Desktop/Embedded IDE/projects/stm32f030_blink/src/main.c",
+  "output": "C:/Users/varun/Desktop/Embedded IDE/projects/stm32f030_blink/build/Debug/CMakeFiles/stm32f030_blink.dir/src/main.c.obj"
+},
+{
+  "directory": "C:/Users/varun/Desktop/Embedded IDE/projects/stm32f030_blink/build/Debug",
+  "command": "C:\\PROGRA~2\\ARMGNU~1\\14EFD8~1.2RE\\bin\\AR19DD~1.EXE -I\"C:/Users/varun/Desktop/Embedded IDE/projects/stm32f030_blink/src\" -mcpu=cortex-m0 -mthumb -g -o CMakeFiles\\stm32f030_blink.dir\\src\\startup_stm32f030x8.s.obj -c \"C:\\Users\\varun\\Desktop\\Embedded IDE\\projects\\stm32f030_blink\\src\\startup_stm32f030x8.s\"",
+  "file": "C:/Users/varun/Desktop/Embedded IDE/projects/stm32f030_blink/src/startup_stm32f030x8.s",
+  "output": "C:/Users/varun/Desktop/Embedded IDE/projects/stm32f030_blink/build/Debug/CMakeFiles/stm32f030_blink.dir/src/startup_stm32f030x8.s.obj"
+}
+]

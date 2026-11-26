@@ -6,11 +6,7 @@ use egui::Ui;
 pub struct ToolchainView;
 
 impl ToolchainView {
-    pub fn render(
-        ui: &mut Ui,
-        tools: &[ToolchainInfo],
-        rust_targets: &[RustTargetInfo],
-    ) {
+    pub fn render(ui: &mut Ui, tools: &[ToolchainInfo], rust_targets: &[RustTargetInfo]) {
         ui.vertical(|ui| {
             ui.colored_label(ObsidianTokens::TEXT_1, "TOOLCHAINS & COMPILERS");
             ui.colored_label(
@@ -37,10 +33,13 @@ impl ToolchainView {
                                 ui.end_row();
 
                                 for tool in tools {
-                                    ui.colored_label(ObsidianTokens::TEXT_1, tool.kind.display_name());
+                                    ui.colored_label(
+                                        ObsidianTokens::TEXT_1,
+                                        tool.kind.display_name(),
+                                    );
 
                                     if tool.available {
-                                        ui.colored_label(ObsidianTokens::ACCENT, "✔ Installed");
+                                        ui.colored_label(ObsidianTokens::OK_TEXT, "✔ Installed");
                                         ui.colored_label(ObsidianTokens::TEXT_2, &tool.version);
                                         ui.monospace(tool.path.to_string_lossy().to_string());
                                     } else {
@@ -76,9 +75,12 @@ impl ToolchainView {
                                     ui.monospace(&target.triple);
                                     ui.colored_label(ObsidianTokens::TEXT_2, &target.description);
                                     if target.installed {
-                                        ui.colored_label(ObsidianTokens::ACCENT, "✔ Ready");
+                                        ui.colored_label(ObsidianTokens::OK_TEXT, "✔ Ready");
                                     } else {
-                                        ui.colored_label(ObsidianTokens::TEXT_3, "Optional (rustup)");
+                                        ui.colored_label(
+                                            ObsidianTokens::TEXT_3,
+                                            "Optional (rustup)",
+                                        );
                                     }
                                     ui.end_row();
                                 }

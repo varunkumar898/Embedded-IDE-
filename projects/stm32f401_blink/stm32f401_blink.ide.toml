@@ -1,11 +1,13 @@
-schema_version = 1
+schema_version = 2
 name = "stm32f401_blink"
 language = "c"
 framework = "stm32-cube-hal"
 active_config = "Debug"
 project_dir = 'projects\stm32f401_blink'
+workspace_mode = "ide"
 
 [target]
+device_key = "stm32f401re"
 vendor = "stm32"
 family = "STM32F4"
 part_number = "STM32F401RE"

@@ -33,12 +33,20 @@ impl BuildAnalyzerView {
                 for (tab, label) in tabs {
                     let is_selected = *active_tab == tab;
                     let text = if is_selected {
-                        RichText::new(label).color(MatteBlackTheme::ACCENT).strong()
+                        RichText::new(label).color(MatteBlackTheme::SELECTION_FG).strong()
                     } else {
-                        RichText::new(label).color(MatteBlackTheme::TEXT_2)
+                        RichText::new(label).color(MatteBlackTheme::TEXT_1)
                     };
 
-                    if ui.selectable_label(is_selected, text).clicked() {
+                    let resp = ui.selectable_label(is_selected, text);
+                    if is_selected && ui.is_rect_visible(resp.rect) {
+                        let indicator = egui::Rect::from_min_max(
+                            egui::pos2(resp.rect.left(), resp.rect.bottom() - 2.0),
+                            resp.rect.right_bottom(),
+                        );
+                        ui.painter().rect_filled(indicator, egui::CornerRadius::ZERO, MatteBlackTheme::ACCENT);
+                    }
+                    if resp.clicked() {
                         *active_tab = tab;
                     }
                 }
@@ -86,7 +94,11 @@ fn render_memory_regions(ui: &mut Ui, rep: &LinkerMapReport) {
         .corner_radius(CornerRadius::same(3))
         .inner_margin(12.0)
         .show(ui, |ui| {
-            ui.label(RichText::new("Primary Target Memory Pools").color(MatteBlackTheme::TEXT_1).strong());
+            ui.label(
+                RichText::new("Primary Target Memory Pools")
+                    .color(MatteBlackTheme::TEXT_1)
+                    .strong(),
+            );
             ui.add_space(8.0);
 
             // Flash Region
@@ -109,7 +121,7 @@ fn render_memory_regions(ui: &mut Ui, rep: &LinkerMapReport) {
                 );
             });
             ui.add_space(4.0);
-            render_memory_bar(ui, flash_pct, Color32::from_rgb(100, 180, 255));
+            render_memory_bar(ui, flash_pct, MatteBlackTheme::ACCENT_TEXT);
 
             ui.add_space(16.0);
 
@@ -138,17 +150,27 @@ fn render_memory_regions(ui: &mut Ui, rep: &LinkerMapReport) {
             // Overflow alerts
             if flash_pct >= 95.0 {
                 ui.add_space(8.0);
-                ui.colored_label(MatteBlackTheme::ERR, "🚨 WARNING: Flash memory usage exceeds 95% of target capacity!");
+                ui.colored_label(
+                    MatteBlackTheme::ERR,
+                    "🚨 WARNING: Flash memory usage exceeds 95% of target capacity!",
+                );
             }
             if ram_pct >= 90.0 {
                 ui.add_space(8.0);
-                ui.colored_label(MatteBlackTheme::WARN, "⚠️ CAUTION: RAM utilization exceeds 90%. Verify stack/heap headroom.");
+                ui.colored_label(
+                    MatteBlackTheme::WARN,
+                    "⚠️ CAUTION: RAM utilization exceeds 90%. Verify stack/heap headroom.",
+                );
             }
         });
 }
 
 fn render_memory_sections(ui: &mut Ui, rep: &LinkerMapReport) {
-    ui.label(RichText::new("ELF Sections Allocation").color(MatteBlackTheme::TEXT_1).strong());
+    ui.label(
+        RichText::new("ELF Sections Allocation")
+            .color(MatteBlackTheme::TEXT_1)
+            .strong(),
+    );
     ui.add_space(4.0);
 
     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -168,14 +190,34 @@ fn render_memory_sections(ui: &mut Ui, rep: &LinkerMapReport) {
                 let bss_bytes = rep.ram_region.used_bytes.saturating_sub(data_bytes);
 
                 let rows = [
-                    (".text", "FLASH", text_bytes.saturating_sub(data_bytes), "Program instructions & vector table"),
-                    (".rodata", "FLASH", 128u64, "Read-only constants and string literals"),
-                    (".data", "FLASH -> RAM", data_bytes, "Initialized global and static variables"),
-                    (".bss", "RAM", bss_bytes, "Zero-initialized uninitialized global variables"),
+                    (
+                        ".text",
+                        "FLASH",
+                        text_bytes.saturating_sub(data_bytes),
+                        "Program instructions & vector table",
+                    ),
+                    (
+                        ".rodata",
+                        "FLASH",
+                        128u64,
+                        "Read-only constants and string literals",
+                    ),
+                    (
+                        ".data",
+                        "FLASH -> RAM",
+                        data_bytes,
+                        "Initialized global and static variables",
+                    ),
+                    (
+                        ".bss",
+                        "RAM",
+                        bss_bytes,
+                        "Zero-initialized uninitialized global variables",
+                    ),
                 ];
 
                 for (name, pool, size, desc) in rows {
-                    ui.colored_label(MatteBlackTheme::ACCENT, name);
+                    ui.colored_label(MatteBlackTheme::ACCENT_TEXT, name);
                     ui.colored_label(MatteBlackTheme::TEXT_2, pool);
                     ui.monospace(format!("{}", size));
                     ui.monospace(format!("{:.2} KB", size as f64 / 1024.0));
@@ -187,7 +229,11 @@ fn render_memory_sections(ui: &mut Ui, rep: &LinkerMapReport) {
 }
 
 fn render_object_contributions(ui: &mut Ui, rep: &LinkerMapReport) {
-    ui.label(RichText::new("Object File Contributions").color(MatteBlackTheme::TEXT_1).strong());
+    ui.label(
+        RichText::new("Object File Contributions")
+            .color(MatteBlackTheme::TEXT_1)
+            .strong(),
+    );
     ui.add_space(4.0);
 
     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -213,7 +259,11 @@ fn render_object_contributions(ui: &mut Ui, rep: &LinkerMapReport) {
 }
 
 fn render_top_symbols(ui: &mut Ui, rep: &LinkerMapReport) {
-    ui.label(RichText::new("Top Symbols by Footprint").color(MatteBlackTheme::TEXT_1).strong());
+    ui.label(
+        RichText::new("Top Symbols by Footprint")
+            .color(MatteBlackTheme::TEXT_1)
+            .strong(),
+    );
     ui.add_space(4.0);
 
     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -232,8 +282,11 @@ fn render_top_symbols(ui: &mut Ui, rep: &LinkerMapReport) {
                     ui.colored_label(MatteBlackTheme::TEXT_1, &sym.name);
                     ui.monospace(format!("0x{:08X}", sym.address));
                     ui.monospace(format!("{}", sym.size_bytes));
-                    ui.colored_label(MatteBlackTheme::ACCENT, &sym.section);
-                    ui.colored_label(MatteBlackTheme::TEXT_3, sym.object_file.as_deref().unwrap_or("-"));
+                    ui.colored_label(MatteBlackTheme::ACCENT_TEXT, &sym.section);
+                    ui.colored_label(
+                        MatteBlackTheme::TEXT_3,
+                        sym.object_file.as_deref().unwrap_or("-"),
+                    );
                     ui.end_row();
                 }
             });
@@ -243,7 +296,8 @@ fn render_top_symbols(ui: &mut Ui, rep: &LinkerMapReport) {
 fn render_memory_bar(ui: &mut Ui, pct: f32, fill_color: Color32) {
     let desired_width = ui.available_width().min(600.0);
     let bar_height = 14.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(desired_width, bar_height), egui::Sense::hover());
+    let (rect, _) =
+        ui.allocate_exact_size(Vec2::new(desired_width, bar_height), egui::Sense::hover());
 
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(2), MatteBlackTheme::BG_1);
@@ -252,5 +306,10 @@ fn render_memory_bar(ui: &mut Ui, pct: f32, fill_color: Color32) {
     let fill_rect = Rect::from_min_size(rect.min, Vec2::new(fill_width, bar_height));
     painter.rect_filled(fill_rect, CornerRadius::same(2), fill_color);
 
-    painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0_f32, MatteBlackTheme::BORDER), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(2),
+        Stroke::new(1.0_f32, MatteBlackTheme::BORDER),
+        egui::StrokeKind::Inside,
+    );
 }

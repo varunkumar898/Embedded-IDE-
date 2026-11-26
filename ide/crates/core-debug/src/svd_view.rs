@@ -71,14 +71,12 @@ impl SvdTreeGenerator {
                         offset: 0x14,
                         address: 0x40020014,
                         value: 0x00000020, // Pin 5 is High (LED ON)
-                        fields: vec![
-                            SvdField {
-                                name: "ODR5".into(),
-                                bit_range: "[5]".into(),
-                                value: 1,
-                                description: "Port output data bit 5: HIGH".into(),
-                            },
-                        ],
+                        fields: vec![SvdField {
+                            name: "ODR5".into(),
+                            bit_range: "[5]".into(),
+                            value: 1,
+                            description: "Port output data bit 5: HIGH".into(),
+                        }],
                     },
                 ],
             },
@@ -86,22 +84,18 @@ impl SvdTreeGenerator {
                 name: "RCC".into(),
                 base_address: 0x40023800,
                 description: "Reset and Clock Control".into(),
-                registers: vec![
-                    SvdRegister {
-                        name: "AHB1ENR".into(),
-                        offset: 0x30,
-                        address: 0x40023830,
-                        value: 0x00000001, // GPIOA clock enabled
-                        fields: vec![
-                            SvdField {
-                                name: "GPIOAEN".into(),
-                                bit_range: "[0]".into(),
-                                value: 1,
-                                description: "1: GPIOA clock enabled".into(),
-                            },
-                        ],
-                    },
-                ],
+                registers: vec![SvdRegister {
+                    name: "AHB1ENR".into(),
+                    offset: 0x30,
+                    address: 0x40023830,
+                    value: 0x00000001, // GPIOA clock enabled
+                    fields: vec![SvdField {
+                        name: "GPIOAEN".into(),
+                        bit_range: "[0]".into(),
+                        value: 1,
+                        description: "1: GPIOA clock enabled".into(),
+                    }],
+                }],
             },
         ]
     }

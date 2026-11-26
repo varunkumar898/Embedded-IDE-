@@ -35,8 +35,20 @@ impl LspServerKind {
 
     pub fn executable_name(&self) -> &'static str {
         match self {
-            Self::Clangd => if cfg!(windows) { "clangd.exe" } else { "clangd" },
-            Self::RustAnalyzer => if cfg!(windows) { "rust-analyzer.exe" } else { "rust-analyzer" },
+            Self::Clangd => {
+                if cfg!(windows) {
+                    "clangd.exe"
+                } else {
+                    "clangd"
+                }
+            }
+            Self::RustAnalyzer => {
+                if cfg!(windows) {
+                    "rust-analyzer.exe"
+                } else {
+                    "rust-analyzer"
+                }
+            }
         }
     }
 
@@ -137,8 +149,13 @@ impl LspManager {
 
         // Check common toolchain locations (e.g. ~/.cargo/bin for rust-analyzer)
         if kind == LspServerKind::RustAnalyzer {
-            if let Ok(user_profile) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
-                let cargo_bin = Path::new(&user_profile).join(".cargo").join("bin").join(exe_name);
+            if let Ok(user_profile) =
+                std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
+            {
+                let cargo_bin = Path::new(&user_profile)
+                    .join(".cargo")
+                    .join("bin")
+                    .join(exe_name);
                 if cargo_bin.is_file() {
                     return Ok(cargo_bin);
                 }
@@ -161,7 +178,11 @@ impl LspManager {
             Ok(path) => {
                 self.server_path = Some(path.clone());
                 self.state = LspState::Ready;
-                self.status_message = Some(format!("LSP active: {} ({})", kind.display_name(), path.display()));
+                self.status_message = Some(format!(
+                    "LSP active: {} ({})",
+                    kind.display_name(),
+                    path.display()
+                ));
                 Ok(())
             }
             Err(e) => {
@@ -174,8 +195,16 @@ impl LspManager {
     }
 
     /// Notifies LSP server that a document was opened
-    pub fn notify_did_open(&mut self, file_path: &Path, language_id: &str, content: &str) -> String {
-        let uri = format!("file:///{}", file_path.to_str().unwrap_or("").replace('\\', "/"));
+    pub fn notify_did_open(
+        &mut self,
+        file_path: &Path,
+        language_id: &str,
+        content: &str,
+    ) -> String {
+        let uri = format!(
+            "file:///{}",
+            file_path.to_str().unwrap_or("").replace('\\', "/")
+        );
         self.open_documents.insert(
             uri.clone(),
             OpenDocument {
@@ -200,7 +229,10 @@ impl LspManager {
 
     /// Notifies LSP server that document text was modified
     pub fn notify_did_change(&mut self, file_path: &Path, content: &str) -> Option<String> {
-        let uri = format!("file:///{}", file_path.to_str().unwrap_or("").replace('\\', "/"));
+        let uri = format!(
+            "file:///{}",
+            file_path.to_str().unwrap_or("").replace('\\', "/")
+        );
         if let Some(doc) = self.open_documents.get_mut(&uri) {
             doc.version += 1;
             doc.content = content.to_string();
@@ -223,7 +255,10 @@ impl LspManager {
 
     /// Notifies LSP server that document was closed
     pub fn notify_did_close(&mut self, file_path: &Path) -> String {
-        let uri = format!("file:///{}", file_path.to_str().unwrap_or("").replace('\\', "/"));
+        let uri = format!(
+            "file:///{}",
+            file_path.to_str().unwrap_or("").replace('\\', "/")
+        );
         self.open_documents.remove(&uri);
 
         let params = serde_json::json!({
@@ -236,9 +271,17 @@ impl LspManager {
     }
 
     /// Builds a JSON-RPC request for code completion at given position
-    pub fn request_completion(&mut self, file_path: &Path, line: u32, character: u32) -> (u64, String) {
+    pub fn request_completion(
+        &mut self,
+        file_path: &Path,
+        line: u32,
+        character: u32,
+    ) -> (u64, String) {
         let id = self.next_request_id();
-        let uri = format!("file:///{}", file_path.to_str().unwrap_or("").replace('\\', "/"));
+        let uri = format!(
+            "file:///{}",
+            file_path.to_str().unwrap_or("").replace('\\', "/")
+        );
 
         let params = serde_json::json!({
             "textDocument": { "uri": uri },
@@ -250,9 +293,17 @@ impl LspManager {
     }
 
     /// Builds a JSON-RPC request for go-to-definition
-    pub fn request_definition(&mut self, file_path: &Path, line: u32, character: u32) -> (u64, String) {
+    pub fn request_definition(
+        &mut self,
+        file_path: &Path,
+        line: u32,
+        character: u32,
+    ) -> (u64, String) {
         let id = self.next_request_id();
-        let uri = format!("file:///{}", file_path.to_str().unwrap_or("").replace('\\', "/"));
+        let uri = format!(
+            "file:///{}",
+            file_path.to_str().unwrap_or("").replace('\\', "/")
+        );
 
         let params = serde_json::json!({
             "textDocument": { "uri": uri },
@@ -311,9 +362,18 @@ mod tests {
 
     #[test]
     fn test_lsp_server_mapping() {
-        assert_eq!(LspServerKind::for_language(Language::C), Some(LspServerKind::Clangd));
-        assert_eq!(LspServerKind::for_language(Language::Cpp), Some(LspServerKind::Clangd));
-        assert_eq!(LspServerKind::for_language(Language::Rust), Some(LspServerKind::RustAnalyzer));
+        assert_eq!(
+            LspServerKind::for_language(Language::C),
+            Some(LspServerKind::Clangd)
+        );
+        assert_eq!(
+            LspServerKind::for_language(Language::Cpp),
+            Some(LspServerKind::Clangd)
+        );
+        assert_eq!(
+            LspServerKind::for_language(Language::Rust),
+            Some(LspServerKind::RustAnalyzer)
+        );
     }
 
     #[test]

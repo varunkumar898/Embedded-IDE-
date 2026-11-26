@@ -66,9 +66,9 @@ impl DwarfLineTable {
 
     /// Find containing function for an address
     pub fn find_function(&self, address: u64) -> Option<&DwarfFunctionSymbol> {
-        self.functions.iter().find(|f| {
-            address >= f.start_address && address < (f.start_address + f.size_bytes)
-        })
+        self.functions
+            .iter()
+            .find(|f| address >= f.start_address && address < (f.start_address + f.size_bytes))
     }
 
     /// Generates sample DWARF line table for standard STM32 main.c

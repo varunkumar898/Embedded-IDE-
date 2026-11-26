@@ -18,6 +18,194 @@ pub enum FrameworkKind {
     MicroPython,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FrameworkCapability {
+    pub kind: FrameworkKind,
+    pub display_name: &'static str,
+    pub supported_families: &'static [&'static str],
+    pub build_system: &'static str,
+    pub toolchain_requirement: &'static str,
+    pub default_entry_file: &'static str,
+    pub project_template_dir: &'static str,
+    pub flash_method: &'static str,
+    pub debug_method: &'static str,
+    pub description: &'static str,
+}
+
+impl FrameworkCapability {
+    pub fn all() -> &'static [FrameworkCapability] {
+        &[
+            FrameworkCapability {
+                kind: FrameworkKind::Stm32CubeHal,
+                display_name: "STM32Cube HAL (ST Hardware Abstraction)",
+                supported_families: &["STM32F0", "STM32F1", "STM32F2", "STM32F3", "STM32F4", "STM32F7", "STM32H7", "STM32G0", "STM32G4", "STM32L0", "STM32L4", "STM32L5", "STM32U5", "STM32WB", "STM32WL"],
+                build_system: "CMake + Ninja",
+                toolchain_requirement: "arm-none-eabi-gcc",
+                default_entry_file: "Core/Src/main.c",
+                project_template_dir: "templates/stm32cube_hal",
+                flash_method: "ST-LINK / probe-rs",
+                debug_method: "SWD (probe-rs / OpenOCD)",
+                description: "Standard STM32Cube HAL initialization, SysTick timebase, and peripheral handles.",
+            },
+            FrameworkCapability {
+                kind: FrameworkKind::Stm32CubeLl,
+                display_name: "STM32Cube LL (Low-Layer Drivers)",
+                supported_families: &["STM32F0", "STM32F1", "STM32F2", "STM32F3", "STM32F4", "STM32F7", "STM32H7", "STM32G0", "STM32G4", "STM32L0", "STM32L4", "STM32L5", "STM32U5", "STM32WB", "STM32WL"],
+                build_system: "CMake + Ninja",
+                toolchain_requirement: "arm-none-eabi-gcc",
+                default_entry_file: "Core/Src/main.c",
+                project_template_dir: "templates/stm32cube_ll",
+                flash_method: "ST-LINK / probe-rs",
+                debug_method: "SWD (probe-rs / OpenOCD)",
+                description: "Ultra-fast, zero-overhead ST Low-Layer drivers with register-level macros.",
+            },
+            FrameworkCapability {
+                kind: FrameworkKind::BareMetalCmsis,
+                display_name: "Bare-Metal (CMSIS + Startup + Linker)",
+                supported_families: &["STM32F0", "STM32F1", "STM32F2", "STM32F3", "STM32F4", "STM32F7", "STM32H7", "STM32G0", "STM32G4", "STM32L0", "STM32L4", "MIMXRT", "NRF52"],
+                build_system: "Makefile / CMake",
+                toolchain_requirement: "arm-none-eabi-gcc",
+                default_entry_file: "src/main.c",
+                project_template_dir: "templates/baremetal_cmsis",
+                flash_method: "probe-rs / ST-LINK",
+                debug_method: "SWD (probe-rs / GDB)",
+                description: "Lightweight CMSIS register access, startup vector table, and clean linker script.",
+            },
+            FrameworkCapability {
+                kind: FrameworkKind::EspIdf,
+                display_name: "ESP-IDF (Espressif IoT Development Framework)",
+                supported_families: &["ESP32", "ESP32-S", "ESP32-C", "ESP32-H", "ESP32-P"],
+                build_system: "idf.py (CMake + Ninja)",
+                toolchain_requirement: "xtensa-esp32-elf-gcc / riscv32-esp-elf-gcc",
+                default_entry_file: "main/main.c",
+                project_template_dir: "templates/esp_idf",
+                flash_method: "esptool.py / espflash",
+                debug_method: "JTAG (OpenOCD ESP32 / USB-JTAG)",
+                description: "Official Espressif IoT Development Framework for Wi-Fi, BLE, and FreeRTOS applications.",
+            },
+            FrameworkCapability {
+                kind: FrameworkKind::PicoSdk,
+                display_name: "Raspberry Pi Pico SDK",
+                supported_families: &["RP2040", "RP2350"],
+                build_system: "CMake + Ninja",
+                toolchain_requirement: "arm-none-eabi-gcc",
+                default_entry_file: "src/main.c",
+                project_template_dir: "templates/pico_sdk",
+                flash_method: "picotool / UF2 / probe-rs",
+                debug_method: "SWD (Raspberry Pi Debug Probe)",
+                description: "Official Raspberry Pi Pico C/C++ SDK with hardware multicore and PIO support.",
+            },
+            FrameworkCapability {
+                kind: FrameworkKind::McuxpressoSdk,
+                display_name: "NXP MCUXpresso SDK",
+                supported_families: &["MIMXRT", "LPC", "MCX", "KINETIS"],
+                build_system: "CMake + Ninja",
+                toolchain_requirement: "arm-none-eabi-gcc",
+                default_entry_file: "source/main.c",
+                project_template_dir: "templates/mcuxpresso",
+                flash_method: "MCU-Link / probe-rs",
+                debug_method: "SWD (CMSIS-DAP / J-Link)",
+                description: "NXP MCUXpresso software development kit with driver peripheral layer.",
+            },
+            FrameworkCapability {
+                kind: FrameworkKind::Arduino,
+                display_name: "Arduino Framework (Multi-Platform)",
+                supported_families: &["ESP32", "ESP32-S", "ESP32-C", "RP2040", "STM32F1", "STM32F4", "AVR", "SAMD"],
+                build_system: "Arduino CLI",
+                toolchain_requirement: "arduino-cli",
+                default_entry_file: "sketch.ino",
+                project_template_dir: "templates/arduino",
+                flash_method: "Arduino Bootloader / esptool / picotool",
+                debug_method: "Serial / GDB",
+                description: "Arduino framework wiring with setup() and loop() entrypoints.",
+            },
+            FrameworkCapability {
+                kind: FrameworkKind::RustEmbassy,
+                display_name: "Rust: Embassy (Async Embedded)",
+                supported_families: &["STM32F0", "STM32F1", "STM32F4", "STM32H7", "ESP32", "ESP32-C3", "RP2040", "NRF52"],
+                build_system: "Cargo",
+                toolchain_requirement: "rustup",
+                default_entry_file: "src/main.rs",
+                project_template_dir: "templates/rust_embassy",
+                flash_method: "probe-rs run / espflash",
+                debug_method: "probe-rs / defmt RTT",
+                description: "Modern async embedded framework for Rust with low memory footprint.",
+            },
+            FrameworkCapability {
+                kind: FrameworkKind::Zephyr,
+                display_name: "Zephyr RTOS",
+                supported_families: &["STM32F4", "STM32H7", "ESP32", "RP2040", "NRF52840", "MIMXRT"],
+                build_system: "west (CMake + Ninja)",
+                toolchain_requirement: "zephyr-sdk",
+                default_entry_file: "src/main.c",
+                project_template_dir: "templates/zephyr",
+                flash_method: "west flash / probe-rs",
+                debug_method: "west debug / GDB",
+                description: "Scalable real-time operating system supporting multiple architectures.",
+            },
+            FrameworkCapability {
+                kind: FrameworkKind::FreeRtosStandalone,
+                display_name: "FreeRTOS (Standalone Kernel)",
+                supported_families: &["STM32F1", "STM32F4", "STM32H7", "RP2040", "MIMXRT"],
+                build_system: "CMake + Ninja",
+                toolchain_requirement: "arm-none-eabi-gcc",
+                default_entry_file: "src/main.c",
+                project_template_dir: "templates/freertos",
+                flash_method: "probe-rs / ST-LINK",
+                debug_method: "SWD (probe-rs / OpenOCD)",
+                description: "Standard FreeRTOS kernel with preemptive multitasking and queue primitives.",
+            },
+            FrameworkCapability {
+                kind: FrameworkKind::MicroPython,
+                display_name: "MicroPython / CircuitPython",
+                supported_families: &["ESP32", "ESP32-S", "ESP32-C", "RP2040", "STM32F4"],
+                build_system: "MicroPython REPL / mpremote",
+                toolchain_requirement: "python",
+                default_entry_file: "main.py",
+                project_template_dir: "templates/micropython",
+                flash_method: "esptool / picotool / DFU",
+                debug_method: "REPL / UART",
+                description: "Lightweight Python 3 runtime optimized for microcontrollers.",
+            },
+        ]
+    }
+
+    pub fn for_family(family_name: &str) -> Vec<FrameworkCapability> {
+        let fam_upper = family_name.to_uppercase();
+        Self::all()
+            .iter()
+            .filter(|cap| {
+                cap.supported_families.iter().any(|f| {
+                    let f_upper = f.to_uppercase();
+                    fam_upper == f_upper
+                        || fam_upper.starts_with(&f_upper)
+                        || f_upper.starts_with(&fam_upper)
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn get(kind: FrameworkKind) -> Option<&'static FrameworkCapability> {
+        Self::all().iter().find(|c| c.kind == kind)
+    }
+
+    pub fn get_entry_file(kind: core_project::Framework, _lang: Language) -> &'static str {
+        match kind {
+            core_project::Framework::EspIdf => "main/main.c",
+            core_project::Framework::Stm32CubeHal | core_project::Framework::Stm32CubeLl => {
+                "Core/Src/main.c"
+            }
+            core_project::Framework::Embassy | core_project::Framework::EmbeddedHal => {
+                "src/main.rs"
+            }
+            core_project::Framework::Arduino => "sketch.ino",
+            core_project::Framework::MicroPython => "main.py",
+            _ => "src/main.c",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StarterExample {
     Blink,
@@ -46,7 +234,12 @@ impl FrameworkKind {
 
     pub fn build_system(&self) -> &'static str {
         match self {
-            Self::BareMetalCmsis | Self::Stm32CubeHal | Self::Stm32CubeLl | Self::PicoSdk | Self::McuxpressoSdk | Self::FreeRtosStandalone => "CMake + Ninja",
+            Self::BareMetalCmsis
+            | Self::Stm32CubeHal
+            | Self::Stm32CubeLl
+            | Self::PicoSdk
+            | Self::McuxpressoSdk
+            | Self::FreeRtosStandalone => "CMake + Ninja",
             Self::Arduino => "Arduino CLI / CMake",
             Self::EspIdf => "idf.py (CMake + Ninja)",
             Self::Zephyr => "west (CMake + Ninja)",
@@ -57,7 +250,12 @@ impl FrameworkKind {
 
     pub fn required_toolchain(&self) -> &'static str {
         match self {
-            Self::BareMetalCmsis | Self::Stm32CubeHal | Self::Stm32CubeLl | Self::PicoSdk | Self::McuxpressoSdk | Self::FreeRtosStandalone => "arm-none-eabi-gcc",
+            Self::BareMetalCmsis
+            | Self::Stm32CubeHal
+            | Self::Stm32CubeLl
+            | Self::PicoSdk
+            | Self::McuxpressoSdk
+            | Self::FreeRtosStandalone => "arm-none-eabi-gcc",
             Self::Arduino => "arduino-cli",
             Self::EspIdf => "esp-idf-tools",
             Self::Zephyr => "zephyr-sdk",
@@ -94,14 +292,21 @@ impl FrameworkKind {
                 }
             }
             Self::PicoSdk => {
-                if v_lower.contains("raspberry") || f_lower.contains("rp2040") || f_lower.contains("rp2350") {
+                if v_lower.contains("raspberry")
+                    || f_lower.contains("rp2040")
+                    || f_lower.contains("rp2350")
+                {
                     (true, None)
                 } else {
                     (false, Some("Pico SDK requires Raspberry Pi RP2040/RP2350"))
                 }
             }
             Self::McuxpressoSdk => {
-                if v_lower.contains("nxp") || f_lower.contains("lpc") || f_lower.contains("mcx") || f_lower.contains("i.mx") {
+                if v_lower.contains("nxp")
+                    || f_lower.contains("lpc")
+                    || f_lower.contains("mcx")
+                    || f_lower.contains("i.mx")
+                {
                     (true, None)
                 } else {
                     (false, Some("MCUXpresso SDK requires an NXP MCU"))
@@ -112,10 +317,16 @@ impl FrameworkKind {
             Self::FreeRtosStandalone => (true, None),
             Self::RustEmbassy | Self::RustRtic | Self::RustCortexM => (true, None),
             Self::MicroPython => {
-                if f_lower.contains("rp2040") || f_lower.contains("esp32") || f_lower.contains("stm32") {
+                if f_lower.contains("rp2040")
+                    || f_lower.contains("esp32")
+                    || f_lower.contains("stm32")
+                {
                     (true, None)
                 } else {
-                    (false, Some("MicroPython firmware available for RP2040, ESP32, STM32"))
+                    (
+                        false,
+                        Some("MicroPython firmware available for RP2040, ESP32, STM32"),
+                    )
                 }
             }
         }
@@ -133,40 +344,48 @@ pub struct FrameworkTemplate {
 }
 
 impl FrameworkTemplate {
-    pub fn for_kind(kind: FrameworkKind, part_number: &str) -> Self {
-        let tree = generate_framework_tree(kind, part_number, TargetVendor::Stm32, StarterExample::Blink);
+    pub fn for_kind_and_part(kind: FrameworkKind, part_number: &str) -> Self {
+        let part_upper = part_number.to_uppercase();
+        let vendor = if part_upper.starts_with("ESP") {
+            TargetVendor::Espressif
+        } else if part_upper.starts_with("RP") {
+            TargetVendor::RaspberryPi
+        } else if part_upper.starts_with("MIMX") || part_upper.starts_with("LPC") {
+            TargetVendor::Nxp
+        } else if part_upper.starts_with("NRF") {
+            TargetVendor::Nordic
+        } else {
+            TargetVendor::Stm32
+        };
+        let tree = generate_framework_tree(kind, part_number, vendor, StarterExample::Blink);
         let entry_file = tree.entry_file.clone();
         let entry_content = tree
             .files
             .iter()
             .find(|(path, _)| path == &entry_file)
             .map(|(_, content)| content.clone())
-            .unwrap_or_else(|| format!("/* Entry for {part_number} */\nint main(void) {{ while(1); }}\n"));
+            .unwrap_or_else(|| {
+                format!("/* Entry for {part_number} */\nint main(void) {{ while(1); }}\n")
+            });
 
-        let description = match kind {
-            FrameworkKind::BareMetalCmsis => "Lightweight CMSIS register access, startup vector table, and clean linker script.",
-            FrameworkKind::Stm32CubeHal => "Standard STM32Cube HAL initialization, SysTick timebase, and peripheral handles.",
-            FrameworkKind::Stm32CubeLl => "Ultra-fast, zero-overhead ST Low-Layer drivers with register-level macros.",
-            FrameworkKind::Arduino => "Arduino framework wiring with setup() and loop() methods.",
-            FrameworkKind::EspIdf => "Official Espressif IoT Development Framework with FreeRTOS multitasking.",
-            FrameworkKind::Zephyr => "Scalable real-time operating system with devicetree hardware definitions.",
-            FrameworkKind::FreeRtosStandalone => "Portable, deterministic FreeRTOS real-time kernel with pre-configured task queues.",
-            FrameworkKind::PicoSdk => "Official C/C++ SDK for Raspberry Pi RP2040 and RP2350 microcontrollers.",
-            FrameworkKind::McuxpressoSdk => "NXP Software Development Kit for i.MX RT, LPC, and MCX architectures.",
-            FrameworkKind::RustEmbassy => "Modern async/await embedded framework for ARM Cortex-M and RISC-V.",
-            FrameworkKind::RustRtic => "Real-Time Interrupt-driven Concurrency framework for hard real-time systems.",
-            FrameworkKind::RustCortexM => "Minimal no_std Rust application with cortex-m-rt runtime entry point.",
-            FrameworkKind::MicroPython => "Python 3 runtime for microcontrollers with interactive serial REPL.",
-        };
+        let description = FrameworkCapability::get(kind)
+            .map(|c| c.description)
+            .unwrap_or("Hardware abstraction runtime template.");
 
         Self {
             kind,
-            title: kind.display_name().into(),
-            description: description.into(),
+            title: FrameworkCapability::get(kind)
+                .map(|c| c.display_name.to_string())
+                .unwrap_or_else(|| format!("{:?}", kind)),
+            description: description.to_string(),
             default_entry_file: entry_file,
             default_entry_content: entry_content,
-            sample_linker_script: tree.linker_script,
+            sample_linker_script: tree.linker_script.clone(),
         }
+    }
+
+    pub fn for_kind(kind: FrameworkKind, part_number: &str) -> Self {
+        Self::for_kind_and_part(kind, part_number)
     }
 }
 
@@ -195,17 +414,23 @@ pub fn generate_framework_tree(
             linker_script = Some("STM32_FLASH.ld".into());
 
             let main_body = match example {
-                StarterExample::Blink => r#"    while (1) {
+                StarterExample::Blink => {
+                    r#"    while (1) {
         HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_5);
         HAL_Delay(500);
-    }"#,
-                StarterExample::UartHello => r#"    const char *msg = "Hello from STM32Cube HAL!\r\n";
+    }"#
+                }
+                StarterExample::UartHello => {
+                    r#"    const char *msg = "Hello from STM32Cube HAL!\r\n";
     while (1) {
         HAL_UART_Transmit(&huart2, (uint8_t*)msg, strlen(msg), 100);
         HAL_Delay(1000);
-    }"#,
-                StarterExample::EmptyMinimal => r#"    while (1) {
-    }"#,
+    }"#
+                }
+                StarterExample::EmptyMinimal => {
+                    r#"    while (1) {
+    }"#
+                }
             };
 
             files.push((
@@ -566,11 +791,13 @@ mod tests {
 
     #[test]
     fn test_framework_compatibility() {
-        let (ok, err) = FrameworkKind::Stm32CubeHal.is_compatible_with("STMicroelectronics", "STM32F4");
+        let (ok, err) =
+            FrameworkKind::Stm32CubeHal.is_compatible_with("STMicroelectronics", "STM32F4");
         assert!(ok);
         assert!(err.is_none());
 
-        let (ok_esp, err_esp) = FrameworkKind::EspIdf.is_compatible_with("STMicroelectronics", "STM32F4");
+        let (ok_esp, err_esp) =
+            FrameworkKind::EspIdf.is_compatible_with("STMicroelectronics", "STM32F4");
         assert!(!ok_esp);
         assert!(err_esp.is_some());
 
@@ -603,5 +830,36 @@ mod tests {
         assert_eq!(tree.entry_file, "src/main.rs");
         assert!(tree.files.iter().any(|(p, _)| p == "Cargo.toml"));
         assert!(tree.files.iter().any(|(p, _)| p == "memory.x"));
+    }
+
+    #[test]
+    fn test_framework_filtering_for_esp32_and_stm32() {
+        // ESP32 must not return STM32Cube HAL, LL, or CMSIS.
+        let esp_fws = FrameworkCapability::for_family("ESP32");
+        assert!(!esp_fws
+            .iter()
+            .any(|f| f.kind == FrameworkKind::Stm32CubeHal));
+        assert!(!esp_fws.iter().any(|f| f.kind == FrameworkKind::Stm32CubeLl));
+        assert!(!esp_fws
+            .iter()
+            .any(|f| f.kind == FrameworkKind::BareMetalCmsis));
+        assert!(esp_fws.iter().any(|f| f.kind == FrameworkKind::EspIdf));
+
+        // STM32F4 must not return ESP-IDF.
+        let stm_fws = FrameworkCapability::for_family("STM32F4");
+        assert!(!stm_fws.iter().any(|f| f.kind == FrameworkKind::EspIdf));
+        assert!(stm_fws
+            .iter()
+            .any(|f| f.kind == FrameworkKind::Stm32CubeHal));
+        assert!(stm_fws.iter().any(|f| f.kind == FrameworkKind::Stm32CubeLl));
+        assert!(stm_fws
+            .iter()
+            .any(|f| f.kind == FrameworkKind::BareMetalCmsis));
+
+        // RP2040 must not return STM32Cube or ESP-IDF.
+        let rp_fws = FrameworkCapability::for_family("RP2040");
+        assert!(!rp_fws.iter().any(|f| f.kind == FrameworkKind::Stm32CubeHal));
+        assert!(!rp_fws.iter().any(|f| f.kind == FrameworkKind::EspIdf));
+        assert!(rp_fws.iter().any(|f| f.kind == FrameworkKind::PicoSdk));
     }
 }

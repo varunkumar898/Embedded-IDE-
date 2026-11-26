@@ -1,0 +1,31 @@
+//! `core-simulation`: Professional-grade SPICE circuit simulation engine for Embedded Studio.
+//!
+//! Provides schematic netlist generation, ngspice toolchain discovery, batch simulation
+//! orchestration, tabular/waveform parsing, and textbook known-answer numerical validation.
+
+#![allow(clippy::doc_lazy_continuation)]
+
+pub mod components;
+pub mod engine;
+pub mod layout;
+pub mod schematic;
+pub mod units;
+pub mod validation;
+
+pub use components::{
+    BjtPolarity, ComponentKind, ComponentProps, DiodeModel, McuConfig, McuConfigTab, MotorParams,
+    VoltageSourceWaveform,
+};
+pub use engine::{
+    AcSweepResult, DcOperatingPointResult, NgspiceEngine, NgspiceStatus, SimulationOutput,
+    TransientResult, WaveformTrace,
+};
+pub use layout::{
+    BoundingBox, LabelAlignment, McuSymbolLayout, PinLabelLayout, PlacedLabel, SymbolLayoutEngine,
+};
+pub use schematic::{
+    AnalysisCommand, HierarchicalPort, MultiSheetSchematic, NetLabel, PinAddress, PortDirection,
+    SchematicComponent, SchematicDocument, SchematicPin, SchematicSheet, SchematicWire,
+};
+pub use units::{format_spice_unit, parse_spice_unit};
+pub use validation::{CircuitValidator, ValidationCaseResult};

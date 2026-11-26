@@ -3,9 +3,10 @@ name = "dddd"
 language = "c"
 framework = "baremetal"
 active_config = "Debug"
-project_dir = 'c:/Users/varun/Desktop/Embedded IDE/projects\dddd'
+project_dir = '.'
 
 [target]
+device_key = "stm32f030r8"
 vendor = "stm32"
 family = "STM32F0"
 part_number = "STM32F030R8"

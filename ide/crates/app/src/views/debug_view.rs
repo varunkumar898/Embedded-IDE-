@@ -1,9 +1,9 @@
-use crate::theme::ObsidianTokens;
+use crate::theme::{MatteBlackTheme, ObsidianTokens};
 use core_debug::{
     Breakpoint, CoreDescriptor, CoreRegister, FaultDiagnosis, LiveExpression, RtosKind, RtosTask,
     SvdPeripheral, TargetExecutionState, TaskState,
 };
-use egui::{Color32, Ui};
+use egui::Ui;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +66,10 @@ impl DebugView {
                 crate::glass::GlassPrimitives::pulsing_status_dot(ui, is_pos, status_str);
 
                 if let TargetExecutionState::Halted { pc, reason } = &state.execution_state {
-                    ui.colored_label(ObsidianTokens::TEXT_3, format!("@ 0x{:08X} ({})", pc, reason));
+                    ui.colored_label(
+                        ObsidianTokens::TEXT_3,
+                        format!("@ 0x{:08X} ({})", pc, reason),
+                    );
                 }
 
                 ui.add_space(ObsidianTokens::SPACE_12);
@@ -78,10 +81,13 @@ impl DebugView {
                         }
                     }
                     TargetExecutionState::Halted { .. } => {
-                        if crate::glass::GlassPrimitives::glass_button(ui, "▶ Resume (F8)").clicked() {
+                        if crate::glass::GlassPrimitives::glass_button(ui, "▶ Resume (F8)")
+                            .clicked()
+                        {
                             triggered_action = Some(DebugAction::Resume);
                         }
-                        if crate::glass::GlassPrimitives::glass_button(ui, "↷ Step (F5)").clicked() {
+                        if crate::glass::GlassPrimitives::glass_button(ui, "↷ Step (F5)").clicked()
+                        {
                             triggered_action = Some(DebugAction::Step);
                         }
                     }
@@ -92,7 +98,8 @@ impl DebugView {
                     triggered_action = Some(DebugAction::Reset);
                 }
 
-                if crate::glass::GlassPrimitives::glass_button(ui, "⚙ Configurations...").clicked() {
+                if crate::glass::GlassPrimitives::glass_button(ui, "⚙ Configurations...").clicked()
+                {
                     triggered_action = Some(DebugAction::OpenConfigDialog);
                 }
 
@@ -102,7 +109,9 @@ impl DebugView {
                     ui.colored_label(ObsidianTokens::TEXT_3, "Core:");
                     for core in state.available_cores {
                         let is_active = *state.active_core_id == core.core_id;
-                        if crate::glass::GlassPrimitives::glass_pill(ui, &core.name, is_active).clicked() {
+                        if crate::glass::GlassPrimitives::glass_pill(ui, &core.name, is_active)
+                            .clicked()
+                        {
                             *state.active_core_id = core.core_id;
                             triggered_action = Some(DebugAction::SelectCore(core.core_id));
                         }
@@ -155,7 +164,9 @@ impl DebugView {
                     }
                 }
                 DebugSubTab::RtosTasks => {
-                    if let Some(act) = Self::render_rtos_tasks(ui, state.rtos_tasks, state.rtos_kind) {
+                    if let Some(act) =
+                        Self::render_rtos_tasks(ui, state.rtos_tasks, state.rtos_kind)
+                    {
                         triggered_action = Some(act);
                     }
                 }
@@ -195,14 +206,11 @@ impl DebugView {
                                     if let Some(reg) = registers.get(key) {
                                         ui.label(&reg.name);
                                         let val_color = if reg.changed {
-                                            Color32::from_rgb(255, 200, 50)
+                                            MatteBlackTheme::WARN_TEXT
                                         } else {
-                                            Color32::from_rgb(200, 200, 220)
+                                            MatteBlackTheme::TEXT_1
                                         };
-                                        ui.colored_label(
-                                            val_color,
-                                            format!("0x{:08X}", reg.value),
-                                        );
+                                        ui.colored_label(val_color, format!("0x{:08X}", reg.value));
                                         ui.label(format!("{}", reg.value));
                                         ui.end_row();
                                     }
@@ -223,7 +231,7 @@ impl DebugView {
                         ui.horizontal(|ui| {
                             ui.label(format!("#{}", bp.id));
                             ui.colored_label(
-                                Color32::from_rgb(100, 200, 255),
+                                MatteBlackTheme::ACCENT_TEXT,
                                 format!("0x{:08X}", bp.address),
                             );
                             if let Some(file) = &bp.file {
@@ -283,26 +291,32 @@ impl DebugView {
                                 egui::CollapsingHeader::new(reg_label)
                                     .default_open(false)
                                     .show(ui, |ui| {
-                                        egui::Grid::new(format!("fields_{}_{}", periph.name, reg.name))
-                                            .striped(true)
-                                            .show(ui, |ui| {
-                                                ui.strong("Field");
-                                                ui.strong("Bits");
-                                                ui.strong("Value");
-                                                ui.strong("Description");
-                                                ui.end_row();
+                                        egui::Grid::new(format!(
+                                            "fields_{}_{}",
+                                            periph.name, reg.name
+                                        ))
+                                        .striped(true)
+                                        .show(ui, |ui| {
+                                            ui.strong("Field");
+                                            ui.strong("Bits");
+                                            ui.strong("Value");
+                                            ui.strong("Description");
+                                            ui.end_row();
 
-                                                for field in &reg.fields {
-                                                    ui.monospace(&field.name);
-                                                    ui.monospace(&field.bit_range);
-                                                    ui.colored_label(
-                                                        Color32::from_rgb(100, 200, 255),
-                                                        format!("0x{:X} ({})", field.value, field.value),
-                                                    );
-                                                    ui.label(&field.description);
-                                                    ui.end_row();
-                                                }
-                                            });
+                                            for field in &reg.fields {
+                                                ui.monospace(&field.name);
+                                                ui.monospace(&field.bit_range);
+                                                ui.colored_label(
+                                                    MatteBlackTheme::ACCENT_TEXT,
+                                                    format!(
+                                                        "0x{:X} ({})",
+                                                        field.value, field.value
+                                                    ),
+                                                );
+                                                ui.label(&field.description);
+                                                ui.end_row();
+                                            }
+                                        });
                                     });
                             }
                         });
@@ -325,7 +339,9 @@ impl DebugView {
             ui.label("Add Expression:");
             ui.text_edit_singleline(new_expr_input);
             if ui.button("➕ Add to Watch").clicked() && !new_expr_input.trim().is_empty() {
-                triggered = Some(DebugAction::AddLiveExpression(new_expr_input.trim().to_string()));
+                triggered = Some(DebugAction::AddLiveExpression(
+                    new_expr_input.trim().to_string(),
+                ));
                 new_expr_input.clear();
             }
         });
@@ -348,15 +364,15 @@ impl DebugView {
                         for expr in expressions {
                             ui.monospace(&expr.expression);
                             let col = if expr.changed {
-                                Color32::from_rgb(255, 200, 50)
+                                MatteBlackTheme::WARN_TEXT
                             } else {
-                                Color32::from_rgb(100, 220, 100)
+                                MatteBlackTheme::OK_TEXT
                             };
                             ui.colored_label(col, &expr.value);
                             ui.label(&expr.type_name);
                             if let Some(addr) = expr.address {
                                 ui.colored_label(
-                                    Color32::from_rgb(150, 180, 255),
+                                    MatteBlackTheme::ACCENT_TEXT,
                                     format!("0x{:08X}", addr),
                                 );
                             } else {
@@ -391,28 +407,25 @@ impl DebugView {
         if let Some(diag) = diagnosis {
             ui.horizontal(|ui| {
                 ui.colored_label(
-                    Color32::from_rgb(255, 70, 70),
+                    MatteBlackTheme::ERR_TEXT,
                     format!("🚨 FAULT DETECTED: {}", diag.fault_type),
                 );
             });
 
             ui.group(|ui| {
                 ui.strong("Primary Diagnosis Summary:");
-                ui.colored_label(Color32::from_rgb(255, 180, 50), &diag.cause_summary);
+                ui.colored_label(MatteBlackTheme::WARN_TEXT, &diag.cause_summary);
 
                 ui.horizontal(|ui| {
                     ui.label("Faulting Instruction PC:");
                     ui.colored_label(
-                        Color32::from_rgb(100, 200, 255),
+                        MatteBlackTheme::ACCENT_TEXT,
                         format!("0x{:08X}", diag.faulting_instruction_pc),
                     );
 
                     if let Some(acc) = diag.accessed_fault_address {
                         ui.label("Accessed Memory Address:");
-                        ui.colored_label(
-                            Color32::from_rgb(255, 100, 100),
-                            format!("0x{:08X}", acc),
-                        );
+                        ui.colored_label(MatteBlackTheme::ERR_TEXT, format!("0x{:08X}", acc));
                     }
                 });
             });
@@ -460,15 +473,24 @@ impl DebugView {
             ui.strong("RTOS Task Awareness & Stack Sentry");
             ui.separator();
             ui.label("Active RTOS:");
-            if ui.selectable_value(rtos_kind, RtosKind::FreeRtos, "FreeRTOS").clicked() {
+            if ui
+                .selectable_value(rtos_kind, RtosKind::FreeRtos, "FreeRTOS")
+                .clicked()
+            {
                 triggered = Some(DebugAction::SwitchRtosKind(RtosKind::FreeRtos));
             }
-            if ui.selectable_value(rtos_kind, RtosKind::Embassy, "Embassy (Rust Async)").clicked() {
+            if ui
+                .selectable_value(rtos_kind, RtosKind::Embassy, "Embassy (Rust Async)")
+                .clicked()
+            {
                 triggered = Some(DebugAction::SwitchRtosKind(RtosKind::Embassy));
             }
         });
 
-        ui.label(format!("Real-time thread state, priority scheduling, and stack high-watermark inspection ({})", rtos_kind.description()));
+        ui.label(format!(
+            "Real-time thread state, priority scheduling, and stack high-watermark inspection ({})",
+            rtos_kind.description()
+        ));
         ui.add_space(4.0);
 
         egui::ScrollArea::vertical()
@@ -490,14 +512,14 @@ impl DebugView {
 
                         for task in tasks {
                             ui.label(format!("#{}", task.id));
-                            ui.colored_label(Color32::from_rgb(100, 200, 255), &task.name);
+                            ui.colored_label(MatteBlackTheme::ACCENT_TEXT, &task.name);
                             ui.label(format!("{}", task.priority));
 
                             let (state_text, state_color) = match task.state {
-                                TaskState::Running => ("RUNNING", Color32::from_rgb(80, 220, 120)),
-                                TaskState::Ready => ("READY", Color32::from_rgb(100, 180, 255)),
-                                TaskState::Blocked => ("BLOCKED", Color32::from_rgb(255, 200, 50)),
-                                TaskState::Suspended => ("SUSPENDED", Color32::GRAY),
+                                TaskState::Running => ("RUNNING", MatteBlackTheme::OK_TEXT),
+                                TaskState::Ready => ("READY", MatteBlackTheme::ACCENT_TEXT),
+                                TaskState::Blocked => ("BLOCKED", MatteBlackTheme::WARN_TEXT),
+                                TaskState::Suspended => ("SUSPENDED", MatteBlackTheme::TEXT_1),
                             };
                             ui.colored_label(state_color, format!("[{}]", state_text));
 
@@ -509,13 +531,18 @@ impl DebugView {
                             let fraction = (pct / 100.0_f32).clamp(0.0_f32, 1.0_f32);
                             ui.add(
                                 egui::ProgressBar::new(fraction)
-                                    .text(format!("{:.1}% ({} / {} B)", pct, task.stack_used_bytes(), task.stack_size_bytes))
+                                    .text(format!(
+                                        "{:.1}% ({} / {} B)",
+                                        pct,
+                                        task.stack_used_bytes(),
+                                        task.stack_size_bytes
+                                    ))
                                     .fill(if pct > 90.0_f32 {
-                                        Color32::from_rgb(255, 70, 70)
+                                        MatteBlackTheme::ERR
                                     } else if pct > 70.0_f32 {
-                                        Color32::from_rgb(255, 180, 50)
+                                        MatteBlackTheme::WARN
                                     } else {
-                                        Color32::from_rgb(80, 200, 120)
+                                        MatteBlackTheme::OK
                                     }),
                             );
 

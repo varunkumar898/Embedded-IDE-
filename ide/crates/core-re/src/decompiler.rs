@@ -48,7 +48,7 @@ impl DecompilerEngine {
     return;
 }"#
                 .into(),
-                xrefs_to: vec![0x0800003C], // Vector table slot 15
+                xrefs_to: vec![0x0800003C],   // Vector table slot 15
                 xrefs_from: vec![0x20000004], // ticks global
             },
             DecompiledFunction {

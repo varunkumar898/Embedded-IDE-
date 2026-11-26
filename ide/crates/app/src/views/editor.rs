@@ -1,7 +1,8 @@
 use crate::theme::MatteBlackTheme;
 use core_build::{Diagnostic, DiagnosticSeverity};
 use egui::{
-    text::LayoutJob, Color32, FontId, Key, Modifiers, Rect, RichText, Sense, Stroke, TextFormat, Ui, Vec2,
+    text::LayoutJob, Color32, FontId, Key, Modifiers, Rect, RichText, Sense, Stroke, TextFormat,
+    Ui, Vec2,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -96,10 +97,7 @@ pub struct EditorViewState<'a> {
 pub struct EditorView;
 
 impl EditorView {
-    pub fn render(
-        ui: &mut Ui,
-        state: &mut EditorViewState,
-    ) -> Option<EditorAction> {
+    pub fn render(ui: &mut Ui, state: &mut EditorViewState) -> Option<EditorAction> {
         let mut action = None;
 
         if state.tabs.is_empty() {
@@ -126,32 +124,31 @@ impl EditorView {
             ui.horizontal(|ui| {
                 for (idx, tab) in state.tabs.iter().enumerate() {
                     let is_active = idx == active_idx;
-                    let tab_title = format!(
-                        "{}{}",
-                        if tab.is_dirty { "● " } else { "" },
-                        tab.file_name
-                    );
+                    let tab_title =
+                        format!("{}{}", if tab.is_dirty { "● " } else { "" }, tab.file_name);
 
                     let (bg, border) = if is_active {
-                        (MatteBlackTheme::BG_3, MatteBlackTheme::ACCENT)
+                        (MatteBlackTheme::BG_3, MatteBlackTheme::BORDER_STRONG)
                     } else {
-                        (MatteBlackTheme::BG_2, MatteBlackTheme::BORDER)
+                        (MatteBlackTheme::BG_1, MatteBlackTheme::BORDER)
                     };
 
-                    egui::Frame::NONE
+                    let frame_resp = egui::Frame::NONE
                         .fill(bg)
                         .stroke(Stroke::new(1.0_f32, border))
                         .corner_radius(egui::CornerRadius::same(2))
                         .inner_margin(egui::Margin::symmetric(8, 4))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                let label_color = if is_active {
-                                    MatteBlackTheme::TEXT_1
+                                let text_widget = if is_active {
+                                    RichText::new(&tab_title)
+                                        .color(MatteBlackTheme::TEXT_0)
+                                        .strong()
                                 } else {
-                                    MatteBlackTheme::TEXT_2
+                                    RichText::new(&tab_title).color(MatteBlackTheme::TEXT_1)
                                 };
 
-                                if ui.selectable_label(is_active, RichText::new(&tab_title).color(label_color)).clicked() {
+                                if ui.selectable_label(is_active, text_widget).clicked() {
                                     action = Some(EditorAction::SelectTab(idx));
                                 }
 
@@ -160,6 +157,21 @@ impl EditorView {
                                 }
                             });
                         });
+
+                    if is_active && ui.is_rect_visible(frame_resp.response.rect) {
+                        let top_bar = egui::Rect::from_min_max(
+                            frame_resp.response.rect.left_top(),
+                            egui::pos2(
+                                frame_resp.response.rect.right(),
+                                frame_resp.response.rect.top() + 2.0,
+                            ),
+                        );
+                        ui.painter().rect_filled(
+                            top_bar,
+                            egui::CornerRadius::ZERO,
+                            MatteBlackTheme::ACCENT,
+                        );
+                    }
                 }
 
                 // Right-aligned status indicators
@@ -219,25 +231,38 @@ impl EditorView {
                             // Render Breakpoint
                             if tab.breakpoints.contains(&line_num) {
                                 painter.circle_filled(
-                                    egui::pos2(gutter_rect.left() + 10.0, line_y + line_height / 2.0),
+                                    egui::pos2(
+                                        gutter_rect.left() + 10.0,
+                                        line_y + line_height / 2.0,
+                                    ),
                                     5.0,
-                                    Color32::from_rgb(230, 60, 60),
+                                    MatteBlackTheme::BREAKPOINT,
                                 );
                             }
 
                             // Render Diagnostic Indicator
-                            let has_error = state.diagnostics.iter().any(|d| d.line == line_num && d.severity == DiagnosticSeverity::Error);
-                            let has_warn = state.diagnostics.iter().any(|d| d.line == line_num && d.severity == DiagnosticSeverity::Warning);
+                            let has_error = state.diagnostics.iter().any(|d| {
+                                d.line == line_num && d.severity == DiagnosticSeverity::Error
+                            });
+                            let has_warn = state.diagnostics.iter().any(|d| {
+                                d.line == line_num && d.severity == DiagnosticSeverity::Warning
+                            });
 
                             if has_error {
                                 painter.circle_filled(
-                                    egui::pos2(gutter_rect.left() + 20.0, line_y + line_height / 2.0),
+                                    egui::pos2(
+                                        gutter_rect.left() + 20.0,
+                                        line_y + line_height / 2.0,
+                                    ),
                                     3.5,
                                     MatteBlackTheme::ERR,
                                 );
                             } else if has_warn {
                                 painter.circle_filled(
-                                    egui::pos2(gutter_rect.left() + 20.0, line_y + line_height / 2.0),
+                                    egui::pos2(
+                                        gutter_rect.left() + 20.0,
+                                        line_y + line_height / 2.0,
+                                    ),
                                     3.5,
                                     MatteBlackTheme::WARN,
                                 );
@@ -319,11 +344,11 @@ fn highlight_code(code: &str, font_id: FontId) -> LayoutJob {
         ..Default::default()
     };
 
-    let kw_color = Color32::from_rgb(180, 140, 255); // Purple keyword
-    let type_color = Color32::from_rgb(100, 190, 255); // Cyan type
-    let string_color = Color32::from_rgb(255, 180, 100); // Orange string
-    let comment_color = MatteBlackTheme::TEXT_3; // Dark grey comment
-    let number_color = Color32::from_rgb(140, 220, 160); // Mint number
+    let kw_color = MatteBlackTheme::SYNTAX_KEYWORD;
+    let type_color = MatteBlackTheme::SYNTAX_TYPE;
+    let string_color = MatteBlackTheme::SYNTAX_STRING;
+    let comment_color = MatteBlackTheme::SYNTAX_COMMENT;
+    let number_color = MatteBlackTheme::SYNTAX_NUMBER;
     let default_color = MatteBlackTheme::TEXT_1;
 
     for line in code.lines() {
@@ -341,17 +366,56 @@ fn highlight_code(code: &str, font_id: FontId) -> LayoutJob {
 
             let is_keyword = matches!(
                 clean,
-                "fn" | "let" | "mut" | "pub" | "struct" | "enum" | "impl" | "use" | "mod"
-                    | "if" | "else" | "match" | "loop" | "while" | "for" | "in" | "return"
-                    | "int" | "void" | "char" | "volatile" | "static" | "const" | "uint32_t"
-                    | "uint16_t" | "uint8_t" | "int32_t" | "extern" | "auto" | "break" | "continue"
+                "fn" | "let"
+                    | "mut"
+                    | "pub"
+                    | "struct"
+                    | "enum"
+                    | "impl"
+                    | "use"
+                    | "mod"
+                    | "if"
+                    | "else"
+                    | "match"
+                    | "loop"
+                    | "while"
+                    | "for"
+                    | "in"
+                    | "return"
+                    | "int"
+                    | "void"
+                    | "char"
+                    | "volatile"
+                    | "static"
+                    | "const"
+                    | "uint32_t"
+                    | "uint16_t"
+                    | "uint8_t"
+                    | "int32_t"
+                    | "extern"
+                    | "auto"
+                    | "break"
+                    | "continue"
             );
 
             let is_type = matches!(
                 clean,
-                "u8" | "u16" | "u32" | "u64" | "usize" | "i8" | "i16" | "i32" | "i64"
-                    | "bool" | "String" | "Option" | "Result" | "Vec" | "HAL_StatusTypeDef"
-                    | "GPIO_InitTypeDef" | "UART_HandleTypeDef"
+                "u8" | "u16"
+                    | "u32"
+                    | "u64"
+                    | "usize"
+                    | "i8"
+                    | "i16"
+                    | "i32"
+                    | "i64"
+                    | "bool"
+                    | "String"
+                    | "Option"
+                    | "Result"
+                    | "Vec"
+                    | "HAL_StatusTypeDef"
+                    | "GPIO_InitTypeDef"
+                    | "UART_HandleTypeDef"
             );
 
             let is_number = clean.chars().next().is_some_and(|c| c.is_ascii_digit());
@@ -368,7 +432,11 @@ fn highlight_code(code: &str, font_id: FontId) -> LayoutJob {
 
             job.append(clean, 0.0, text_format(color));
             if !trailing.is_empty() {
-                let tr_color = if trailing.contains('"') { string_color } else { default_color };
+                let tr_color = if trailing.contains('"') {
+                    string_color
+                } else {
+                    default_color
+                };
                 job.append(trailing, 0.0, text_format(tr_color));
             }
         }

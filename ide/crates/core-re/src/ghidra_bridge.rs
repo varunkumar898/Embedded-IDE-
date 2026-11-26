@@ -17,7 +17,9 @@ impl GhidraHeadlessBridge {
     pub fn detect_ghidra_path() -> Option<PathBuf> {
         // 1. Check GHIDRA_INSTALL_DIR environment variable
         if let Ok(dir) = std::env::var("GHIDRA_INSTALL_DIR") {
-            let p = PathBuf::from(dir).join("support").join(Self::executable_name());
+            let p = PathBuf::from(dir)
+                .join("support")
+                .join(Self::executable_name());
             if p.exists() {
                 return Some(p);
             }

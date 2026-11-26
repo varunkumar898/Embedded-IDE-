@@ -1,8 +1,9 @@
+use crate::theme::MatteBlackTheme;
 use core_re::{
     CortexMVectorTable, DecompiledFunction, DiscoveredFunction, EntropyProfile, ExtractedString,
     MatchedSymbol,
 };
-use egui::{Color32, Ui};
+use egui::Ui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReSubTab {
@@ -33,14 +34,22 @@ impl ReverseEngineeringView {
         ui.vertical(|ui| {
             // Top Workspace Header
             ui.horizontal(|ui| {
-                ui.colored_label(crate::theme::ObsidianTokens::TEXT_1, "REVERSE ENGINEERING & GHIDRA WORKSPACE");
+                ui.colored_label(
+                    crate::theme::ObsidianTokens::TEXT_1,
+                    "REVERSE ENGINEERING & GHIDRA WORKSPACE",
+                );
                 ui.add_space(crate::theme::ObsidianTokens::SPACE_8);
                 crate::glass::GlassPrimitives::glass_pill(ui, state.analysis_engine, true);
 
                 let ent = state.entropy_profile.overall_entropy;
                 let ent_text = format!("{:.2} / 8.00 bits", ent);
                 ui.add_space(crate::theme::ObsidianTokens::SPACE_8);
-                crate::glass::GlassPrimitives::glass_stat_tile(ui, "Global Entropy", &ent_text, Some(crate::theme::ObsidianTokens::ACCENT));
+                crate::glass::GlassPrimitives::glass_stat_tile(
+                    ui,
+                    "Global Entropy",
+                    &ent_text,
+                    Some(crate::theme::ObsidianTokens::ACCENT_TEXT),
+                );
             });
 
             ui.add_space(crate::theme::ObsidianTokens::SPACE_8);
@@ -94,11 +103,7 @@ impl ReverseEngineeringView {
         });
     }
 
-    fn render_decompiler(
-        ui: &mut Ui,
-        functions: &[DecompiledFunction],
-        selected_idx: &mut usize,
-    ) {
+    fn render_decompiler(ui: &mut Ui, functions: &[DecompiledFunction], selected_idx: &mut usize) {
         ui.columns(2, |cols| {
             // Left Column: Function Symbol Tree
             cols[0].vertical(|ui| {
@@ -126,7 +131,7 @@ impl ReverseEngineeringView {
 
                 if let Some(func) = functions.get(*selected_idx) {
                     ui.horizontal(|ui| {
-                        ui.colored_label(Color32::from_rgb(100, 200, 255), &func.prototype);
+                        ui.colored_label(MatteBlackTheme::ACCENT_TEXT, &func.prototype);
                         ui.label(format!("@ Entry: 0x{:08X}", func.entry_address));
                     });
 
@@ -138,7 +143,7 @@ impl ReverseEngineeringView {
                         } else {
                             for xr in &func.xrefs_to {
                                 ui.colored_label(
-                                    Color32::from_rgb(150, 200, 255),
+                                    MatteBlackTheme::ACCENT_TEXT,
                                     format!("0x{:08X}", xr),
                                 );
                             }
@@ -149,24 +154,19 @@ impl ReverseEngineeringView {
                             ui.label("None");
                         } else {
                             for xr in &func.xrefs_from {
-                                ui.colored_label(
-                                    Color32::from_rgb(100, 220, 150),
-                                    format!("0x{:08X}", xr),
-                                );
+                                ui.colored_label(MatteBlackTheme::OK_TEXT, format!("0x{:08X}", xr));
                             }
                         }
                     });
 
                     ui.separator();
 
-                    egui::ScrollArea::both()
-                        .max_height(400.0)
-                        .show(ui, |ui| {
-                            ui.colored_label(
-                                Color32::from_rgb(220, 220, 240),
-                                egui::RichText::new(&func.c_source).monospace(),
-                            );
-                        });
+                    egui::ScrollArea::both().max_height(400.0).show(ui, |ui| {
+                        ui.colored_label(
+                            MatteBlackTheme::TEXT_1,
+                            egui::RichText::new(&func.c_source).monospace(),
+                        );
+                    });
                 } else {
                     ui.label("No function selected.");
                 }
@@ -181,7 +181,7 @@ impl ReverseEngineeringView {
                 ui.separator();
                 ui.label("Detected Flash Base:");
                 ui.colored_label(
-                    Color32::from_rgb(100, 200, 255),
+                    MatteBlackTheme::ACCENT_TEXT,
                     format!("0x{:08X}", vt.detected_base_address),
                 );
             });
@@ -193,32 +193,74 @@ impl ReverseEngineeringView {
                     ui.strong("Core Exception Vectors");
                     ui.separator();
 
-                    egui::Grid::new("core_vectors_grid").striped(true).show(ui, |ui| {
-                        ui.strong("Slot");
-                        ui.strong("Exception Name");
-                        ui.strong("Handler Address");
-                        ui.end_row();
-
-                        let rows = [
-                            ("0", "Initial SP", vt.initial_sp, Color32::from_rgb(200, 200, 220)),
-                            ("1", "Reset_Handler", vt.reset_handler, Color32::from_rgb(80, 220, 120)),
-                            ("2", "NMI_Handler", vt.nmi_handler, Color32::from_rgb(200, 200, 220)),
-                            ("3", "HardFault_Handler", vt.hard_fault_handler, Color32::from_rgb(255, 80, 80)),
-                            ("4", "MemManage_Handler", vt.mem_manage_handler, Color32::from_rgb(200, 200, 220)),
-                            ("5", "BusFault_Handler", vt.bus_fault_handler, Color32::from_rgb(200, 200, 220)),
-                            ("6", "UsageFault_Handler", vt.usage_fault_handler, Color32::from_rgb(200, 200, 220)),
-                            ("11", "SVC_Handler", vt.svcall_handler, Color32::from_rgb(200, 200, 220)),
-                            ("14", "PendSV_Handler", vt.pendsv_handler, Color32::from_rgb(200, 200, 220)),
-                            ("15", "SysTick_Handler", vt.systick_handler, Color32::from_rgb(100, 200, 255)),
-                        ];
-
-                        for (slot, name, addr, col) in rows {
-                            ui.label(slot);
-                            ui.label(name);
-                            ui.colored_label(col, format!("0x{:08X}", addr));
+                    egui::Grid::new("core_vectors_grid")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            ui.strong("Slot");
+                            ui.strong("Exception Name");
+                            ui.strong("Handler Address");
                             ui.end_row();
-                        }
-                    });
+
+                            let rows = [
+                                ("0", "Initial SP", vt.initial_sp, MatteBlackTheme::TEXT_1),
+                                (
+                                    "1",
+                                    "Reset_Handler",
+                                    vt.reset_handler,
+                                    MatteBlackTheme::OK_TEXT,
+                                ),
+                                ("2", "NMI_Handler", vt.nmi_handler, MatteBlackTheme::TEXT_1),
+                                (
+                                    "3",
+                                    "HardFault_Handler",
+                                    vt.hard_fault_handler,
+                                    MatteBlackTheme::ERR_TEXT,
+                                ),
+                                (
+                                    "4",
+                                    "MemManage_Handler",
+                                    vt.mem_manage_handler,
+                                    MatteBlackTheme::TEXT_1,
+                                ),
+                                (
+                                    "5",
+                                    "BusFault_Handler",
+                                    vt.bus_fault_handler,
+                                    MatteBlackTheme::TEXT_1,
+                                ),
+                                (
+                                    "6",
+                                    "UsageFault_Handler",
+                                    vt.usage_fault_handler,
+                                    MatteBlackTheme::TEXT_1,
+                                ),
+                                (
+                                    "11",
+                                    "SVC_Handler",
+                                    vt.svcall_handler,
+                                    MatteBlackTheme::TEXT_1,
+                                ),
+                                (
+                                    "14",
+                                    "PendSV_Handler",
+                                    vt.pendsv_handler,
+                                    MatteBlackTheme::TEXT_1,
+                                ),
+                                (
+                                    "15",
+                                    "SysTick_Handler",
+                                    vt.systick_handler,
+                                    MatteBlackTheme::ACCENT_TEXT,
+                                ),
+                            ];
+
+                            for (slot, name, addr, col) in rows {
+                                ui.label(slot);
+                                ui.label(name);
+                                ui.colored_label(col, format!("0x{:08X}", addr));
+                                ui.end_row();
+                            }
+                        });
                 });
 
                 // Column 2: External Peripheral Interrupts (IRQ 0..N)
@@ -237,7 +279,7 @@ impl ReverseEngineeringView {
 
                                 for irq in &vt.external_irqs {
                                     ui.label(format!("{}", irq.index));
-                                    ui.colored_label(Color32::from_rgb(120, 180, 255), &irq.name);
+                                    ui.colored_label(MatteBlackTheme::ACCENT_TEXT, &irq.name);
                                     ui.monospace(format!("0x{:08X}", irq.address));
                                     ui.end_row();
                                 }
@@ -246,7 +288,9 @@ impl ReverseEngineeringView {
                 });
             });
         } else {
-            ui.label("No vector table loaded. Open a firmware binary to inspect hardware entry points.");
+            ui.label(
+                "No vector table loaded. Open a firmware binary to inspect hardware entry points.",
+            );
         }
     }
 
@@ -270,15 +314,15 @@ impl ReverseEngineeringView {
                         ui.end_row();
 
                         for f in funcs {
-                            ui.colored_label(Color32::from_rgb(100, 200, 255), &f.name);
+                            ui.colored_label(MatteBlackTheme::ACCENT_TEXT, &f.name);
                             ui.monospace(format!("0x{:08X}", f.address));
                             ui.label(format!("{} bytes", f.size_bytes));
                             ui.monospace(&f.prologue_type);
 
                             let (status, col) = if f.has_valid_epilogue {
-                                ("YES (pop/bx lr)", Color32::from_rgb(80, 220, 100))
+                                ("YES (pop/bx lr)", MatteBlackTheme::OK_TEXT)
                             } else {
-                                ("NO (truncated)", Color32::from_rgb(255, 180, 50))
+                                ("NO (truncated)", MatteBlackTheme::WARN_TEXT)
                             };
                             ui.colored_label(col, status);
                             ui.end_row();
@@ -306,10 +350,13 @@ impl ReverseEngineeringView {
                         ui.end_row();
 
                         for m in matches {
-                            ui.colored_label(Color32::from_rgb(80, 220, 120), &m.name);
+                            ui.colored_label(MatteBlackTheme::OK_TEXT, &m.name);
                             ui.monospace(format!("0x{:08X}", m.address));
                             ui.label(&m.library);
-                            ui.colored_label(Color32::from_rgb(100, 200, 255), format!("{}%", m.confidence));
+                            ui.colored_label(
+                                MatteBlackTheme::ACCENT_TEXT,
+                                format!("{}%", m.confidence),
+                            );
                             ui.end_row();
                         }
                     });
@@ -343,11 +390,11 @@ impl ReverseEngineeringView {
 
                             let fraction = (block.entropy as f32 / 8.0_f32).clamp(0.0_f32, 1.0_f32);
                             let gauge_color = if block.entropy > 7.0 {
-                                Color32::from_rgb(255, 70, 70) // Red
+                                MatteBlackTheme::ERR // Red
                             } else if block.entropy > 5.0 {
-                                Color32::from_rgb(80, 200, 120) // Green
+                                MatteBlackTheme::OK // Green
                             } else {
-                                Color32::from_rgb(100, 180, 255) // Blue
+                                MatteBlackTheme::INFO // Blue
                             };
 
                             ui.add(
@@ -383,7 +430,7 @@ impl ReverseEngineeringView {
                         for s in strings {
                             ui.monospace(format!("0x{:06X}", s.offset));
                             ui.label("ASCII");
-                            ui.colored_label(Color32::from_rgb(220, 220, 240), &s.value);
+                            ui.colored_label(MatteBlackTheme::TEXT_1, &s.value);
                             ui.end_row();
                         }
                     });

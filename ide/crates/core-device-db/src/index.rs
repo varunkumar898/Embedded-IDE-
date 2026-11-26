@@ -47,10 +47,7 @@ impl DeviceIndex {
             .or_default()
             .push(part.clone());
 
-        self.by_core
-            .entry(dev.core.clone())
-            .or_default()
-            .push(part);
+        self.by_core.entry(dev.core.clone()).or_default().push(part);
     }
 
     pub fn rebuild_index<'a>(&mut self, devices: impl Iterator<Item = &'a DeviceDefinition>) {
@@ -128,15 +125,35 @@ impl DeviceIndex {
             }
             DeviceSortOrder::FlashSizeDesc => {
                 results.sort_by(|a, b| {
-                    let fa: u64 = a.memory_regions.iter().filter(|r| r.is_flash).map(|r| r.length).sum();
-                    let fb: u64 = b.memory_regions.iter().filter(|r| r.is_flash).map(|r| r.length).sum();
+                    let fa: u64 = a
+                        .memory_regions
+                        .iter()
+                        .filter(|r| r.is_flash)
+                        .map(|r| r.length)
+                        .sum();
+                    let fb: u64 = b
+                        .memory_regions
+                        .iter()
+                        .filter(|r| r.is_flash)
+                        .map(|r| r.length)
+                        .sum();
                     fb.cmp(&fa)
                 });
             }
             DeviceSortOrder::RamSizeDesc => {
                 results.sort_by(|a, b| {
-                    let ra: u64 = a.memory_regions.iter().filter(|r| r.is_ram).map(|r| r.length).sum();
-                    let rb: u64 = b.memory_regions.iter().filter(|r| r.is_ram).map(|r| r.length).sum();
+                    let ra: u64 = a
+                        .memory_regions
+                        .iter()
+                        .filter(|r| r.is_ram)
+                        .map(|r| r.length)
+                        .sum();
+                    let rb: u64 = b
+                        .memory_regions
+                        .iter()
+                        .filter(|r| r.is_ram)
+                        .map(|r| r.length)
+                        .sum();
                     rb.cmp(&ra)
                 });
             }
@@ -165,7 +182,7 @@ mod tests {
             ..Default::default()
         };
 
-        let results = index.filter(&db.devices_map(), &filter, DeviceSortOrder::ReferenceAsc);
+        let results = index.filter(db.devices_map(), &filter, DeviceSortOrder::ReferenceAsc);
         assert!(!results.is_empty());
         assert!(results.iter().any(|d| d.part_number == "STM32F401RE"));
     }
@@ -181,7 +198,7 @@ mod tests {
             ..Default::default()
         };
 
-        let results = index.filter(&db.devices_map(), &filter, DeviceSortOrder::FlashSizeDesc);
+        let results = index.filter(db.devices_map(), &filter, DeviceSortOrder::FlashSizeDesc);
         for d in &results {
             let target = d.to_target_mcu();
             assert!(target.flash_bytes >= 1024 * 1024);

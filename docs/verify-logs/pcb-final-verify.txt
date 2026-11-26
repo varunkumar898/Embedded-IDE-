@@ -1,0 +1,614 @@
+PCB FINAL VERIFICATION LOG
+Generated: 2026-11-26T09:54:31.1613358+05:30
+Host: Microsoft Windows 10.0.26200  X64
+Workspace root: C:\Users\varun\Desktop\Embedded IDE
+KiCad: 10.0.8 at C:\Program Files\KiCad\10.0\bin\kicad-cli.exe
+
+=== cargo fmt --check ===
+EXIT=0
+
+=== cargo clippy --workspace -- -D warnings ===
+    Checking embedded-ide-app v0.1.0 (C:\Users\varun\Desktop\Embedded IDE\ide\crates\app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.83s
+EXIT=0
+
+=== cargo clippy --workspace --all-targets -- -D warnings ===
+    Checking embedded-ide-app v0.1.0 (C:\Users\varun\Desktop\Embedded IDE\ide\crates\app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.29s
+EXIT=0
+
+=== cargo test --workspace ===
+   Compiling embedded-ide-app v0.1.0 (C:\Users\varun\Desktop\Embedded IDE\ide\crates\app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.74s
+     Running unittests src\lib.rs (target\debug\deps\core_build-2952a6c5bb44a245.exe)
+
+running 24 tests
+test backend::tests::test_build_server_status_evaluation_all_states ... ok
+test backend::tests::test_base64_decode ... ok
+test backend::tests::test_detector_rate_limiting_runs_at_most_once_per_interval ... ok
+test backend::tests::test_backend_dispatcher_always_local ... ok
+test backend::tests::test_remote_build_config_defaults ... ok
+test cmake::tests::test_stale_cache_clean_and_regeneration ... ok
+test complexity::tests::test_rust_cyclomatic_complexity ... ok
+test complexity::tests::test_c_cyclomatic_complexity ... ok
+test runner::tests::test_core_to_cpu_flags_mapping ... ok
+test runner::tests::test_core_to_target_triple_mapping ... ok
+test cmake::tests::test_stale_cmake_cache_detected_on_target_part_switch ... ok
+test cmake::tests::test_stale_cmake_cache_detected_on_generator_mismatch ... ok
+test cmake::tests::test_stale_cmake_cache_detected_on_missing_referenced_path ... ok
+test runner::tests::test_generate_arm_toolchain_file_contents ... ok
+test runner::tests::test_verify_embedded_binary_rejects_pe_windows_executable ... ok
+test tests::test_build_footprint_calculation ... ok
+test stack_usage::tests::test_parse_su_file ... ok
+test tests::test_parse_gcc_diagnostics ... ok
+test runner::tests::test_verify_embedded_binary_rejects_x86_64_elf ... ok
+test runner::tests::test_verify_embedded_binary_validates_arm_elf ... ok
+test map_parser::tests::test_parse_gnu_ld_map_sample ... ok
+test tests::test_parse_rustc_diagnostics ... ok
+test cmake::tests::test_generator_detection_finds_valid_or_explains ... ok
+test cmake::tests::test_run_streaming_cancellation ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests\local_build_no_wsl.rs (target\debug\deps\local_build_no_wsl-4a4ac9eff25fa8a9.exe)
+
+running 2 tests
+test test_build_backend_dispatcher_always_selects_local ... ok
+test test_local_build_runs_natively_without_wsl_or_docker ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+
+     Running tests\real_cmake_e2e.rs (target\debug\deps\real_cmake_e2e-933112866dc85b13.exe)
+
+running 4 tests
+test test_stm32f030_blink_cross_compiles_to_arm_elf ... ok
+test test_stm32f401_app_cross_compiles_to_arm_elf ... ok
+test test_real_cmake_e2e_recovers_from_stale_nmake_cache ... ok
+test test_projects_stm32f401_blink_cleans_stale_nmake_cache ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
+
+     Running unittests src\lib.rs (target\debug\deps\core_debug-c1db2e6db2adb175.exe)
+
+running 12 tests
+test rtos::tests::test_rtos_stack_metrics ... ok
+test multicore::tests::test_multicore_mapping ... ok
+test fault_analyzer::tests::test_decode_null_pointer_deref ... ok
+test stlink::tests::test_stlink_read_flash_size_f0 ... ok
+test stlink::tests::test_stlink_enter_swd_and_halt_and_read_mem ... ok
+test stlink::tests::test_stlink_read_flash_size_f1 ... ok
+test stlink::tests::test_stlink_read_core_registers ... ok
+test stlink::tests::test_stlink_voltage_reading ... ok
+test stlink::tests::test_stlink_read_version_packet_framing ... ok
+test tests::test_mock_debug_session_lifecycle ... ok
+test stlink::tests::test_stlink_identify_chip_in_db ... ok
+test stlink::tests::test_stlink_identify_f030_in_db ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\live_hardware_stm32f030.rs (target\debug\deps\live_hardware_stm32f030-bb6681605d3da813.exe)
+
+running 1 test
+test test_live_stm32f030r8_phase0_hardware_verification ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\core_detect-8b58433e51207d07.exe)
+
+running 3 tests
+test tests::test_classify_stlink ... ok
+test tests::test_match_stm32_idcode ... ok
+test tests::test_classify_uart_bridges ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\core_devconfig-60bf3f9cc3a86152.exe)
+
+running 1 test
+test tests::test_merge_user_code ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\core_device_db-d1b14ec05f407105.exe)
+
+running 19 tests
+test cubemx_import::tests::test_cubemx_detection_mock ... ok
+test family::tests::test_esp32_family_logic_only ... ok
+test family::tests::test_rp2040_family_logic_only ... ok
+test family::tests::test_known_answer_esp32_s2_vs_classic_bluetooth ... ok
+test family::tests::test_esp32_variant_radio_capabilities_differ ... ok
+test family::tests::test_stm32f1_family_logic_only ... ok
+test family::tests::test_stm32f0_family_logic_only ... ok
+test family::tests::test_stm32f4_family_logic_only ... ok
+test family::tests::test_registry_validate_project_config ... ok
+test family::tests::test_chip_family_registry_logic_only ... ok
+test family::tests::test_known_answer_usart2_tx_pin_conflict ... ok
+test family::tests::test_stm32f401_pin_af_table_matches_datasheet ... ok
+test family::tests::test_known_answer_stm32f401_clock_tree ... ok
+test family::tests::test_stm32f401_clock_tree_prescaler_limits ... ok
+test tests::test_device_db_lookup ... ok
+test tests::test_device_query_instant ... ok
+test index::tests::test_device_index_min_flash ... ok
+test index::tests::test_device_index_filter ... ok
+test cmsis_pack::tests::test_parse_pdsc_sample ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\lib.rs (target\debug\deps\core_disasm-a8a1141cb388eca6.exe)
+
+running 5 tests
+test dwarf::tests::test_dwarf_line_mapping_lookup ... ok
+test thumb::tests::test_thumb_disasm_full ... ok
+test diff::tests::test_asm_diff_summary ... ok
+test tests::test_generate_sample_stm32_blink ... ok
+test tests::test_interleaved_generation ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\core_flash-d11d7aacf568ba81.exe)
+
+running 14 tests
+test esp_uart::tests::test_identify_esp32_variants ... ok
+test stm32_uart::tests::test_an3155_command_packet ... ok
+test esp_uart::tests::test_slip_encode_decode_roundtrip ... ok
+test stm32_uart::tests::test_bootloader_sync_and_get_id ... ok
+test stm32_uart::tests::test_bootloader_read_and_write_memory ... ok
+test esp_uart::tests::test_sync_packet_generation ... ok
+test flashing_backend::tests::test_fallback_backend_initialization ... ok
+test flashing_backend::tests::test_an3155_uart_backend ... ok
+test stm32_uart::tests::test_chip_pid_identification ... ok
+test stm32_uart::tests::test_encode_address_checksum ... ok
+test stm32_uart::tests::test_encode_write_packet ... ok
+test uf2::tests::test_uf2_roundtrip_rp2040 ... ok
+test tests::test_flasher_session_esp32_uart ... ok
+test tests::test_flasher_session_success ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\core_framework-19528dffe08ec2d7.exe)
+
+running 4 tests
+test tests::test_framework_compatibility ... ok
+test tests::test_generate_rust_embassy_tree ... ok
+test tests::test_generate_stm32_hal_tree ... ok
+test tests::test_framework_filtering_for_esp32_and_stm32 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\core_lsp-d584204a449b9080.exe)
+
+running 4 tests
+test tests::test_lsp_server_mapping ... ok
+test tests::test_lsp_message_framing ... ok
+test tests::test_completion_request_generation ... ok
+test tests::test_did_open_notification ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\core_pcb-de74385519572f90.exe)
+
+running 25 tests
+test curated_library::tests::test_curated_library_part_datasheet_and_heights ... ok
+test alignment::tests::test_2d_alignment_and_distribution_math ... ok
+test drc::tests::test_drc_detects_clearance_violation_with_measured_distance ... ok
+test ipc7351::tests::test_ipc7351_resistor_0603_pad_geometry_matches_reference ... ok
+test excellon::tests::test_excellon_export_structure ... ok
+test drc::tests::test_multilayer_stackup_via_transition_and_layer_specific_drc ... ok
+test drc::tests::test_drc_detects_unrouted_net ... ok
+test gerber::tests::test_gerber_rs274x_round_trip_parse_geometry_match ... ok
+test kicad_cli::tests::test_parse_clearance_values ... ok
+test bom::tests::test_bom_generation_with_variant_dnp ... ok
+test kicad_pcb_export::tests::test_export_kicad_project_json ... ok
+test kicad_pcb_export::tests::test_export_kicad_pcb_structure ... ok
+test kicad_pcb_export::tests::test_export_kicad_sch_structure_and_balanced_parens ... ok
+test kicad_parser::tests::test_official_kicad_resistor_0603_dimensions ... ok
+test kicad_parser::tests::test_kicad_mod_s_expression_parser ... ok
+test kicad_sym_parser::tests::test_parse_resolves_extends_inheritance ... ok
+test kicad_sym_parser::tests::test_parse_and_reserialize_kicad_sym_roundtrip ... ok
+test mcu_footprint::tests::test_esp32_qfn48_footprint_generation ... ok
+test mcu_footprint::tests::test_stm32f030r8_mcu_footprint_generation ... ok
+test mcu_footprint::tests::test_mcu_footprint_generation_from_registry_labels ... ok
+test shared_library::tests::test_shared_library_kicad_footprints_loaded ... ok
+test kicad_cli::tests::test_kicad_cli_detection_and_version ... ok
+test shared_library::tests::test_shared_library_kicad_symbols_loaded ... ok
+test shared_library::tests::test_shared_library_parses_real_kicad_symbol_files ... ok
+test kicad_cli::tests::test_kicad_cli_full_drc_and_export_pipeline_integration ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.93s
+
+     Running unittests src\lib.rs (target\debug\deps\core_project-5e93bcea7a4688fa.exe)
+
+running 12 tests
+test studio_project::tests::test_variant_not_fitted_behavior ... ok
+test importer::tests::test_import_stub_cubemx ... ok
+test config::tests::test_invalid_combination_rejected_with_named_field ... ok
+test studio_project::tests::test_hierarchical_project_manifest_roundtrip ... ok
+test validation::tests::test_probe_chip_id_mismatch_blocks_flash_or_debug ... ok
+test validation::tests::test_mismatch_f401_project_with_f030_active_target_blocks_build ... ok
+test validation::tests::test_mismatch_detected_in_startup_file ... ok
+test validation::tests::test_matching_target_passes_validation ... ok
+test config::tests::test_project_config_roundtrip ... ok
+test generator::tests::test_generate_c_project ... ok
+test generator::tests::test_generate_rust_project ... ok
+test generator::tests::test_generate_stm32f030r8_project ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\lib.rs (target\debug\deps\core_re-94b3d9cc69d5b151.exe)
+
+running 8 tests
+test tests::test_parse_cortex_m_vector_table ... ok
+test tests::test_entropy_uniform_vs_constant ... ok
+test vector_table::tests::test_parse_cortex_m_vectors_with_irqs ... ok
+test entropy::tests::test_entropy_profile ... ok
+test tests::test_extract_strings ... ok
+test flirt::tests::test_flirt_match_hardfault ... ok
+test prologue_scanner::tests::test_scan_thumb_functions ... ok
+test ghidra_bridge::tests::test_ghidra_bridge_fallback ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\core_serial-0e2bf64392de8689.exe)
+
+running 14 tests
+test bridge::tests::test_vid_pid_chip_family_mapping ... ok
+test tests::test_c_fixed_point_round_trip ... ok
+test tests::test_serial_port_config_dtr_rts_default_off ... ok
+test bridge::tests::test_zero_bytes_guide_message_formatting ... ok
+test bridge::tests::test_driver_installer_metadata_coverage ... ok
+test tests::test_serial_port_state_messages ... ok
+test bridge::tests::test_dtr_rts_strategies_execution ... ok
+test tests::test_wiring_check_banner_formatting ... ok
+test bridge::tests::test_unrecognized_device_triggers_driver_prompt ... ok
+test win32_serial::tests::test_serial_config_formatting ... ok
+test tests::test_telemetry_ring_buffer_hex ... ok
+test bridge::tests::test_driver_installer_bundled_validation ... ok
+test tests::test_plot_stream_parser ... ok
+test tests::test_plot_stream_parser_negative_floats ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\deps\core_simulation-7dd6c5ea5cfa4f12.exe)
+
+running 16 tests
+test layout::tests::test_passive_labels_no_overlap ... ok
+test layout::tests::test_mcu_symbol_layout_zero_pairwise_overlap ... ok
+test layout::tests::test_mcu_symbol_layout_scales_with_long_labels ... ok
+test schematic::tests::test_marquee_selection_intersection ... ok
+test schematic::tests::test_bulk_delete_multi_selection ... ok
+test schematic::tests::test_net_label_merges_unconnected_wires_into_single_spice_net ... ok
+test schematic::tests::test_schematic_netlist_generation ... ok
+test schematic::tests::test_cross_sheet_hierarchical_port_net_merging ... ok
+test units::tests::test_unit_parsing ... ok
+test engine::tests::test_ngspice_detection ... ok
+test validation::tests::test_known_answer_current_probe_divider ... ok
+test validation::tests::test_known_answer_rc_lowpass_cutoff ... ok
+test validation::tests::test_known_answer_led_series_resistor ... ok
+test validation::tests::test_known_answer_resistor_value_edit ... ok
+test validation::tests::test_known_answer_voltage_divider ... ok
+test validation::tests::test_known_answer_rc_transient_charging ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running unittests src\lib.rs (target\debug\deps\core_toolchain-2031644c7f1dbd12.exe)
+
+running 6 tests
+test tests::test_arm_toolchain_classification ... ok
+test bundled::tests::test_verification_result_display_badge ... ok
+test bundled::tests::test_pic_toolchain_reports_blocked_redistribution_reason ... ok
+test bundled::tests::test_stm32_toolchain_detection ... ok
+test tests::test_rust_target_scan ... ok
+test tests::test_scan_finds_cargo_and_rustc ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+
+     Running unittests src\lib.rs (target\debug\deps\core_transport-3168705da43ebecb.exe)
+
+running 11 tests
+test discovery::tests::test_com_port_display_formatting ... ok
+test driver_helper::tests::test_driver_assessment_mock ... ok
+test driver_helper::tests::test_device_lock_manager ... ok
+test hotplug::tests::test_hotplug_delta ... ok
+test driver_helper::tests::test_generate_winusb_inf ... ok
+test discovery::tests::test_stlink_pid_validation ... ok
+test session_log::tests::test_civil_calendar_algorithm ... ok
+test discovery::tests::test_live_scan_serial_ports ... ok
+test tests::test_transport_manager_facade ... ok
+test discovery::tests::test_scan_nucleo_composite_devices ... ok
+test session_log::tests::test_structured_session_logger ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\lib.rs (target\debug\deps\core_winusb-e29769c115c46dfd.exe)
+
+running 4 tests
+test enumeration::tests::test_stlink_pid_parsing ... ok
+test inf_gen::tests::test_inf_generation_arm64 ... ok
+test enumeration::tests::test_non_stlink_ignored ... ok
+test enumeration::tests::test_live_devices ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\deps\embedded_ide_app-8e2c0f4972491017.exe)
+
+running 58 tests
+test app::tests::test_3d_component_block_extrusion_height_matches_datasheet ... ok
+test app::tests::test_build_cancellation_kills_process_tree ... ok
+test app::tests::test_disabled_action_buttons_always_provide_non_empty_reasons ... ok
+test app::tests::test_flash_and_debug_blocked_for_unverified_families ... ok
+test app::tests::test_build_does_not_freeze_event_loop ... ok
+test app::tests::test_fresh_launch_has_no_stale_busy_flags ... ok
+test app::tests::test_debug_session_lifecycle ... ok
+test app::tests::test_force_reset_debug_state ... ok
+test app::tests::test_cmake_generator_fallback ... ok
+test app::tests::test_mismatch_blocks_build ... ok
+test app::tests::test_mode_isolation_chrome_mutual_exclusion ... ok
+test app::tests::test_pcb_canvas_zoom_to_fit_and_viewport_tooling ... ok
+test app::tests::test_pcb_4layer_stackup_and_via_layer_transitions ... ok
+test app::tests::test_pcb_drc_and_gerber_export_flow ... ok
+test app::tests::test_stale_cache_cleaned ... ok
+test app::tests::test_pcb_multidocument_project_and_variant_handling ... ok
+test app::tests::test_pcb_workbench_integration_and_netlist_sync ... ok
+test app::tests::test_rp2040_workbench_integration ... ok
+test instance_lock_tests::test_live_platform_process_checks ... ok
+test instance_lock_tests::test_lock_acquire_fresh ... ok
+test app::tests::test_run_debug_mutual_exclusion ... ok
+test app::tests::test_simulation_canvas_zoom_to_fit_single_and_multi_component ... ok
+test instance_lock_tests::test_lock_guard_raii_drop ... ok
+test instance_lock_tests::test_lock_blocks_second_instance ... ok
+test instance_lock_tests::test_lock_detects_pid_reuse ... ok
+test instance_lock_tests::test_lock_recovers_corrupt_json ... ok
+test keyboard::tests::test_default_shortcuts_intact ... ok
+test keyboard::tests::test_kicad_shortcuts_match_published_defaults ... ok
+test instance_lock_tests::test_lock_recovers_empty_file ... ok
+test app::tests::test_stm32f030r8_workbench_integration_and_pipeline ... ok
+test instance_lock_tests::test_lock_recovers_stale_pid ... ok
+test license::tests::test_decline_leaves_no_acceptance_record ... ok
+test license::tests::test_empty_file_handled_without_panic ... ok
+test license::tests::test_corrupt_json_handled_without_panic ... ok
+test license::tests::test_scroll_requirement_logic ... ok
+test license::tests::test_notices_version_mismatch_forces_reacceptance ... ok
+test license::tests::test_sha256_known_vector ... ok
+test license::tests::test_version_mismatch_forces_reacceptance ... ok
+test license::tests::test_acceptance_round_trip ... ok
+test theme::tests::test_best_on_color ... ok
+test license::tests::test_hash_mismatch_forces_reacceptance ... ok
+test theme::tests::test_reduce_transparency_fallback_contrast ... ok
+test theme::tests::test_density_config_persistence ... ok
+test app::tests::test_workbench_shows_no_stm32_literals_when_esp32_active ... ok
+test theme::tests::test_theme_config_persistence ... ok
+test theme::tests::test_wcag_theme_contrast_tokens ... ok
+test views::first_run_wizard::tests::test_cancel_writes_nothing ... ok
+test views::first_run_wizard::tests::test_contrast_wizard_compact_density ... ok
+test theme::tests::test_theme_switching_updates_surface_tokens ... ok
+test theme::tests::test_wcag_glass_theme_contrast_worst_case ... ok
+test views::first_run_wizard::tests::test_contrast_wizard_table_header_and_selected_row ... ok
+test views::first_run_wizard::tests::test_finish_transaction_failure_leaves_old_config_intact ... ok
+test theme::tests::test_no_hardcoded_colors_outside_theme ... ok
+test views::first_run_wizard::tests::test_finish_transaction_success ... ok
+test views::first_run_wizard::tests::test_click_anywhere_selects_framework_card_and_mcu_row ... ok
+test license::tests::test_initialization_ordering_subsystems_blocked_before_acceptance ... ok
+test app::tests::test_kicad_shared_library_simulation_and_pcb_integration ... ok
+test app::tests::test_kicad_cli_orchestration_and_real_drc_catch ... ok
+
+test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.93s
+
+   Doc-tests core_build
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_debug
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_detect
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_devconfig
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_device_db
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_disasm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_flash
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_framework
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_lsp
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_pcb
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_project
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_re
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_serial
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_simulation
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_toolchain
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_transport
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core_winusb
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT=0
+
+=== cargo build --release ===
+    Finished `release` profile [optimized] target(s) in 0.25s
+EXIT=0
+BINARY: C:\Users\varun\Desktop\Embedded IDE\target\release\embedded-ide-app.exe SIZE=5865984 MTIME=2026-11-26T09:52:46.3075478+05:30
+
+=== Test totals ===
+TOTAL_PASSED=247 TARGETS=38 FAILED_RESULT_LINES=0
+CONSTRAINT_TESTS:
+
+=== Screenshot runs (final binary, real KiCad) ===
+SHOT=docs\screenshots\pcb_design_final.png EXIT=0 SECONDS=0.4
+SHOT=docs\screenshots\pcb_drc_verified.png EXIT=0 SECONDS=2.7
+SHOT=docs\screenshots\pcb_symbols_final.png EXIT=0 SECONDS=1
+SHOT=docs\screenshots\pcb_board_final.png EXIT=0 SECONDS=0.5
+SHOT=docs\screenshots\pcb_stackup_final.png EXIT=0 SECONDS=0.4
+SHOT=docs\screenshots\pcb_export_final.png EXIT=0 SECONDS=1.3
+SCREENSHOT pcb_board_final.png SIZE=274961 MTIME=2026-11-26T09:55:03.9914019+05:30
+SCREENSHOT pcb_design_final.png SIZE=288433 MTIME=2026-11-26T09:54:59.8837255+05:30
+SCREENSHOT pcb_drc_verified.png SIZE=396111 MTIME=2026-11-26T09:55:02.5743458+05:30
+SCREENSHOT pcb_export_final.png SIZE=333474 MTIME=2026-11-26T09:55:05.7577680+05:30
+SCREENSHOT pcb_stackup_final.png SIZE=398074 MTIME=2026-11-26T09:55:04.4415087+05:30
+SCREENSHOT pcb_symbols_final.png SIZE=289390 MTIME=2026-11-26T09:55:03.4668003+05:30
+
+=== Real KiCad DRC artefacts (C:\Users\varun\AppData\Local\Temp\app_pcb_drc) ===
+kicad_version=10.0.8 source=board.kicad_pcb schema=https://schemas.kicad.org/drc.v1.json
+violations=16 errors=7 warnings=9 unconnected=11
+RULE_TYPES:
+  track_dangling=6
+  solder_mask_bridge=4
+  shorting_items=2
+  silk_overlap=1
+  silk_over_copper=1
+  clearance=1
+  via_dangling=1
+FILE board.kicad_pcb SIZE=27661
+FILE board.kicad_prl SIZE=2292
+FILE drc.json SIZE=20928
+
+=== Real Gerber/Drill artefacts (C:\Users\varun\AppData\Local\Temp\app_pcb_export) ===
+FILE board.kicad_pcb SIZE=27433
+FILE board.kicad_prl SIZE=2292
+FILE drill\board.drl SIZE=414
+FILE gerbers\board-B_Courtyard.gbr SIZE=437
+FILE gerbers\board-B_Cu.gbl SIZE=815
+FILE gerbers\board-B_Mask.gbs SIZE=470
+FILE gerbers\board-B_Silkscreen.gbo SIZE=466
+FILE gerbers\board-Edge_Cuts.gm1 SIZE=580
+FILE gerbers\board-F_Courtyard.gbr SIZE=1706
+FILE gerbers\board-F_Cu.gtl SIZE=8189
+FILE gerbers\board-F_Mask.gts SIZE=5141
+FILE gerbers\board-F_Silkscreen.gto SIZE=12086
+FILE gerbers\board-In1_Cu.g1 SIZE=676
+FILE gerbers\board-In2_Cu.g2 SIZE=676
+FILE gerbers\board-job.gbrjob SIZE=3247
+FILE gerbers\board-Margin.gbr SIZE=437
+--- F_Cu Gerber header ---
+%TF.GenerationSoftware,KiCad,Pcbnew,10.0.8*%
+%TF.CreationDate,2026-11-26T09:55:05+05:30*%
+%TF.ProjectId,board,626f6172-642e-46b6-9963-61645f706362,rev?*%
+%TF.SameCoordinates,Original*%
+%TF.FileFunction,Copper,L1,Top*%
+%TF.FilePolarity,Positive*%
+--- Drill header ---
+M48
+; DRILL file KiCad 10.0.8 date 2026-11-26T09:55:05
+; FORMAT={-:-/ absolute / metric / decimal}
+; #@! TF.CreationDate,2026-11-26T09:55:05+05:30
+; #@! TF.GenerationSoftware,Kicad,Pcbnew,10.0.8
+; #@! TF.FileFunction,MixedPlating,1,4
+FMAT,2
+METRIC
+
+
+
+=== Constraint tests (explicit) ===
+test theme::tests::test_wcag_theme_contrast_tokens ... ok
+test theme::tests::test_wcag_glass_theme_contrast_worst_case ... ok
+test theme::tests::test_no_hardcoded_colors_outside_theme ... ok
+
+=== Real Gerber/Drill artefacts (C:\Users\varun\AppData\Local\Temp\app_pcb_export) ===
+FILE board.kicad_pcb SIZE=27433
+FILE board.kicad_prl SIZE=2292
+FILE drill\board.drl SIZE=414
+FILE gerbers\board-B_Courtyard.gbr SIZE=437
+FILE gerbers\board-B_Cu.gbl SIZE=815
+FILE gerbers\board-B_Mask.gbs SIZE=470
+FILE gerbers\board-B_Silkscreen.gbo SIZE=466
+FILE gerbers\board-Edge_Cuts.gm1 SIZE=580
+FILE gerbers\board-F_Courtyard.gbr SIZE=1706
+FILE gerbers\board-F_Cu.gtl SIZE=8189
+FILE gerbers\board-F_Mask.gts SIZE=5141
+FILE gerbers\board-F_Silkscreen.gto SIZE=12086
+FILE gerbers\board-In1_Cu.g1 SIZE=676
+FILE gerbers\board-In2_Cu.g2 SIZE=676
+FILE gerbers\board-job.gbrjob SIZE=3247
+FILE gerbers\board-Margin.gbr SIZE=437
+--- F_Cu Gerber header ---
+%TF.GenerationSoftware,KiCad,Pcbnew,10.0.8*%
+%TF.CreationDate,2026-11-26T09:55:05+05:30*%
+%TF.ProjectId,board,626f6172-642e-46b6-9963-61645f706362,rev?*%
+%TF.SameCoordinates,Original*%
+%TF.FileFunction,Copper,L1,Top*%
+%TF.FilePolarity,Positive*%
+--- Drill header ---
+M48
+; DRILL file KiCad 10.0.8 date 2026-11-26T09:55:05
+; FORMAT={-:-/ absolute / metric / decimal}
+; #@! TF.CreationDate,2026-11-26T09:55:05+05:30
+; #@! TF.GenerationSoftware,Kicad,Pcbnew,10.0.8
+; #@! TF.FileFunction,MixedPlating,1,4
+FMAT,2
+METRIC
+
+=== Summary ===
+All gates and screenshot runs are recorded above. No step was skipped.

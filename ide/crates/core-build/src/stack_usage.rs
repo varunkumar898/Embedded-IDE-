@@ -24,10 +24,19 @@ impl StackUsageParser {
             let trimmed = line.trim();
             if let Some(caps) = re.captures(trimmed) {
                 let file = caps.get(1).map_or("", |m| m.as_str()).to_string();
-                let line_num: u32 = caps.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(1);
-                let col_num: u32 = caps.get(3).and_then(|m| m.as_str().parse().ok()).unwrap_or(1);
+                let line_num: u32 = caps
+                    .get(2)
+                    .and_then(|m| m.as_str().parse().ok())
+                    .unwrap_or(1);
+                let col_num: u32 = caps
+                    .get(3)
+                    .and_then(|m| m.as_str().parse().ok())
+                    .unwrap_or(1);
                 let func = caps.get(4).map_or("", |m| m.as_str()).to_string();
-                let bytes: u32 = caps.get(5).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+                let bytes: u32 = caps
+                    .get(5)
+                    .and_then(|m| m.as_str().parse().ok())
+                    .unwrap_or(0);
                 let qual = caps.get(6).map_or("static", |m| m.as_str()).to_string();
 
                 records.push(StackUsageRecord {

@@ -92,7 +92,10 @@ impl CmsisPackParser {
             .unwrap_or(84_000_000);
 
         let device_re = Regex::new(r#"<device\s+Dname="([^"]+)">([\s\S]*?)</device>"#).unwrap();
-        let mem_re = Regex::new(r#"<memory\s+[^>]*id="([^"]+)"\s+start="(0x[0-9a-fA-F]+)"\s+size="(0x[0-9a-fA-F]+)""#).unwrap();
+        let mem_re = Regex::new(
+            r#"<memory\s+[^>]*id="([^"]+)"\s+start="(0x[0-9a-fA-F]+)"\s+size="(0x[0-9a-fA-F]+)""#,
+        )
+        .unwrap();
 
         for cap in device_re.captures_iter(pdsc_xml) {
             let part_name = cap[1].to_string();

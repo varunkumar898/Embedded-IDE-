@@ -1,6 +1,6 @@
 use crate::theme::MatteBlackTheme;
 use core_build::{ComplexityRisk, FunctionComplexity, StackUsageRecord};
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackAnalyzerSubTab {
@@ -41,12 +41,20 @@ impl StackAnalyzerView {
                 for (tab, label) in sub_tabs {
                     let is_selected = *state.active_tab == tab;
                     let text = if is_selected {
-                        RichText::new(label).color(MatteBlackTheme::ACCENT).strong()
+                        RichText::new(label).color(MatteBlackTheme::SELECTION_FG).strong()
                     } else {
-                        RichText::new(label).color(MatteBlackTheme::TEXT_2)
+                        RichText::new(label).color(MatteBlackTheme::TEXT_1)
                     };
 
-                    if ui.selectable_label(is_selected, text).clicked() {
+                    let resp = ui.selectable_label(is_selected, text);
+                    if is_selected && ui.is_rect_visible(resp.rect) {
+                        let indicator = egui::Rect::from_min_max(
+                            egui::pos2(resp.rect.left(), resp.rect.bottom() - 2.0),
+                            resp.rect.right_bottom(),
+                        );
+                        ui.painter().rect_filled(indicator, egui::CornerRadius::ZERO, MatteBlackTheme::ACCENT);
+                    }
+                    if resp.clicked() {
                         *state.active_tab = tab;
                     }
                 }
@@ -113,23 +121,40 @@ fn render_stack_usage_table(
     if records.is_empty() {
         ui.vertical_centered(|ui| {
             ui.add_space(24.0);
-            ui.colored_label(MatteBlackTheme::TEXT_2, "No .su stack usage records generated yet. Run build with -fstack-usage.");
+            ui.colored_label(
+                MatteBlackTheme::TEXT_2,
+                "No .su stack usage records generated yet. Run build with -fstack-usage.",
+            );
         });
         return;
     }
 
     let filtered: Vec<&StackUsageRecord> = records
         .iter()
-        .filter(|r| filter.is_empty() || r.function_name.to_lowercase().contains(&filter.to_lowercase()))
+        .filter(|r| {
+            filter.is_empty()
+                || r.function_name
+                    .to_lowercase()
+                    .contains(&filter.to_lowercase())
+        })
         .collect();
 
     let total_bytes: u32 = filtered.iter().map(|r| r.stack_bytes).sum();
     let max_bytes: u32 = filtered.iter().map(|r| r.stack_bytes).max().unwrap_or(0);
 
     ui.horizontal(|ui| {
-        ui.colored_label(MatteBlackTheme::TEXT_2, format!("Functions: {}", filtered.len()));
-        ui.colored_label(MatteBlackTheme::TEXT_2, format!("• Max Frame: {} bytes", max_bytes));
-        ui.colored_label(MatteBlackTheme::TEXT_2, format!("• Total Stack Recorded: {} bytes", total_bytes));
+        ui.colored_label(
+            MatteBlackTheme::TEXT_2,
+            format!("Functions: {}", filtered.len()),
+        );
+        ui.colored_label(
+            MatteBlackTheme::TEXT_2,
+            format!("• Max Frame: {} bytes", max_bytes),
+        );
+        ui.colored_label(
+            MatteBlackTheme::TEXT_2,
+            format!("• Total Stack Recorded: {} bytes", total_bytes),
+        );
     });
 
     ui.add_space(4.0);
@@ -151,18 +176,25 @@ fn render_stack_usage_table(
                     let is_high_frame = r.stack_bytes >= 256;
 
                     let (risk_color, risk_label) = if is_dynamic {
-                        (MatteBlackTheme::ERR, "🚨 Dynamic (Unbounded Hazard)")
+                        (MatteBlackTheme::ERR_TEXT, "🚨 Dynamic (Unbounded Hazard)")
                     } else if is_high_frame {
-                        (MatteBlackTheme::WARN, "⚠️ High Frame (>256 B)")
+                        (MatteBlackTheme::WARN_TEXT, "⚠️ High Frame (>256 B)")
                     } else if r.stack_bytes >= 64 {
-                        (Color32::from_rgb(255, 210, 80), "Moderate")
+                        (MatteBlackTheme::WARN_TEXT, "Moderate")
                     } else {
-                        (MatteBlackTheme::OK, "Safe (<64 B)")
+                        (MatteBlackTheme::OK_TEXT, "Safe (<64 B)")
                     };
 
                     ui.colored_label(MatteBlackTheme::TEXT_1, format!("{}()", r.function_name));
                     ui.monospace(format!("{} bytes", r.stack_bytes));
-                    ui.colored_label(if is_dynamic { MatteBlackTheme::ERR } else { MatteBlackTheme::TEXT_2 }, &r.qualifier);
+                    ui.colored_label(
+                        if is_dynamic {
+                            MatteBlackTheme::ERR
+                        } else {
+                            MatteBlackTheme::TEXT_2
+                        },
+                        &r.qualifier,
+                    );
                     ui.colored_label(risk_color, risk_label);
 
                     let loc_str = format!("{}:{}", r.file, r.line);
@@ -184,14 +216,22 @@ fn render_complexity_table(
     if records.is_empty() {
         ui.vertical_centered(|ui| {
             ui.add_space(24.0);
-            ui.colored_label(MatteBlackTheme::TEXT_2, "No complexity records calculated. Click '⚡ Run Analysis' to scan source code.");
+            ui.colored_label(
+                MatteBlackTheme::TEXT_2,
+                "No complexity records calculated. Click '⚡ Run Analysis' to scan source code.",
+            );
         });
         return;
     }
 
     let filtered: Vec<&FunctionComplexity> = records
         .iter()
-        .filter(|r| filter.is_empty() || r.function_name.to_lowercase().contains(&filter.to_lowercase()))
+        .filter(|r| {
+            filter.is_empty()
+                || r.function_name
+                    .to_lowercase()
+                    .contains(&filter.to_lowercase())
+        })
         .collect();
 
     let avg_score = if !filtered.is_empty() {
@@ -201,8 +241,14 @@ fn render_complexity_table(
     };
 
     ui.horizontal(|ui| {
-        ui.colored_label(MatteBlackTheme::TEXT_2, format!("Functions Analyzed: {}", filtered.len()));
-        ui.colored_label(MatteBlackTheme::TEXT_2, format!("• Avg Complexity M: {:.1}", avg_score));
+        ui.colored_label(
+            MatteBlackTheme::TEXT_2,
+            format!("Functions Analyzed: {}", filtered.len()),
+        );
+        ui.colored_label(
+            MatteBlackTheme::TEXT_2,
+            format!("• Avg Complexity M: {:.1}", avg_score),
+        );
     });
 
     ui.add_space(4.0);
@@ -222,10 +268,12 @@ fn render_complexity_table(
 
                 for r in filtered {
                     let (risk_color, risk_text) = match r.risk {
-                        ComplexityRisk::Low => (MatteBlackTheme::OK, "Low (1-10)"),
-                        ComplexityRisk::Moderate => (Color32::from_rgb(255, 210, 80), "Moderate (11-20)"),
-                        ComplexityRisk::High => (MatteBlackTheme::WARN, "High (21-50)"),
-                        ComplexityRisk::VeryHigh => (MatteBlackTheme::ERR, "Untestable (>50)"),
+                        ComplexityRisk::Low => (MatteBlackTheme::OK_TEXT, "Low (1-10)"),
+                        ComplexityRisk::Moderate => {
+                            (MatteBlackTheme::WARN_TEXT, "Moderate (11-20)")
+                        }
+                        ComplexityRisk::High => (MatteBlackTheme::WARN_TEXT, "High (21-50)"),
+                        ComplexityRisk::VeryHigh => (MatteBlackTheme::ERR_TEXT, "Untestable (>50)"),
                     };
 
                     ui.colored_label(MatteBlackTheme::TEXT_1, format!("{}()", r.function_name));
@@ -269,19 +317,32 @@ fn render_high_risk_sentry(
     if high_stack.is_empty() && high_complexity.is_empty() {
         ui.vertical_centered(|ui| {
             ui.add_space(32.0);
-            ui.colored_label(MatteBlackTheme::OK, "✔ No high-risk stack or complexity hazards detected!");
-            ui.colored_label(MatteBlackTheme::TEXT_2, "All analyzed functions operate within safe embedded bounds.");
+            ui.colored_label(
+                MatteBlackTheme::OK,
+                "✔ No high-risk stack or complexity hazards detected!",
+            );
+            ui.colored_label(
+                MatteBlackTheme::TEXT_2,
+                "All analyzed functions operate within safe embedded bounds.",
+            );
         });
         return;
     }
 
     if !high_stack.is_empty() {
-        ui.label(RichText::new("🚨 Stack Vulnerabilities").color(MatteBlackTheme::ERR).strong());
+        ui.label(
+            RichText::new("🚨 Stack Vulnerabilities")
+                .color(MatteBlackTheme::ERR)
+                .strong(),
+        );
         for s in high_stack {
             ui.horizontal(|ui| {
                 ui.colored_label(MatteBlackTheme::ERR, "•");
                 ui.colored_label(MatteBlackTheme::TEXT_1, format!("{}():", s.function_name));
-                ui.colored_label(MatteBlackTheme::WARN, format!("{} bytes ({})", s.stack_bytes, s.qualifier));
+                ui.colored_label(
+                    MatteBlackTheme::WARN,
+                    format!("{} bytes ({})", s.stack_bytes, s.qualifier),
+                );
                 if ui.button(format!("{}:{}", s.file, s.line)).clicked() {
                     *jump_target = Some((s.file.clone(), s.line));
                 }
@@ -291,12 +352,19 @@ fn render_high_risk_sentry(
     }
 
     if !high_complexity.is_empty() {
-        ui.label(RichText::new("⚠️ High Complexity Functions").color(MatteBlackTheme::WARN).strong());
+        ui.label(
+            RichText::new("⚠️ High Complexity Functions")
+                .color(MatteBlackTheme::WARN)
+                .strong(),
+        );
         for c in high_complexity {
             ui.horizontal(|ui| {
                 ui.colored_label(MatteBlackTheme::WARN, "•");
                 ui.colored_label(MatteBlackTheme::TEXT_1, format!("{}():", c.function_name));
-                ui.colored_label(MatteBlackTheme::WARN, format!("Score M = {} ({})", c.complexity_score, c.risk.label()));
+                ui.colored_label(
+                    MatteBlackTheme::WARN,
+                    format!("Score M = {} ({})", c.complexity_score, c.risk.label()),
+                );
                 if ui.button(format!("{}:{}", c.file, c.line)).clicked() {
                     *jump_target = Some((c.file.clone(), c.line));
                 }

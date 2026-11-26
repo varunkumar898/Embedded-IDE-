@@ -1,6 +1,4 @@
-use crate::config::{
-    Framework, Language, ProjectConfig, ProjectError, TargetMcu, TargetVendor,
-};
+use crate::config::{Framework, Language, ProjectConfig, ProjectError, TargetMcu, TargetVendor};
 use camino::{Utf8Path, Utf8PathBuf};
 use std::fs;
 
@@ -20,7 +18,12 @@ pub fn generate_project(opts: &ProjectTemplateOptions) -> Result<ProjectConfig, 
     let src_dir = project_dir.join("src");
     fs::create_dir_all(src_dir.as_std_path())?;
 
-    let mut config = ProjectConfig::default_for(&opts.name, opts.target.clone(), opts.language, opts.framework);
+    let mut config = ProjectConfig::default_for(
+        &opts.name,
+        opts.target.clone(),
+        opts.language,
+        opts.framework,
+    );
     config.project_dir = Some(project_dir.to_path_buf());
 
     // Save project configuration: <name>.ide.toml
@@ -44,12 +47,181 @@ fn generate_c_cpp_skeleton(
     project_dir: &Utf8Path,
     src_dir: &Utf8Path,
 ) -> Result<(), ProjectError> {
-    let ext = if opts.language == Language::Cpp { "cpp" } else { "c" };
+    let ext = if opts.language == Language::Cpp {
+        "cpp"
+    } else {
+        "c"
+    };
     let main_file = src_dir.join(format!("main.{}", ext));
 
-    let main_code = match opts.target.vendor {
-        TargetVendor::Stm32 => format!(
-            r#"/*
+    let is_blue_pill = opts.target.part_number == "STM32F103C8";
+    let is_f030 = opts.target.part_number == "STM32F030R8" || opts.target.family == "STM32F0";
+
+    let main_code = if is_f030 {
+        r#"/**
+ * STM32F030R8 Nucleo-64 User LED Blink
+ * Target: ARM Cortex-M0 (thumbv6m-none-eabi)
+ * Flash: 64 KB at 0x08000000 | RAM: 8 KB at 0x20000000
+ *
+ * Hardware connections:
+ * - Nucleo User LED (LD2): PA5 (Active HIGH: HIGH = ON, LOW = OFF)
+ *
+ * Timing constants:
+ * - LED_ON_MS  = 5000 (5 seconds ON)
+ * - LED_OFF_MS = 2000 (2 seconds OFF)
+ */
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#define LED_ON_MS   5000
+#define LED_OFF_MS  2000
+
+/* STM32F0 RCC & GPIOA Registers */
+#define RCC_BASE            0x40021000UL
+#define RCC_AHBENR          (*(volatile uint32_t *)(RCC_BASE + 0x14))
+#define RCC_AHBENR_IOPAEN   (1UL << 17)
+
+#define GPIOA_BASE          0x48000000UL
+#define GPIOA_MODER         (*(volatile uint32_t *)(GPIOA_BASE + 0x00))
+#define GPIOA_BSRR          (*(volatile uint32_t *)(GPIOA_BASE + 0x18))
+
+/* Delay function calibrated for 8 MHz default HSI clock */
+static void delay_ms(volatile uint32_t ms) {
+    while (ms > 0) {
+        volatile uint32_t count = 2000;
+        while (count > 0) {
+            __asm__ volatile ("nop");
+            count--;
+        }
+        ms--;
+    }
+}
+
+static void init_led(void) {
+    /* 1. Enable GPIOA peripheral clock on AHB */
+    RCC_AHBENR |= RCC_AHBENR_IOPAEN;
+
+    /* 2. Configure PA5 as general purpose output (MODER5[1:0] = 01b) */
+    GPIOA_MODER &= ~(0x3UL << (5 * 2));
+    GPIOA_MODER |=  (0x1UL << (5 * 2));
+}
+
+static inline void led_on(void) {
+    GPIOA_BSRR = (1UL << 5);         /* Bit 5 sets PA5 HIGH (LED ON) */
+}
+
+static inline void led_off(void) {
+    GPIOA_BSRR = (1UL << (5 + 16));   /* Bit 21 resets PA5 LOW (LED OFF) */
+}
+
+int main(void) {
+    init_led();
+
+    while (1) {
+        led_on();
+        delay_ms(LED_ON_MS);
+
+        led_off();
+        delay_ms(LED_OFF_MS);
+    }
+    return 0;
+}
+"#
+        .to_string()
+    } else if is_blue_pill {
+        r#"/**
+ * STM32F103C8 (Blue Pill) Bare-Metal Firmware
+ *
+ * Target: Cortex-M3 (thumbv7m-none-eabi, no FPU)
+ * Flash: 64 KB at 0x08000000 | RAM: 20 KB at 0x20000000
+ *
+ * Hardware connections:
+ * - Onboard LED: PC13 (Active LOW: LOW = ON, HIGH = OFF)
+ * - USART1 TX: PA9 (115200 8N1)
+ * - USART1 RX: PA10 (115200 8N1)
+ *
+ * Reference: ST RM0008 Reference Manual
+ */
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#define RCC_BASE            0x40021000UL
+#define RCC_APB2ENR         (*(volatile uint32_t *)(RCC_BASE + 0x18))
+#define RCC_APB2ENR_IOPAEN  (1UL << 2)
+#define RCC_APB2ENR_IOPCEN  (1UL << 4)
+#define RCC_APB2ENR_USART1EN (1UL << 14)
+
+#define GPIOA_BASE          0x40010800UL
+#define GPIOA_CRH           (*(volatile uint32_t *)(GPIOA_BASE + 0x04))
+
+#define GPIOC_BASE          0x40011000UL
+#define GPIOC_CRH           (*(volatile uint32_t *)(GPIOC_BASE + 0x04))
+#define GPIOC_BSRR          (*(volatile uint32_t *)(GPIOC_BASE + 0x10))
+
+#define USART1_BASE         0x40013800UL
+#define USART1_SR           (*(volatile uint32_t *)(USART1_BASE + 0x00))
+#define USART1_DR           (*(volatile uint32_t *)(USART1_BASE + 0x04))
+#define USART1_BRR          (*(volatile uint32_t *)(USART1_BASE + 0x08))
+#define USART1_CR1          (*(volatile uint32_t *)(USART1_BASE + 0x0C))
+
+#define USART_SR_TXE        (1UL << 7)
+#define USART_SR_RXNE       (1UL << 5)
+#define USART_CR1_UE        (1UL << 13)
+#define USART_CR1_TE        (1UL << 3)
+#define USART_CR1_RE        (1UL << 2)
+
+static void delay_cycles(volatile uint32_t cycles) {
+    while (cycles > 0) {
+        __asm__ volatile ("nop");
+        cycles--;
+    }
+}
+
+static void usart1_putc(char c) {
+    while (!(USART1_SR & USART_SR_TXE)) {}
+    USART1_DR = (uint32_t)c;
+}
+
+static void usart1_puts(const char *str) {
+    while (*str) {
+        usart1_putc(*str++);
+    }
+}
+
+static void init_hardware(void) {
+    RCC_APB2ENR |= (RCC_APB2ENR_IOPCEN | RCC_APB2ENR_IOPAEN | RCC_APB2ENR_USART1EN);
+    GPIOC_CRH &= ~(0xFUL << 20);
+    GPIOC_CRH |=  (0x2UL << 20);
+    GPIOC_BSRR = (1UL << 13);
+
+    GPIOA_CRH &= ~((0xFUL << 4) | (0xFUL << 8));
+    GPIOA_CRH |=  ((0xBUL << 4) | (0x4UL << 8));
+
+    USART1_BRR = 0x45;
+    USART1_CR1 = (USART_CR1_UE | USART_CR1_TE | USART_CR1_RE);
+}
+
+int main(void) {
+    init_hardware();
+    usart1_puts("STM32F103C8 Blue Pill Initialized\r\n");
+
+    while (1) {
+        GPIOC_BSRR = (1UL << 29); // LED ON (active low)
+        delay_cycles(400000);
+        GPIOC_BSRR = (1UL << 13); // LED OFF
+        delay_cycles(400000);
+        usart1_puts("HELLO\r\n");
+    }
+    return 0;
+}
+"#
+        .to_string()
+    } else {
+        match opts.target.vendor {
+            TargetVendor::Stm32 => format!(
+                r#"/*
  * Embedded IDE Generated Project: {}
  * Target: {} ({})
  */
@@ -73,10 +245,10 @@ int main(void) {{
     return 0;
 }}
 "#,
-            opts.name, opts.target.part_number, opts.target.core
-        ),
-        TargetVendor::Nxp => format!(
-            r#"/*
+                opts.name, opts.target.part_number, opts.target.core
+            ),
+            TargetVendor::Nxp => format!(
+                r#"/*
  * Embedded IDE Generated Project: {}
  * Target: NXP {} ({})
  */
@@ -93,10 +265,10 @@ int main(void) {{
     return 0;
 }}
 "#,
-            opts.name, opts.target.part_number, opts.target.core
-        ),
-        TargetVendor::Espressif => format!(
-            r#"/*
+                opts.name, opts.target.part_number, opts.target.core
+            ),
+            TargetVendor::Espressif => format!(
+                r#"/*
  * Embedded IDE Generated Project: {}
  * Target: ESP32 ({})
  */
@@ -109,10 +281,10 @@ void app_main(void) {{
     }}
 }}
 "#,
-            opts.name, opts.target.part_number
-        ),
-        TargetVendor::RaspberryPi => format!(
-            r#"/*
+                opts.name, opts.target.part_number
+            ),
+            TargetVendor::RaspberryPi => format!(
+                r#"/*
  * Embedded IDE Generated Project: {}
  * Target: Raspberry Pi {} ({})
  */
@@ -130,10 +302,10 @@ int main(void) {{
     return 0;
 }}
 "#,
-            opts.name, opts.target.part_number, opts.target.core
-        ),
-        TargetVendor::Nordic => format!(
-            r#"/*
+                opts.name, opts.target.part_number, opts.target.core
+            ),
+            TargetVendor::Nordic => format!(
+                r#"/*
  * Embedded IDE Generated Project: {}
  * Target: Nordic {} ({})
  */
@@ -148,10 +320,10 @@ int main(void) {{
     return 0;
 }}
 "#,
-            opts.name, opts.target.part_number, opts.target.core
-        ),
-        _ => format!(
-            r#"/* Embedded IDE Project: {} */
+                opts.name, opts.target.part_number, opts.target.core
+            ),
+            _ => format!(
+                r#"/* Embedded IDE Project: {} */
 #include <stdint.h>
 
 int main(void) {{
@@ -162,11 +334,348 @@ int main(void) {{
     return 0;
 }}
 "#,
-            opts.name
-        ),
+                opts.name
+            ),
+        }
     };
 
     fs::write(main_file.as_std_path(), main_code)?;
+
+    if is_f030 {
+        let startup_file = src_dir.join("startup_stm32f030x8.s");
+        let startup_code = r#"  .syntax unified
+  .cpu cortex-m0
+  .fpu softvfp
+  .thumb
+
+.global g_pfnVectors
+.global Default_Handler
+.global Reset_Handler
+
+  .section .text.Reset_Handler
+  .weak Reset_Handler
+  .type Reset_Handler, %function
+Reset_Handler:
+  ldr r0, =_estack
+  mov sp, r0
+  ldr r0, =_sdata
+  ldr r1, =_edata
+  ldr r2, =_sidata
+  movs r3, #0
+  b LoopCopyDataInit
+
+CopyDataInit:
+  ldr r4, [r2, r3]
+  str r4, [r0, r3]
+  adds r3, r3, #4
+
+LoopCopyDataInit:
+  adds r4, r0, r3
+  cmp r4, r1
+  bcc CopyDataInit
+
+  ldr r2, =_sbss
+  ldr r4, =_ebss
+  movs r3, #0
+  b LoopFillZerobss
+
+FillZerobss:
+  str  r3, [r2]
+  adds r2, r2, #4
+
+LoopFillZerobss:
+  cmp r2, r4
+  bcc FillZerobss
+
+  bl main
+  bx lr
+
+  .section .text.Default_Handler,"ax",%progbits
+Default_Handler:
+Infinite_Loop:
+  b Infinite_Loop
+
+  .section .isr_vector,"a",%progbits
+  .type g_pfnVectors, %object
+g_pfnVectors:
+  .word _estack
+  .word Reset_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word Default_Handler
+  .word 0
+  .word 0
+  .word Default_Handler
+  .word Default_Handler
+  /* STM32F0 External Interrupts */
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+"#;
+        fs::write(startup_file.as_std_path(), startup_code)?;
+
+        let ld_file = project_dir.join("linker.ld");
+        let ld_code = r#"ENTRY(Reset_Handler)
+
+MEMORY
+{
+    FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 64K
+    RAM   (xrw) : ORIGIN = 0x20000000, LENGTH = 8K
+}
+
+_estack = ORIGIN(RAM) + LENGTH(RAM);
+
+SECTIONS
+{
+    .isr_vector :
+    {
+        . = ALIGN(4);
+        KEEP(*(.isr_vector))
+        . = ALIGN(4);
+    } > FLASH
+
+    .text :
+    {
+        . = ALIGN(4);
+        *(.text)
+        *(.text*)
+        *(.rodata)
+        *(.rodata*)
+        . = ALIGN(4);
+        _etext = .;
+    } > FLASH
+
+    _sidata = LOADADDR(.data);
+
+    .data :
+    {
+        . = ALIGN(4);
+        _sdata = .;
+        *(.data)
+        *(.data*)
+        . = ALIGN(4);
+        _edata = .;
+    } > RAM AT> FLASH
+
+    .bss :
+    {
+        . = ALIGN(4);
+        _sbss = .;
+        __bss_start__ = _sbss;
+        *(.bss)
+        *(.bss*)
+        *(COMMON)
+        . = ALIGN(4);
+        _ebss = .;
+        __bss_end__ = _ebss;
+    } > RAM
+}
+"#;
+        fs::write(ld_file.as_std_path(), ld_code)?;
+
+        let cmake_file = project_dir.join("CMakeLists.txt");
+        let cmake_content = format!(
+            r#"cmake_minimum_required(VERSION 3.20)
+project({name} LANGUAGES C ASM)
+
+set(CMAKE_C_STANDARD 11)
+
+add_executable({name}
+    src/main.c
+    src/startup_stm32f030x8.s
+)
+
+target_include_directories({name} PRIVATE
+    src
+)
+
+target_link_options({name} PRIVATE
+    -T ${{CMAKE_CURRENT_SOURCE_DIR}}/linker.ld
+    -Wl,-Map=${{CMAKE_CURRENT_BINARY_DIR}}/{name}.map
+)
+
+add_custom_command(TARGET {name} POST_BUILD
+    COMMAND arm-none-eabi-objcopy -O binary $<TARGET_FILE:{name}> ${{CMAKE_CURRENT_BINARY_DIR}}/{name}.bin
+    COMMENT "Generating raw binary {name}.bin"
+)
+"#,
+            name = opts.name,
+        );
+        fs::write(cmake_file.as_std_path(), cmake_content)?;
+        return Ok(());
+    }
+
+    if is_blue_pill {
+        let startup_file = src_dir.join("startup_stm32f103c8.s");
+        let startup_code = r#"  .syntax unified
+  .cpu cortex-m3
+  .fpu softvfp
+  .thumb
+
+.global g_pfnVectors
+.global Default_Handler
+.global Reset_Handler
+
+  .section .text.Reset_Handler
+  .weak Reset_Handler
+  .type Reset_Handler, %function
+Reset_Handler:
+  ldr r0, =_estack
+  mov sp, r0
+  ldr r0, =_sdata
+  ldr r1, =_edata
+  ldr r2, =_sidata
+  movs r3, #0
+  b LoopCopyDataInit
+
+CopyDataInit:
+  ldr r4, [r2, r3]
+  str r4, [r0, r3]
+  adds r3, r3, #4
+
+LoopCopyDataInit:
+  adds r4, r0, r3
+  cmp r4, r1
+  bcc CopyDataInit
+
+  ldr r2, =_sbss
+  ldr r4, =_ebss
+  movs r3, #0
+  b LoopFillZerobss
+
+FillZerobss:
+  str  r3, [r2]
+  adds r2, r2, #4
+
+LoopFillZerobss:
+  cmp r2, r4
+  bcc FillZerobss
+
+  bl main
+  bx lr
+
+  .section .text.Default_Handler,"ax",%progbits
+Default_Handler:
+Infinite_Loop:
+  b Infinite_Loop
+
+  .section .isr_vector,"a",%progbits
+  .type g_pfnVectors, %object
+g_pfnVectors:
+  .word _estack
+  .word Reset_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word Default_Handler
+  .word Default_Handler
+  .word 0
+  .word Default_Handler
+  .word Default_Handler
+"#;
+        fs::write(startup_file.as_std_path(), startup_code)?;
+
+        let ld_file = project_dir.join("linker.ld");
+        let ld_code = r#"ENTRY(Reset_Handler)
+
+MEMORY
+{
+    FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 64K
+    RAM   (xrw) : ORIGIN = 0x20000000, LENGTH = 20K
+}
+
+_estack = ORIGIN(RAM) + LENGTH(RAM);
+
+SECTIONS
+{
+    .isr_vector :
+    {
+        . = ALIGN(4);
+        KEEP(*(.isr_vector))
+        . = ALIGN(4);
+    } > FLASH
+
+    .text :
+    {
+        . = ALIGN(4);
+        *(.text)
+        *(.text*)
+        *(.rodata)
+        *(.rodata*)
+        . = ALIGN(4);
+        _etext = .;
+    } > FLASH
+
+    _sidata = LOADADDR(.data);
+
+    .data :
+    {
+        . = ALIGN(4);
+        _sdata = .;
+        *(.data)
+        *(.data*)
+        . = ALIGN(4);
+        _edata = .;
+    } > RAM AT> FLASH
+
+    .bss :
+    {
+        . = ALIGN(4);
+        _sbss = .;
+        __bss_start__ = _sbss;
+        *(.bss)
+        *(.bss*)
+        *(COMMON)
+        . = ALIGN(4);
+        _ebss = .;
+        __bss_end__ = _ebss;
+    } > RAM
+}
+"#;
+        fs::write(ld_file.as_std_path(), ld_code)?;
+    }
 
     // CMakeLists.txt
     let cmake_file = project_dir.join("CMakeLists.txt");
@@ -278,6 +787,7 @@ mod tests {
     fn test_generate_c_project() {
         let dir = tempdir().unwrap();
         let target = TargetMcu {
+            device_key: Some("stm32f401re".into()),
             vendor: TargetVendor::Stm32,
             family: "STM32F4".into(),
             part_number: "STM32F401RE".into(),
@@ -306,6 +816,7 @@ mod tests {
     fn test_generate_rust_project() {
         let dir = tempdir().unwrap();
         let target = TargetMcu {
+            device_key: Some("mimxrt1062".into()),
             vendor: TargetVendor::Nxp,
             family: "i.MX RT".into(),
             part_number: "MIMXRT1062".into(),
@@ -328,5 +839,54 @@ mod tests {
         assert!(dir.path().join("src/main.rs").exists());
         assert!(dir.path().join("Cargo.toml").exists());
         assert!(dir.path().join("memory.x").exists());
+    }
+
+    #[test]
+    fn test_generate_stm32f030r8_project() {
+        let dir = tempdir().unwrap();
+        let target = TargetMcu {
+            device_key: Some("stm32f030r8".into()),
+            vendor: TargetVendor::Stm32,
+            family: "STM32F0".into(),
+            part_number: "STM32F030R8".into(),
+            core: "Cortex-M0".into(),
+            flash_bytes: 64 * 1024,
+            ram_bytes: 8 * 1024,
+            svd_file: Some("STM32F030.svd".into()),
+        };
+
+        let opts = ProjectTemplateOptions {
+            name: "f030_blink".into(),
+            language: Language::C,
+            framework: Framework::Stm32CubeHal,
+            target,
+            output_dir: Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap(),
+        };
+
+        let cfg = generate_project(&opts).expect("generate project");
+        assert_eq!(cfg.name, "f030_blink");
+        assert!(dir.path().join("src/main.c").exists());
+        assert!(dir.path().join("src/startup_stm32f030x8.s").exists());
+        assert!(dir.path().join("linker.ld").exists());
+        assert!(dir.path().join("CMakeLists.txt").exists());
+        assert!(dir.path().join("f030_blink.ide.toml").exists());
+
+        // Verify main.c contains PA5 user LED and LED_ON_MS/LED_OFF_MS constants
+        let main_c = std::fs::read_to_string(dir.path().join("src/main.c")).unwrap();
+        assert!(main_c.contains("LED_ON_MS   5000"));
+        assert!(main_c.contains("LED_OFF_MS  2000"));
+        assert!(main_c.contains("PA5"));
+        assert!(!main_c.contains("stm32f4"));
+        assert!(!main_c.contains("Cortex-M4"));
+
+        // Verify linker script has 64K flash and 8K RAM
+        let ld = std::fs::read_to_string(dir.path().join("linker.ld")).unwrap();
+        assert!(ld.contains("LENGTH = 64K"));
+        assert!(ld.contains("LENGTH = 8K"));
+
+        // Verify startup has cortex-m0
+        let startup =
+            std::fs::read_to_string(dir.path().join("src/startup_stm32f030x8.s")).unwrap();
+        assert!(startup.contains(".cpu cortex-m0"));
     }
 }

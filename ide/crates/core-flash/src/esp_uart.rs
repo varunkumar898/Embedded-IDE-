@@ -227,8 +227,17 @@ mod tests {
 
     #[test]
     fn test_identify_esp32_variants() {
-        assert_eq!(EspUartProtocol::identify_chip_magic(0x00F01D83), EspChipModel::Esp32);
-        assert_eq!(EspUartProtocol::identify_chip_magic(0x00000009), EspChipModel::Esp32S3);
-        assert_eq!(EspUartProtocol::identify_chip_magic(0x00000005), EspChipModel::Esp32C3);
+        assert_eq!(
+            EspUartProtocol::identify_chip_magic(0x00F01D83),
+            EspChipModel::Esp32
+        );
+        assert_eq!(
+            EspUartProtocol::identify_chip_magic(0x00000009),
+            EspChipModel::Esp32S3
+        );
+        assert_eq!(
+            EspUartProtocol::identify_chip_magic(0x00000005),
+            EspChipModel::Esp32C3
+        );
     }
 }

@@ -1,8 +1,10 @@
 use crate::glass::GlassPrimitives;
 use crate::theme::ObsidianTokens;
-use core_flash::{EraseMode, FlashOptions, FlashProgress, FlashingProtocol, RdpLevel, Stm32OptionBytes};
+use core_flash::{
+    EraseMode, FlashOptions, FlashProgress, FlashingProtocol, RdpLevel, Stm32OptionBytes,
+};
 use core_transport::{ProbeDescriptor, SerialPortDescriptor};
-use egui::{Color32, Ui};
+use egui::Ui;
 
 #[derive(Debug, Clone)]
 pub enum FlashAction {
@@ -66,30 +68,52 @@ impl FlasherView {
                                 match state.options.protocol {
                                     FlashingProtocol::SwdProbe | FlashingProtocol::JtagProbe => {
                                         ui.colored_label(ObsidianTokens::TEXT_3, "Target Probe:");
+                                        let probe_text = if state.available_probes.is_empty() {
+                                            "No probe detected (Connect ST-LINK V2 via USB)"
+                                        } else if state.selected_probe.is_empty() || state.selected_probe == "None" {
+                                            "Select Probe"
+                                        } else {
+                                            state.selected_probe.as_str()
+                                        };
                                         egui::ComboBox::from_id_salt("flasher_probe_select")
-                                            .selected_text(state.selected_probe.as_str())
+                                            .selected_text(probe_text)
                                             .show_ui(ui, |ui| {
-                                                for probe in state.available_probes {
-                                                    ui.selectable_value(
-                                                        state.selected_probe,
-                                                        probe.description.clone(),
-                                                        &probe.description,
-                                                    );
+                                                if state.available_probes.is_empty() {
+                                                    ui.label("No probe detected (Connect ST-LINK V2 via USB)");
+                                                } else {
+                                                    for probe in state.available_probes {
+                                                        ui.selectable_value(
+                                                            state.selected_probe,
+                                                            probe.description.clone(),
+                                                            &probe.description,
+                                                        );
+                                                    }
                                                 }
                                             });
                                         ui.end_row();
                                     }
                                     FlashingProtocol::Stm32UartTtl | FlashingProtocol::EspRomUart => {
                                         ui.colored_label(ObsidianTokens::TEXT_3, "COM / TTY Port:");
+                                        let port_text = if state.available_serial_ports.is_empty() {
+                                            "No serial port"
+                                        } else if state.selected_port.is_empty() {
+                                            "Select Port"
+                                        } else {
+                                            state.selected_port.as_str()
+                                        };
                                         egui::ComboBox::from_id_salt("flasher_port_select")
-                                            .selected_text(state.selected_port.as_str())
+                                            .selected_text(port_text)
                                             .show_ui(ui, |ui| {
-                                                for port in state.available_serial_ports {
-                                                    ui.selectable_value(
-                                                        state.selected_port,
-                                                        port.port_name.clone(),
-                                                        &port.port_name,
-                                                    );
+                                                if state.available_serial_ports.is_empty() {
+                                                    ui.label("No serial port");
+                                                } else {
+                                                    for port in state.available_serial_ports {
+                                                        ui.selectable_value(
+                                                            state.selected_port,
+                                                            port.port_name.clone(),
+                                                            &port.port_name,
+                                                        );
+                                                    }
                                                 }
                                             });
                                         ui.end_row();
@@ -254,9 +278,9 @@ impl FlasherView {
                         ui.add_space(ObsidianTokens::SPACE_8);
                         let rdp_desc = state.option_bytes.rdp_level.description();
                         let rdp_color = match state.option_bytes.rdp_level {
-                            RdpLevel::Level0 => ObsidianTokens::ACCENT,
-                            RdpLevel::Level1 => Color32::from_rgb(255, 180, 50),
-                            RdpLevel::Level2 => Color32::from_rgb(255, 60, 60),
+                            RdpLevel::Level0 => ObsidianTokens::OK_TEXT,
+                            RdpLevel::Level1 => ObsidianTokens::WARN_TEXT,
+                            RdpLevel::Level2 => ObsidianTokens::ERR_TEXT,
                         };
                         ui.colored_label(rdp_color, rdp_desc);
 
@@ -264,7 +288,7 @@ impl FlasherView {
                         if state.option_bytes.rdp_level.is_destructive() {
                             ui.add_space(ObsidianTokens::SPACE_8);
                             ui.colored_label(
-                                Color32::from_rgb(255, 60, 60),
+                                ObsidianTokens::ERR_TEXT,
                                 "⚠️ WARNING: Setting RDP Level 2 permanently blows the JTAG/SWD debug fuses!",
                             );
                             ui.colored_label(ObsidianTokens::TEXT_3, "Type 'I UNDERSTAND THIS PERMANENTLY LOCKS THE MCU':");

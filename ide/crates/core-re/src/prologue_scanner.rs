@@ -13,10 +13,7 @@ pub struct FunctionPrologueScanner;
 
 impl FunctionPrologueScanner {
     /// Scans a raw binary slice for ARM Cortex-M Thumb function entries
-    pub fn scan_thumb_functions(
-        bytes: &[u8],
-        base_address: u64,
-    ) -> Vec<DiscoveredFunction> {
+    pub fn scan_thumb_functions(bytes: &[u8], base_address: u64) -> Vec<DiscoveredFunction> {
         let mut functions = Vec::new();
         let mut offset = 0;
 

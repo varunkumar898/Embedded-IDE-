@@ -9,7 +9,6 @@ eframe = { version = "0.31.1", default-features = false, features = ["default_fo
 egui = { version = "0.31.1", features = ["default_fonts"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 camino = { workspace = true }
@@ -18,6 +17,7 @@ core-toolchain = { path = "../core-toolchain" }
 core-build = { path = "../core-build" }
 core-device-db = { path = "../core-device-db" }
 core-transport = { path = "../core-transport" }
+core-winusb = { path = "../core-winusb" }
 core-debug = { path = "../core-debug" }
 core-serial = { path = "../core-serial" }
 core-disasm = { path = "../core-disasm" }
@@ -27,5 +27,7 @@ core-lsp = { path = "../core-lsp" }
 core-detect = { path = "../core-detect" }
 core-framework = { path = "../core-framework" }
 core-devconfig = { path = "../core-devconfig" }
+core-simulation = { path = "../core-simulation" }
+core-pcb = { path = "../core-pcb" }
 egui_dock = "0.16"
 image = { version = "0.25", default-features = false, features = ["png"] }

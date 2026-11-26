@@ -15,7 +15,10 @@ impl DebugConfigDialog {
     ) {
         ui.vertical(|ui| {
             ui.colored_label(ObsidianTokens::TEXT_1, "DEBUG CONFIGURATIONS");
-            ui.colored_label(ObsidianTokens::TEXT_3, "SWD/JTAG interface settings, clock speeds, and reset strategies.");
+            ui.colored_label(
+                ObsidianTokens::TEXT_3,
+                "SWD/JTAG interface settings, clock speeds, and reset strategies.",
+            );
             ui.add_space(ObsidianTokens::SPACE_8);
 
             GlassPrimitives::glass_card_inner(ui, "debug_config_inner", |ui| {
@@ -35,25 +38,48 @@ impl DebugConfigDialog {
                         ui.end_row();
 
                         ui.colored_label(ObsidianTokens::TEXT_3, "Debug Probe:");
+                        let probe_display = if available_probes.is_empty() {
+                            "No probe detected".to_string()
+                        } else if config.probe_identifier.is_empty() {
+                            "Select Probe".to_string()
+                        } else {
+                            config.probe_identifier.clone()
+                        };
                         egui::ComboBox::from_id_salt("probe_select")
-                            .selected_text(&config.probe_identifier)
+                            .selected_text(probe_display)
                             .show_ui(ui, |ui| {
-                                for p in available_probes {
-                                    ui.selectable_value(
-                                        &mut config.probe_identifier,
-                                        p.description.clone(),
-                                        &p.description,
-                                    );
+                                if available_probes.is_empty() {
+                                    ui.label("No probe detected");
+                                } else {
+                                    for p in available_probes {
+                                        ui.selectable_value(
+                                            &mut config.probe_identifier,
+                                            p.description.clone(),
+                                            &p.description,
+                                        );
+                                    }
                                 }
                             });
                         ui.end_row();
 
                         ui.colored_label(ObsidianTokens::TEXT_3, "Interface:");
                         ui.horizontal(|ui| {
-                            if GlassPrimitives::glass_pill(ui, "SWD", config.interface == DebugInterface::Swd).clicked() {
+                            if GlassPrimitives::glass_pill(
+                                ui,
+                                "SWD",
+                                config.interface == DebugInterface::Swd,
+                            )
+                            .clicked()
+                            {
                                 config.interface = DebugInterface::Swd;
                             }
-                            if GlassPrimitives::glass_pill(ui, "JTAG", config.interface == DebugInterface::Jtag).clicked() {
+                            if GlassPrimitives::glass_pill(
+                                ui,
+                                "JTAG",
+                                config.interface == DebugInterface::Jtag,
+                            )
+                            .clicked()
+                            {
                                 config.interface = DebugInterface::Jtag;
                             }
                         });
@@ -64,7 +90,11 @@ impl DebugConfigDialog {
                             .selected_text(format!("{} kHz", config.speed_khz))
                             .show_ui(ui, |ui| {
                                 for &spd in &[500, 1000, 2000, 4000, 8000] {
-                                    ui.selectable_value(&mut config.speed_khz, spd, format!("{} kHz", spd));
+                                    ui.selectable_value(
+                                        &mut config.speed_khz,
+                                        spd,
+                                        format!("{} kHz", spd),
+                                    );
                                 }
                             });
                         ui.end_row();
@@ -78,15 +108,34 @@ impl DebugConfigDialog {
                                 ResetType::VectReset => "VECTRESET",
                             })
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut config.reset_type, ResetType::Software, "Software System Reset");
-                                ui.selectable_value(&mut config.reset_type, ResetType::HardwareNrst, "Hardware NRST Pin");
-                                ui.selectable_value(&mut config.reset_type, ResetType::CoreOnly, "Core Reset Only");
-                                ui.selectable_value(&mut config.reset_type, ResetType::VectReset, "VECTRESET");
+                                ui.selectable_value(
+                                    &mut config.reset_type,
+                                    ResetType::Software,
+                                    "Software System Reset",
+                                );
+                                ui.selectable_value(
+                                    &mut config.reset_type,
+                                    ResetType::HardwareNrst,
+                                    "Hardware NRST Pin",
+                                );
+                                ui.selectable_value(
+                                    &mut config.reset_type,
+                                    ResetType::CoreOnly,
+                                    "Core Reset Only",
+                                );
+                                ui.selectable_value(
+                                    &mut config.reset_type,
+                                    ResetType::VectReset,
+                                    "VECTRESET",
+                                );
                             });
                         ui.end_row();
 
                         ui.colored_label(ObsidianTokens::TEXT_3, "Connect Under Reset:");
-                        ui.checkbox(&mut config.connect_under_reset, "Halt target before bootloader");
+                        ui.checkbox(
+                            &mut config.connect_under_reset,
+                            "Halt target before bootloader",
+                        );
                         ui.end_row();
 
                         ui.colored_label(ObsidianTokens::TEXT_3, "Startup Breakpoint:");

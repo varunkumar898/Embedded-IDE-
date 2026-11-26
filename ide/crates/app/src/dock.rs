@@ -7,8 +7,8 @@
 //! - Monitor: Multi-port Serial, Plotter, Hex Viewer, Driver Helper
 //! - Reverse Engineering: Ghidra Decompiler, Vector Table, Discovered Functions, FLIRT, Entropy, Strings
 
-use egui_dock::{DockState, NodeIndex};
 use egui::WidgetText;
+use egui_dock::{DockState, NodeIndex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WorkbenchTab {
@@ -117,17 +117,15 @@ impl WorkbenchDockStates {
             ],
         );
 
-        let [_left, center] = state.main_surface_mut().split_left(
-            center,
-            0.20,
-            vec![WorkbenchTab::ProjectExplorer],
-        );
+        let [_left, center] =
+            state
+                .main_surface_mut()
+                .split_left(center, 0.20, vec![WorkbenchTab::ProjectExplorer]);
 
-        let [_center, _right] = state.main_surface_mut().split_right(
-            center,
-            0.78,
-            vec![WorkbenchTab::Outline],
-        );
+        let [_center, _right] =
+            state
+                .main_surface_mut()
+                .split_right(center, 0.78, vec![WorkbenchTab::Outline]);
 
         state
     }

@@ -54,12 +54,20 @@ impl ConsoleView {
                 for chan in channels {
                     let is_selected = *state.active_channel == chan;
                     let text = if is_selected {
-                        RichText::new(chan.label()).color(MatteBlackTheme::ACCENT).strong()
+                        RichText::new(chan.label()).color(MatteBlackTheme::SELECTION_FG).strong()
                     } else {
-                        RichText::new(chan.label()).color(MatteBlackTheme::TEXT_2)
+                        RichText::new(chan.label()).color(MatteBlackTheme::TEXT_1)
                     };
 
-                    if ui.selectable_label(is_selected, text).clicked() {
+                    let resp = ui.selectable_label(is_selected, text);
+                    if is_selected && ui.is_rect_visible(resp.rect) {
+                        let indicator = egui::Rect::from_min_max(
+                            egui::pos2(resp.rect.left(), resp.rect.bottom() - 2.0),
+                            resp.rect.right_bottom(),
+                        );
+                        ui.painter().rect_filled(indicator, egui::CornerRadius::ZERO, MatteBlackTheme::ACCENT);
+                    }
+                    if resp.clicked() {
                         *state.active_channel = chan;
                     }
                 }

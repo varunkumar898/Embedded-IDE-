@@ -1,5 +1,15 @@
 //! `core-serial`: Multi-channel serial monitor, RTT, SWO/ITM decoder, real-time waveform plotter, and hex inspector.
 
+pub mod bridge;
+pub mod win32_serial;
+pub use bridge::{
+    generate_zero_bytes_guide, identify_chip_family, scan_serial_bridge_devices,
+    DriverInstallerInfo, DtrRtsStrategy, Esp32BootloaderStrategy, PicIcspStrategy, SerialBridge,
+    SimulatedSerialBridge, StandardSerialStrategy, Stm32An3155Strategy, UsbSerialChipFamily,
+    VcpDeviceStatus, Win32SerialBridge,
+};
+pub use win32_serial::Win32SerialPort;
+
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -113,11 +123,53 @@ impl Default for SerialPortConfig {
             parity: Parity::None,
             stop_bits: StopBits::One,
             flow_control: FlowControl::None,
-            dtr: true,
-            rts: true,
+            dtr: false,
+            rts: false,
             auto_reconnect: true,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SerialPortState {
+    NoPorts,
+    DriverProblem { port: String, code: u32 },
+    InUse { port: String },
+    Disappeared { port: String },
+    Opened { port: String, baud: u32 },
+    Closed,
+}
+
+impl SerialPortState {
+    pub fn message(&self) -> String {
+        match self {
+            Self::NoPorts => "No serial port found. Plug in the USB-TTL adapter. If it is plugged in, check Device Manager -> Ports for a yellow warning.".into(),
+            Self::DriverProblem { port, code } => format!("{} has a driver problem (code {}: driver not installed). Install the adapter's Windows ARM64 driver, then click Refresh.", port, code),
+            Self::InUse { port } => format!("{} is in use by another program. Close PuTTY, Arduino IDE, or any other serial tool, then click Connect.", port),
+            Self::Disappeared { port } => format!("{} disappeared. Replug the adapter, then click Refresh.", port),
+            Self::Opened { port, baud } => format!("Connected to {} at {} 8N1.", port, baud),
+            Self::Closed => "Disconnected.".into(),
+        }
+    }
+}
+
+pub fn format_wiring_check_banner(port: &str) -> String {
+    format!("No data from {}. Check: adapter TX -> PA10 (MCU RX), adapter RX -> PA9 (MCU TX), GND to GND, and firmware is running. The TX and RX wires cross over.", port)
+}
+
+/// Helper replicating firmware fixed-point float formatting (value * 100 with round-half-away-from-zero)
+pub fn format_c_fixed_point_2dp(val: f64) -> String {
+    let val_x100 = if val >= 0.0 {
+        (val * 100.0 + 0.5) as i64
+    } else {
+        (val * 100.0 - 0.5) as i64
+    };
+
+    let sign = if val_x100 < 0 { "-" } else { "" };
+    let abs_val = val_x100.abs();
+    let int_part = abs_val / 100;
+    let frac_part = abs_val % 100;
+    format!("{}{}.{:02}", sign, int_part, frac_part)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -175,7 +227,16 @@ impl TelemetryRingBuffer {
 
     /// Generates canonical Hex dump view (16 bytes per line with ASCII column)
     pub fn generate_hex_dump(&self, max_bytes: usize) -> Vec<String> {
-        let bytes: Vec<u8> = self.raw_bytes.iter().copied().rev().take(max_bytes).collect::<Vec<_>>().into_iter().rev().collect();
+        let bytes: Vec<u8> = self
+            .raw_bytes
+            .iter()
+            .copied()
+            .rev()
+            .take(max_bytes)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         let mut lines = Vec::new();
 
         for (chunk_idx, chunk) in bytes.chunks(16).enumerate() {
@@ -271,5 +332,86 @@ mod tests {
         assert_eq!(pts.len(), 2);
         assert_eq!(pts[0].series, "temp");
         assert_eq!(pts[0].value, 25.4);
+    }
+
+    #[test]
+    fn test_plot_stream_parser_negative_floats() {
+        // Must parse T=-3.50 as negative 3.50 and not positive 3.50
+        let pts = PlotStreamParser::parse_line("T=-3.50", 200);
+        assert_eq!(pts.len(), 1);
+        assert_eq!(pts[0].series, "T");
+        assert_eq!(pts[0].value, -3.50);
+
+        // Multiple values with signs
+        let pts2 = PlotStreamParser::parse_line("T=-3.50, RH=+45.2, P=-0.01", 300);
+        assert_eq!(pts2.len(), 3);
+        assert_eq!(pts2[0].value, -3.50);
+        assert_eq!(pts2[1].value, 45.2);
+        assert_eq!(pts2[2].value, -0.01);
+    }
+
+    #[test]
+    fn test_c_fixed_point_round_trip() {
+        assert_eq!(format_c_fixed_point_2dp(0.00), "0.00");
+        assert_eq!(format_c_fixed_point_2dp(-0.01), "-0.01");
+        assert_eq!(format_c_fixed_point_2dp(23.456), "23.46");
+        assert_eq!(format_c_fixed_point_2dp(1013.25), "1013.25");
+        assert_eq!(format_c_fixed_point_2dp(-3.50), "-3.50");
+    }
+
+    #[test]
+    fn test_serial_port_config_dtr_rts_default_off() {
+        let cfg = SerialPortConfig::default();
+        assert!(!cfg.dtr, "DTR must be false by default on port open");
+        assert!(!cfg.rts, "RTS must be false by default on port open");
+    }
+
+    #[test]
+    fn test_serial_port_state_messages() {
+        let s_no_ports = SerialPortState::NoPorts;
+        assert_eq!(
+            s_no_ports.message(),
+            "No serial port found. Plug in the USB-TTL adapter. If it is plugged in, check Device Manager -> Ports for a yellow warning."
+        );
+
+        let s_driver = SerialPortState::DriverProblem {
+            port: "COM5".into(),
+            code: 28,
+        };
+        assert_eq!(
+            s_driver.message(),
+            "COM5 has a driver problem (code 28: driver not installed). Install the adapter's Windows ARM64 driver, then click Refresh."
+        );
+
+        let s_busy = SerialPortState::InUse {
+            port: "COM5".into(),
+        };
+        assert_eq!(
+            s_busy.message(),
+            "COM5 is in use by another program. Close PuTTY, Arduino IDE, or any other serial tool, then click Connect."
+        );
+
+        let s_disappeared = SerialPortState::Disappeared {
+            port: "COM5".into(),
+        };
+        assert_eq!(
+            s_disappeared.message(),
+            "COM5 disappeared. Replug the adapter, then click Refresh."
+        );
+
+        let s_opened = SerialPortState::Opened {
+            port: "COM5".into(),
+            baud: 115200,
+        };
+        assert_eq!(s_opened.message(), "Connected to COM5 at 115200 8N1.");
+    }
+
+    #[test]
+    fn test_wiring_check_banner_formatting() {
+        let banner = format_wiring_check_banner("COM5");
+        assert_eq!(
+            banner,
+            "No data from COM5. Check: adapter TX -> PA10 (MCU RX), adapter RX -> PA9 (MCU TX), GND to GND, and firmware is running. The TX and RX wires cross over."
+        );
     }
 }

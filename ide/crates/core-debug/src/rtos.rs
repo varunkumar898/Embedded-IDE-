@@ -54,7 +54,8 @@ pub struct RtosTask {
 
 impl RtosTask {
     pub fn stack_used_bytes(&self) -> u32 {
-        self.stack_size_bytes.saturating_sub(self.stack_high_watermark)
+        self.stack_size_bytes
+            .saturating_sub(self.stack_high_watermark)
     }
 
     pub fn stack_used_percentage(&self) -> f32 {

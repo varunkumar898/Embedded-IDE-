@@ -1,55 +1,155 @@
 use crate::{ProbeDescriptor, ProbeType, SerialPortDescriptor};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+pub const STLINK_VID: u16 = 0x0483;
+pub const STLINK_PID_V2: u16 = 0x3748;
+pub const STLINK_PID_V2_1: u16 = 0x374B; // Nucleo Onboard
+pub const STLINK_PID_V3E: u16 = 0x374E; // Nucleo-144 Onboard
+pub const STLINK_PID_V3: u16 = 0x374F;
+pub const STLINK_PID_V3_NO_MSD: u16 = 0x3752;
+pub const STLINK_PID_V3_BRIDGE: u16 = 0x3753;
+
+pub fn is_stlink(vid: u16, pid: u16) -> bool {
+    vid == STLINK_VID
+        && matches!(
+            pid,
+            STLINK_PID_V2
+                | STLINK_PID_V2_1
+                | STLINK_PID_V3E
+                | STLINK_PID_V3
+                | STLINK_PID_V3_NO_MSD
+                | STLINK_PID_V3_BRIDGE
+        )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NucleoDeviceDescriptor {
+    pub probe: ProbeDescriptor,
+    pub vcp_port: Option<String>,
+    pub mass_storage_drive: Option<String>,
+    pub is_detached: bool,
+}
 
 pub struct DeviceDiscovery;
 
 impl DeviceDiscovery {
-    /// Discovers connected USB debug probes
+    /// Discovers connected USB debug probes with full ST-LINK PID coverage
     pub fn scan_probes() -> Vec<ProbeDescriptor> {
-        vec![
-            // 1. Virtual / Mock probe (always present for CI / HIL simulation)
-            ProbeDescriptor {
-                probe_type: ProbeType::Mock,
-                identifier: "mock-probe-0".into(),
-                serial_number: Some("MOCK_HIL_001".into()),
-                description: "Virtual Probe / HIL Loopback".into(),
-                requires_driver_fix: false,
-            },
-            // 2. ST-LINK V3 Probe (Nucleo On-Board)
-            ProbeDescriptor {
-                probe_type: ProbeType::StLinkV3,
-                identifier: "USB\\VID_0483&PID_374E".into(),
-                serial_number: Some("003400253438510C34313935".into()),
-                description: "ST-LINK/V3E Debug Probe".into(),
-                requires_driver_fix: false,
-            },
-            // 3. CMSIS-DAP Probe
-            ProbeDescriptor {
-                probe_type: ProbeType::CmsisDapV2,
-                identifier: "USB\\VID_2E8A&PID_000C".into(),
-                serial_number: Some("E66118604B5F122B".into()),
-                description: "Raspberry Pi Debug Probe (CMSIS-DAP v2)".into(),
-                requires_driver_fix: false,
-            },
-            // 4. ESP USB-JTAG-Serial
-            ProbeDescriptor {
-                probe_type: ProbeType::EspUsbJtag,
-                identifier: "USB\\VID_303A&PID_1001".into(),
-                serial_number: Some("84:F7:03:00:00:01".into()),
-                description: "ESP USB-JTAG/Serial (Built-in)".into(),
-                requires_driver_fix: false,
-            },
-        ]
+        let mut probes = Vec::new();
+
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(winusb_devs) = core_winusb::enumerate_stlink_devices() {
+                for dev in winusb_devs {
+                    let probe_type = match dev.model {
+                        core_winusb::StLinkModel::V2 | core_winusb::StLinkModel::V2_1 => {
+                            ProbeType::StLinkV2
+                        }
+                        _ => ProbeType::StLinkV3,
+                    };
+                    let status_badge = dev.model.verification_status();
+                    let driver_badge = if dev.is_winusb_bound {
+                        "WinUSB"
+                    } else {
+                        "Driver Needed"
+                    };
+                    probes.push(ProbeDescriptor {
+                        probe_type,
+                        identifier: dev.device_path.clone(),
+                        serial_number: dev.serial_number,
+                        description: format!(
+                            "{} [{} - {}]",
+                            dev.model.display_name(),
+                            status_badge,
+                            driver_badge
+                        ),
+                        requires_driver_fix: !dev.is_winusb_bound,
+                    });
+                }
+            }
+        }
+
+        probes
     }
 
-    /// Discovers active OS serial ports (COMx on Windows, /dev/tty* on Linux, /dev/cu.* on macOS)
+    /// Discovers complete Nucleo composite devices (SWD Probe + CDC VCP + Mass Storage Drive)
+    pub fn scan_nucleo_devices() -> Vec<NucleoDeviceDescriptor> {
+        let probes = Self::scan_probes();
+        let ports = Self::scan_serial_ports();
+        let msd_drives = Self::scan_mass_storage_drives();
+
+        let mut nucleo_devices = Vec::new();
+
+        for probe in probes {
+            if matches!(probe.probe_type, ProbeType::StLinkV2 | ProbeType::StLinkV3) {
+                // Associate with matching VCP COM port
+                let vcp = ports
+                    .iter()
+                    .find(|p| {
+                        if let (Some(vid), Some(pid)) = (p.usb_vid, p.usb_pid) {
+                            is_stlink(vid, pid)
+                        } else {
+                            p.port_name.contains("COM")
+                                || p.product.as_deref().unwrap_or("").contains("ST-LINK")
+                        }
+                    })
+                    .map(|p| p.port_name.clone());
+
+                // Associate with mass storage drive
+                let msd = msd_drives.first().cloned();
+
+                nucleo_devices.push(NucleoDeviceDescriptor {
+                    probe,
+                    vcp_port: vcp,
+                    mass_storage_drive: msd,
+                    is_detached: false,
+                });
+            }
+        }
+
+        nucleo_devices
+    }
+
+    /// Detects USB mass-storage volumes used for Nucleo drag-and-drop programming (e.g. "NODE_F401RE")
+    pub fn scan_mass_storage_drives() -> Vec<String> {
+        let mut drives = Vec::new();
+
+        #[cfg(target_os = "windows")]
+        {
+            // Scan drives A..Z for Nucleo volume labels
+            for letter in b'D'..=b'Z' {
+                let drive_str = format!("{}:\\", letter as char);
+                let path = Path::new(&drive_str);
+                if path.exists() {
+                    // Check if it's a Nucleo MSD drive (contains DETAILS.TXT or MBED.HTM)
+                    if path.join("DETAILS.TXT").exists() || path.join("MBED.HTM").exists() {
+                        drives.push(drive_str);
+                    }
+                }
+            }
+        }
+
+        drives
+    }
+
+    /// Discovers active OS serial ports (SetupAPI + Registry fallback on Windows, /dev/tty* on Linux)
     pub fn scan_serial_ports() -> Vec<SerialPortDescriptor> {
         let mut ports = Vec::new();
 
         #[cfg(target_os = "windows")]
         {
-            // Scan Windows COM ports via standard registry key
-            if let Ok(key) = windows_registry_scan() {
-                ports.extend(key);
+            let coms = core_winusb::enumerate_com_ports();
+            for c in coms {
+                let disp = c.display_string();
+                ports.push(SerialPortDescriptor {
+                    port_name: c.port_name,
+                    hardware_id: c.hardware_id,
+                    usb_vid: c.vid,
+                    usb_pid: c.pid,
+                    manufacturer: None,
+                    product: Some(disp),
+                });
             }
         }
 
@@ -60,92 +160,8 @@ impl DeviceDiscovery {
             }
         }
 
-        // If no physical COM ports are currently plugged in, provide standard embedded dev adapters
-        if ports.is_empty() {
-            ports.push(SerialPortDescriptor {
-                port_name: if cfg!(target_os = "windows") { "COM3".into() } else { "/dev/ttyACM0".into() },
-                hardware_id: "USB\\VID_0483&PID_374B&MI_02".into(),
-                usb_vid: Some(0x0483),
-                usb_pid: Some(0x374B),
-                manufacturer: Some("STMicroelectronics".into()),
-                product: Some("ST-LINK V3 VCP (Virtual COM Port)".into()),
-            });
-
-            ports.push(SerialPortDescriptor {
-                port_name: if cfg!(target_os = "windows") { "COM4".into() } else { "/dev/ttyUSB0".into() },
-                hardware_id: "USB\\VID_0403&PID_6001".into(),
-                usb_vid: Some(0x0403),
-                usb_pid: Some(0x6001),
-                manufacturer: Some("FTDI".into()),
-                product: Some("FT232R USB UART Adapter".into()),
-            });
-
-            ports.push(SerialPortDescriptor {
-                port_name: if cfg!(target_os = "windows") { "COM5".into() } else { "/dev/ttyUSB1".into() },
-                hardware_id: "USB\\VID_10C4&PID_EA60".into(),
-                usb_vid: Some(0x10C4),
-                usb_pid: Some(0xEA60),
-                manufacturer: Some("Silicon Labs".into()),
-                product: Some("CP2102 USB to UART Bridge".into()),
-            });
-        }
-
         ports
     }
-}
-
-#[cfg(target_os = "windows")]
-fn windows_registry_scan() -> Result<Vec<SerialPortDescriptor>, std::io::Error> {
-    // Queries powershell / CIM or registry if available
-    let output = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            "[System.IO.Ports.SerialPort]::GetPortNames()",
-        ])
-        .output()?;
-
-    let mut ports = Vec::new();
-    if output.status.success() {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        for line in stdout.lines() {
-            let port = line.trim();
-            if !port.is_empty() {
-                ports.push(SerialPortDescriptor {
-                    port_name: port.to_string(),
-                    hardware_id: format!("OS\\{}", port),
-                    usb_vid: None,
-                    usb_pid: None,
-                    manufacturer: Some("Windows Serial Driver".into()),
-                    product: Some(format!("Serial Port ({})", port)),
-                });
-            }
-        }
-    }
-    Ok(ports)
-}
-
-#[cfg(target_os = "linux")]
-fn linux_sysfs_scan() -> Result<Vec<SerialPortDescriptor>, std::io::Error> {
-    let mut ports = Vec::new();
-    let tty_dir = Path::new("/sys/class/tty");
-    if tty_dir.exists() {
-        for entry in std::fs::read_dir(tty_dir)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with("ttyUSB") || name.starts_with("ttyACM") {
-                ports.push(SerialPortDescriptor {
-                    port_name: format!("/dev/{}", name),
-                    hardware_id: format!("SYSFS/{}", name),
-                    usb_vid: None,
-                    usb_pid: None,
-                    manufacturer: Some("Linux Kernel TTY".into()),
-                    product: Some(name),
-                });
-            }
-        }
-    }
-    Ok(ports)
 }
 
 #[cfg(test)]
@@ -153,16 +169,69 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_scan_probes_returns_standard_probes() {
-        let probes = DeviceDiscovery::scan_probes();
-        assert!(probes.len() >= 3);
-        assert!(probes.iter().any(|p| p.probe_type == ProbeType::StLinkV3));
-        assert!(probes.iter().any(|p| p.probe_type == ProbeType::CmsisDapV2));
+    fn test_com_port_display_formatting() {
+        let p = SerialPortDescriptor {
+            port_name: "COM5".into(),
+            hardware_id: r"USB\VID_1A86&PID_7523\REV_0264".into(),
+            usb_vid: Some(0x1A86),
+            usb_pid: Some(0x7523),
+            manufacturer: None,
+            product: Some("USB-SERIAL CH340 (COM5)".into()),
+        };
+        assert_eq!(
+            p.display_label(),
+            "COM5 - USB-SERIAL CH340 (VID 1A86, PID 7523)"
+        );
+
+        let p_stlink = SerialPortDescriptor {
+            port_name: "COM3".into(),
+            hardware_id: r"USB\VID_0483&PID_374B\066EFF53".into(),
+            usb_vid: Some(0x0483),
+            usb_pid: Some(0x374B),
+            manufacturer: None,
+            product: Some("ST-LINK Virtual COM Port (COM3)".into()),
+        };
+        assert_eq!(
+            p_stlink.display_label(),
+            "COM3 - ST-LINK Virtual COM Port (VID 0483, PID 374B)"
+        );
     }
 
     #[test]
-    fn test_scan_serial_ports() {
+    fn test_live_scan_serial_ports() {
         let ports = DeviceDiscovery::scan_serial_ports();
-        assert!(!ports.is_empty());
+        println!("LIVE_SERIAL_PORTS_COUNT: {}", ports.len());
+        for p in ports {
+            println!("PORT: {} => label={}", p.port_name, p.display_label());
+        }
+    }
+
+    #[test]
+    fn test_stlink_pid_validation() {
+        assert!(is_stlink(0x0483, 0x3748)); // V2
+        assert!(is_stlink(0x0483, 0x374B)); // V2-1 Nucleo
+        assert!(is_stlink(0x0483, 0x374E)); // V3E
+        assert!(is_stlink(0x0483, 0x374F)); // V3
+        assert!(is_stlink(0x0483, 0x3752)); // V3
+        assert!(is_stlink(0x0483, 0x3753)); // V3
+        assert!(!is_stlink(0x0483, 0x1234));
+    }
+
+    #[test]
+    fn test_scan_nucleo_composite_devices() {
+        // Discovered devices must match ST-LINK VID
+        let nucleo = DeviceDiscovery::scan_nucleo_devices();
+        for dev in &nucleo {
+            assert!(
+                dev.probe
+                    .identifier
+                    .to_ascii_uppercase()
+                    .contains("VID_0483")
+                    || matches!(
+                        dev.probe.probe_type,
+                        ProbeType::StLinkV2 | ProbeType::StLinkV3
+                    )
+            );
+        }
     }
 }

@@ -1,5 +1,5 @@
-use crate::{DisasmError, DisassembledInstruction, IsaMode};
 use crate::dwarf::DwarfLineTable;
+use crate::{DisasmError, DisassembledInstruction, IsaMode};
 
 pub struct ThumbDisassembler;
 
@@ -18,11 +18,13 @@ impl ThumbDisassembler {
             let hw1 = u16::from_le_bytes([code[offset], code[offset + 1]]);
 
             // Check if 32-bit Thumb-2 instruction (starts with 0b11101, 0b11110, or 0b11111)
-            let is_thumb2 = (hw1 & 0xF800) == 0xF000 || (hw1 & 0xF800) == 0xF800 || (hw1 & 0xE800) == 0xE800;
+            let is_thumb2 =
+                (hw1 & 0xF800) == 0xF000 || (hw1 & 0xF800) == 0xF800 || (hw1 & 0xE800) == 0xE800;
 
             if is_thumb2 && offset + 3 < code.len() {
                 let hw2 = u16::from_le_bytes([code[offset + 2], code[offset + 3]]);
-                let (mnemonic, operands, branch_target, cycles) = Self::decode_thumb2(hw1, hw2, addr, dwarf_table);
+                let (mnemonic, operands, branch_target, cycles) =
+                    Self::decode_thumb2(hw1, hw2, addr, dwarf_table);
                 let bytes = code[offset..offset + 4].to_vec();
 
                 instructions.push(DisassembledInstruction {
@@ -33,13 +35,16 @@ impl ThumbDisassembler {
                     branch_target,
                     cycle_estimate: cycles,
                     isa_mode: IsaMode::Thumb2,
-                    symbol_name: dwarf_table.and_then(|t| t.find_function(addr)).map(|f| f.name.clone()),
+                    symbol_name: dwarf_table
+                        .and_then(|t| t.find_function(addr))
+                        .map(|f| f.name.clone()),
                 });
 
                 offset += 4;
             } else {
                 // 16-bit Thumb-1 instruction
-                let (mnemonic, operands, branch_target, cycles) = Self::decode_thumb1(hw1, addr, dwarf_table);
+                let (mnemonic, operands, branch_target, cycles) =
+                    Self::decode_thumb1(hw1, addr, dwarf_table);
                 let bytes = code[offset..offset + 2].to_vec();
 
                 instructions.push(DisassembledInstruction {
@@ -50,7 +55,9 @@ impl ThumbDisassembler {
                     branch_target,
                     cycle_estimate: cycles,
                     isa_mode: IsaMode::Thumb,
-                    symbol_name: dwarf_table.and_then(|t| t.find_function(addr)).map(|f| f.name.clone()),
+                    symbol_name: dwarf_table
+                        .and_then(|t| t.find_function(addr))
+                        .map(|f| f.name.clone()),
                 });
 
                 offset += 2;
@@ -98,28 +105,48 @@ impl ThumbDisassembler {
             _ if (hw & 0xF800) == 0x2000 => {
                 let rd = (hw >> 8) & 0x07;
                 let imm = hw & 0xFF;
-                ("movs".to_string(), format!("r{}, #{}", rd, imm), None, Some(1))
+                (
+                    "movs".to_string(),
+                    format!("r{}, #{}", rd, imm),
+                    None,
+                    Some(1),
+                )
             }
 
             // ADDS Rd, #imm8 (0x3000..0x37FF)
             _ if (hw & 0xF800) == 0x3000 => {
                 let rd = (hw >> 8) & 0x07;
                 let imm = hw & 0xFF;
-                ("adds".to_string(), format!("r{}, #{}", rd, imm), None, Some(1))
+                (
+                    "adds".to_string(),
+                    format!("r{}, #{}", rd, imm),
+                    None,
+                    Some(1),
+                )
             }
 
             // SUBS Rd, #imm8 (0x3800..0x3FFF)
             _ if (hw & 0xF800) == 0x3800 => {
                 let rd = (hw >> 8) & 0x07;
                 let imm = hw & 0xFF;
-                ("subs".to_string(), format!("r{}, #{}", rd, imm), None, Some(1))
+                (
+                    "subs".to_string(),
+                    format!("r{}, #{}", rd, imm),
+                    None,
+                    Some(1),
+                )
             }
 
             // CMP Rn, #imm8 (0x2800..0x2FFF)
             _ if (hw & 0xF800) == 0x2800 => {
                 let rn = (hw >> 8) & 0x07;
                 let imm = hw & 0xFF;
-                ("cmp".to_string(), format!("r{}, #{}", rn, imm), None, Some(1))
+                (
+                    "cmp".to_string(),
+                    format!("r{}, #{}", rn, imm),
+                    None,
+                    Some(1),
+                )
             }
 
             // LDR Rd, [PC, #imm8] (0x4800..0x4FFF)
@@ -127,7 +154,12 @@ impl ThumbDisassembler {
                 let rd = (hw >> 8) & 0x07;
                 let imm = (hw & 0xFF) * 4;
                 let target = (current_addr & !3) + 4 + imm as u64;
-                ("ldr".to_string(), format!("r{}, [pc, #{}] ; 0x{:08X}", rd, imm, target), Some(target), Some(2))
+                (
+                    "ldr".to_string(),
+                    format!("r{}, [pc, #{}] ; 0x{:08X}", rd, imm, target),
+                    Some(target),
+                    Some(2),
+                )
             }
 
             // LDR Rd, [Rn, #imm5] (0x6800..0x6FFF)
@@ -135,7 +167,12 @@ impl ThumbDisassembler {
                 let rd = hw & 0x07;
                 let rn = (hw >> 3) & 0x07;
                 let imm = ((hw >> 6) & 0x1F) * 4;
-                ("ldr".to_string(), format!("r{}, [r{}, #{}]", rd, rn, imm), None, Some(2))
+                (
+                    "ldr".to_string(),
+                    format!("r{}, [r{}, #{}]", rd, rn, imm),
+                    None,
+                    Some(2),
+                )
             }
 
             // STR Rd, [Rn, #imm5] (0x6000..0x67FF)
@@ -143,7 +180,12 @@ impl ThumbDisassembler {
                 let rd = hw & 0x07;
                 let rn = (hw >> 3) & 0x07;
                 let imm = ((hw >> 6) & 0x1F) * 4;
-                ("str".to_string(), format!("r{}, [r{}, #{}]", rd, rn, imm), None, Some(2))
+                (
+                    "str".to_string(),
+                    format!("r{}, [r{}, #{}]", rd, rn, imm),
+                    None,
+                    Some(2),
+                )
             }
 
             // B <offset> unconditional (0xE000..0xE7FF)
@@ -188,16 +230,16 @@ impl ThumbDisassembler {
                 };
                 let target = (current_addr as i64 + 4 + (sign_extended as i64 * 2)) as u64;
                 let target_label = Self::resolve_symbol_label(target, dwarf_table);
-                (format!("b{}", cond_str), target_label, Some(target), Some(2))
+                (
+                    format!("b{}", cond_str),
+                    target_label,
+                    Some(target),
+                    Some(2),
+                )
             }
 
             // Fallback raw opcode
-            _ => (
-                ".short".to_string(),
-                format!("0x{:04X}", hw),
-                None,
-                None,
-            ),
+            _ => (".short".to_string(), format!("0x{:04X}", hw), None, None),
         }
     }
 

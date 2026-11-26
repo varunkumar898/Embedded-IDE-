@@ -61,8 +61,10 @@ impl DriverHelper {
                     if probe.requires_driver_fix {
                         (
                             DriverHealth::NeedsWinUsbDriver,
-                            "ST-LINK detected but WinUSB driver is missing on this interface".into(),
-                            "Click 'Install WinUSB Driver' to bind WinUSB with one UAC prompt".into(),
+                            "ST-LINK detected but WinUSB driver is missing on this interface"
+                                .into(),
+                            "Click 'Install WinUSB Driver' to bind WinUSB with one UAC prompt"
+                                .into(),
                         )
                     } else {
                         (
@@ -76,7 +78,8 @@ impl DriverHelper {
                         (
                             DriverHealth::NeedsUdevPermission,
                             "Device lacks non-root permissions in /dev/bus/usb".into(),
-                            "Click 'Install udev Rules' to install 99-embedded-ide.udev.rules".into(),
+                            "Click 'Install udev Rules' to install 99-embedded-ide.udev.rules"
+                                .into(),
                         )
                     } else {
                         (
@@ -127,7 +130,11 @@ impl DriverHelper {
     /// Evaluates serial port driver health (TTL adapters, VCP)
     pub fn assess_serial_driver(port: &SerialPortDescriptor) -> DeviceDriverStatus {
         DeviceDriverStatus {
-            device_name: format!("{} ({})", port.product.as_deref().unwrap_or("Serial Port"), port.port_name),
+            device_name: format!(
+                "{} ({})",
+                port.product.as_deref().unwrap_or("Serial Port"),
+                port.port_name
+            ),
             hardware_id: port.hardware_id.clone(),
             health: DriverHealth::Ok,
             diagnosis: "Serial COM port registered with OS kernel driver".into(),
@@ -210,6 +217,36 @@ impl DeviceLockManager {
     pub fn is_locked(&self, port_or_probe_id: &str) -> bool {
         let locks = self.locked_ports.lock().unwrap();
         locks.contains(port_or_probe_id)
+    }
+}
+
+/// Safe Detach Manager: releases probe and serial port handles cleanly before physical disconnection
+#[derive(Debug, Default, Clone)]
+pub struct SafeDetachManager {
+    detached_devices: Arc<Mutex<HashSet<String>>>,
+}
+
+impl SafeDetachManager {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Mark device as detached and release all subsystem handles
+    pub fn detach_device(&self, device_id: &str, lock_manager: &DeviceLockManager) {
+        let mut set = self.detached_devices.lock().unwrap();
+        set.insert(device_id.to_string());
+        lock_manager.release_lock(device_id);
+    }
+
+    /// Re-arm device when reconnected
+    pub fn rearm_device(&self, device_id: &str) {
+        let mut set = self.detached_devices.lock().unwrap();
+        set.remove(device_id);
+    }
+
+    pub fn is_detached(&self, device_id: &str) -> bool {
+        let set = self.detached_devices.lock().unwrap();
+        set.contains(device_id)
     }
 }
 

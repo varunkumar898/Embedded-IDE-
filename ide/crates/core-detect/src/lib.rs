@@ -124,30 +124,57 @@ impl BoardDetector {
             0x450 => Some(("STM32H743/753", "STM32H743ZI")),
             0x470 => Some(("STM32G47x/48x", "STM32G474RE")),
             0x460 => Some(("STM32G07x/08x", "STM32G071RB")),
+            // STM32F0 family (Cortex-M0)
+            0x440 => Some(("STM32F030x8 / STM32F070x", "STM32F030R8")),
+            0x444 => Some(("STM32F030x4/6 / STM32F070x6", "STM32F030C6")),
+            0x445 => Some(("STM32F042x4/6", "STM32F042C6")),
+            0x448 => Some(("STM32F072x8/xB", "STM32F072RB")),
+            // STM32F3 family
+            0x422 => Some(("STM32F302xB/C", "STM32F302CB")),
+            0x432 => Some(("STM32F373xC", "STM32F373CC")),
+            0x438 => Some(("STM32F303x6/8 / STM32F328", "STM32F303C8")),
+            0x446 => Some(("STM32F303xD/E / STM32F398xE", "STM32F303RE")),
+            // STM32L4 family
+            0x415 => Some(("STM32L476/486", "STM32L476RG")),
             _ => None,
         }
     }
 
-    /// Simulate discovery pipeline for known connected hardware
+    /// Discover actually connected hardware probes via OS driver enumeration
     pub fn detect_connected_hardware() -> Vec<DetectedDevice> {
-        // Return detected device with non-destructive query metadata
-        vec![
-            DetectedDevice {
-                id: "stlink-v2-1-0483-374b".into(),
-                vid: 0x0483,
-                pid: 0x374B,
-                serial_number: Some("066BFF505152667767133342".into()),
-                product_string: Some("ST-LINK/V2-1 (Nucleo-F401RE)".into()),
-                manufacturer: Some("STMicroelectronics".into()),
-                probe_kind: ProbeKind::StLinkV2_1,
-                identified_mcu: Some("STM32F401RE".into()),
-                identified_board: Some("NUCLEO-F401RE".into()),
-                flash_size_kb: Some(512),
-                core_idcode: Some(0x10006433),
-                serial_port: Some("COM3".into()),
-                driver_status: DriverStatus::Ok,
+        let mut devices = Vec::new();
+
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(stlinks) = core_winusb::enumerate_stlink_devices() {
+                for dev in stlinks {
+                    let probe_kind = Self::classify_usb_device(dev.vendor_id, dev.product_id, None);
+                    let driver_status = if dev.is_winusb_bound {
+                        DriverStatus::Ok
+                    } else {
+                        DriverStatus::NeedsWinUsb
+                    };
+
+                    devices.push(DetectedDevice {
+                        id: format!("stlink-{:04x}-{:04x}", dev.vendor_id, dev.product_id),
+                        vid: dev.vendor_id,
+                        pid: dev.product_id,
+                        serial_number: dev.serial_number,
+                        product_string: Some(dev.model.display_name().to_string()),
+                        manufacturer: Some("STMicroelectronics".into()),
+                        probe_kind,
+                        identified_mcu: None,
+                        identified_board: None,
+                        flash_size_kb: None,
+                        core_idcode: None,
+                        serial_port: None,
+                        driver_status,
+                    });
+                }
             }
-        ]
+        }
+
+        devices
     }
 }
 
@@ -157,15 +184,30 @@ mod tests {
 
     #[test]
     fn test_classify_stlink() {
-        assert_eq!(BoardDetector::classify_usb_device(0x0483, 0x3748, None), ProbeKind::StLinkV2);
-        assert_eq!(BoardDetector::classify_usb_device(0x0483, 0x374B, None), ProbeKind::StLinkV2_1);
-        assert_eq!(BoardDetector::classify_usb_device(0x0483, 0x374E, None), ProbeKind::StLinkV3);
+        assert_eq!(
+            BoardDetector::classify_usb_device(0x0483, 0x3748, None),
+            ProbeKind::StLinkV2
+        );
+        assert_eq!(
+            BoardDetector::classify_usb_device(0x0483, 0x374B, None),
+            ProbeKind::StLinkV2_1
+        );
+        assert_eq!(
+            BoardDetector::classify_usb_device(0x0483, 0x374E, None),
+            ProbeKind::StLinkV3
+        );
     }
 
     #[test]
     fn test_classify_uart_bridges() {
-        assert_eq!(BoardDetector::classify_usb_device(0x10C4, 0xEA60, None), ProbeKind::UartBridge(UartBridgeKind::Cp210x));
-        assert_eq!(BoardDetector::classify_usb_device(0x1A86, 0x7523, None), ProbeKind::UartBridge(UartBridgeKind::Ch340));
+        assert_eq!(
+            BoardDetector::classify_usb_device(0x10C4, 0xEA60, None),
+            ProbeKind::UartBridge(UartBridgeKind::Cp210x)
+        );
+        assert_eq!(
+            BoardDetector::classify_usb_device(0x1A86, 0x7523, None),
+            ProbeKind::UartBridge(UartBridgeKind::Ch340)
+        );
     }
 
     #[test]

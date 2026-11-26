@@ -46,7 +46,10 @@ impl FaultAnalyzer {
         if mmfsr != 0 {
             fault_type = "MemManage Fault (MPU/Memory Violation)".into();
             if mmfsr & (1 << 0) != 0 {
-                details.push("IACCVIOL: Instruction access violation (execute from non-executable memory)".into());
+                details.push(
+                    "IACCVIOL: Instruction access violation (execute from non-executable memory)"
+                        .into(),
+                );
             }
             if mmfsr & (1 << 1) != 0 {
                 details.push("DACCVIOL: Data access violation".into());
@@ -54,7 +57,10 @@ impl FaultAnalyzer {
             if mmfsr & (1 << 7) != 0 {
                 // MMARVALID
                 accessed_address = Some(mmfar);
-                details.push(format!("MMARVALID: Fault occurred on memory access at 0x{:08X}", mmfar));
+                details.push(format!(
+                    "MMARVALID: Fault occurred on memory access at 0x{:08X}",
+                    mmfar
+                ));
                 if mmfar < 0x1000 {
                     main_cause = "Null Pointer Dereference".into();
                 } else {
@@ -70,7 +76,9 @@ impl FaultAnalyzer {
                 details.push("IBUSERR: Instruction bus error on fetch".into());
             }
             if bfsr & (1 << 1) != 0 {
-                details.push("PRECISERR: Precise data bus error (exact instruction identified)".into());
+                details.push(
+                    "PRECISERR: Precise data bus error (exact instruction identified)".into(),
+                );
             }
             if bfsr & (1 << 2) != 0 {
                 details.push("IMPRECISERR: Imprecise data bus error".into());
@@ -78,7 +86,10 @@ impl FaultAnalyzer {
             if bfsr & (1 << 7) != 0 {
                 // BFARVALID
                 accessed_address = Some(bfar);
-                details.push(format!("BFARVALID: Bus error on read/write to address 0x{:08X}", bfar));
+                details.push(format!(
+                    "BFARVALID: Bus error on read/write to address 0x{:08X}",
+                    bfar
+                ));
                 main_cause = format!("Invalid bus access to peripheral/memory at 0x{:08X}", bfar);
             }
         }
@@ -87,12 +98,16 @@ impl FaultAnalyzer {
         if ufsr != 0 {
             fault_type = "UsageFault (Software Execution Error)".into();
             if ufsr & (1 << 0) != 0 {
-                details.push("UNDEFINSTR: Undefined instruction executed (corrupted opcode or missing FPU)".into());
+                details.push(
+                    "UNDEFINSTR: Undefined instruction executed (corrupted opcode or missing FPU)"
+                        .into(),
+                );
                 main_cause = "Undefined instruction opcode executed".into();
             }
             if ufsr & (1 << 1) != 0 {
                 details.push("INVSTATE: Invalid execution state (attempt to execute ARM state instead of Thumb)".into());
-                main_cause = "Attempt to execute ARM mode instruction on Cortex-M (Thumb only)".into();
+                main_cause =
+                    "Attempt to execute ARM mode instruction on Cortex-M (Thumb only)".into();
             }
             if ufsr & (1 << 9) != 0 {
                 details.push("DIVBYZERO: Integer divide by zero executed".into());
@@ -106,7 +121,9 @@ impl FaultAnalyzer {
 
         // 4. HardFault Status (HFSR)
         if hfsr & (1 << 30) != 0 {
-            details.push("FORCED: Configurable fault escalated to HardFault (handler disabled)".into());
+            details.push(
+                "FORCED: Configurable fault escalated to HardFault (handler disabled)".into(),
+            );
         }
         if hfsr & (1 << 1) != 0 {
             details.push("VECTTBL: Vector table bus fault during exception entry".into());

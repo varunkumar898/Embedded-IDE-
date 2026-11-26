@@ -1,5 +1,8 @@
 //! `core-toolchain`: Discovery, version checking, and management of cross-compilers, utilities, and build tools.
 
+pub mod bundled;
+pub use bundled::{BundledToolchainManager, ToolchainVerificationResult};
+
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -131,7 +134,8 @@ impl ToolchainManager {
     /// Detects a specific tool in system PATH
     pub fn detect_tool(kind: ToolchainKind) -> Result<ToolchainInfo, ToolchainError> {
         let exe_name = kind.executable_name();
-        let path = which::which(exe_name).map_err(|_| ToolchainError::NotFound(exe_name.to_string()))?;
+        let path =
+            which::which(exe_name).map_err(|_| ToolchainError::NotFound(exe_name.to_string()))?;
 
         let version = Self::probe_version(&path, kind).unwrap_or_else(|_| "Unknown version".into());
 
@@ -192,10 +196,7 @@ impl ToolchainManager {
                 "ARM Cortex-M0 / M0+ (e.g. STM32G0/C0, RP2040)",
             ),
             ("thumbv7m-none-eabi", "ARM Cortex-M3 (e.g. STM32F103)"),
-            (
-                "thumbv7em-none-eabi",
-                "ARM Cortex-M4 / M7 without FPU",
-            ),
+            ("thumbv7em-none-eabi", "ARM Cortex-M4 / M7 without FPU"),
             (
                 "thumbv7em-none-eabihf",
                 "ARM Cortex-M4F / M7F with Hardware FPU (e.g. STM32F4, STM32F7, STM32H7, STM32G4)",
@@ -224,7 +225,10 @@ impl ToolchainManager {
     }
 
     fn get_installed_rust_targets() -> Vec<String> {
-        if let Ok(output) = Command::new("rustup").args(["target", "list", "--installed"]).output() {
+        if let Ok(output) = Command::new("rustup")
+            .args(["target", "list", "--installed"])
+            .output()
+        {
             if output.status.success() {
                 return String::from_utf8_lossy(&output.stdout)
                     .lines()
@@ -262,7 +266,12 @@ impl ToolchainManager {
             }
         }
 
-        Ok(combined.lines().next().unwrap_or("Detected").trim().to_string())
+        Ok(combined
+            .lines()
+            .next()
+            .unwrap_or("Detected")
+            .trim()
+            .to_string())
     }
 }
 

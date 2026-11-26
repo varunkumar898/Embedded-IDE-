@@ -1,0 +1,35 @@
+schema_version = 2
+name = "stm32f103c8_baremetal"
+language = "c"
+framework = "baremetal"
+active_config = "Debug"
+project_dir = "."
+
+[target]
+vendor = "stm32"
+family = "STM32F1"
+part_number = "STM32F103C8"
+device_key = "stm32f103c8"
+core = "Cortex-M3"
+flash_bytes = 65536
+ram_bytes = 20480
+
+[build_configs.Debug]
+opt_level = "O2"
+debug_symbols = true
+defines = ["STM32F103xB"]
+c_flags = ["-Wall", "-Wextra"]
+include_dirs = ["src"]
+linker_script = "linker.ld"
+
+[build_configs.Release]
+opt_level = "O3"
+debug_symbols = false
+defines = ["STM32F103xB"]
+c_flags = ["-Wall", "-Wextra"]
+include_dirs = ["src"]
+linker_script = "linker.ld"
+
+[toolchain]
+kind = "arm-none-eabi"
+auto_detect = true

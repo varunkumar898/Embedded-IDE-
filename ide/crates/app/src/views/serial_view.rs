@@ -1,6 +1,8 @@
 use crate::glass::GlassPrimitives;
 use crate::theme::ObsidianTokens;
-use core_serial::{ChannelKind, LineEnding, PlotPoint, SerialDisplayMode, SerialMacro, SerialPortConfig};
+use core_serial::{
+    ChannelKind, LineEnding, PlotPoint, SerialDisplayMode, SerialMacro, SerialPortConfig,
+};
 use core_transport::SerialPortDescriptor;
 use egui::{CornerRadius, Pos2, Stroke, Ui, Vec2};
 
@@ -11,6 +13,7 @@ pub enum SerialAction {
     Send(String),
     ToggleDtr(bool),
     ToggleRts(bool),
+    RefreshPorts,
 }
 
 pub struct SerialViewState<'a> {
@@ -30,10 +33,7 @@ pub struct SerialViewState<'a> {
 pub struct SerialView;
 
 impl SerialView {
-    pub fn render(
-        ui: &mut Ui,
-        state: &mut SerialViewState,
-    ) -> Option<SerialAction> {
+    pub fn render(ui: &mut Ui, state: &mut SerialViewState) -> Option<SerialAction> {
         let mut action = None;
 
         ui.vertical(|ui| {
@@ -94,17 +94,32 @@ impl SerialView {
 
                 ui.add_space(ObsidianTokens::SPACE_8);
                 ui.colored_label(ObsidianTokens::TEXT_3, "Port:");
+                let port_display = if state.available_ports.is_empty() {
+                    "No serial port".to_string()
+                } else if state.config.port_name.is_empty() {
+                    "Select Port".to_string()
+                } else {
+                    state.config.port_name.clone()
+                };
                 egui::ComboBox::from_id_salt("port_select")
-                    .selected_text(&state.config.port_name)
+                    .selected_text(port_display)
                     .show_ui(ui, |ui| {
-                        for p in state.available_ports {
-                            ui.selectable_value(
-                                &mut state.config.port_name,
-                                p.port_name.clone(),
-                                format!("{} - {}", p.port_name, p.product.as_deref().unwrap_or("Serial Device")),
-                            );
+                        if state.available_ports.is_empty() {
+                            ui.label("No serial port detected");
+                        } else {
+                            for p in state.available_ports {
+                                ui.selectable_value(
+                                    &mut state.config.port_name,
+                                    p.port_name.clone(),
+                                    p.display_label(),
+                                );
+                            }
                         }
                     });
+
+                if ui.button("🔄 Refresh").on_hover_text("Re-scan serial and USB-TTL ports").clicked() {
+                    action = Some(SerialAction::RefreshPorts);
+                }
 
                 ui.add_space(ObsidianTokens::SPACE_8);
                 ui.colored_label(ObsidianTokens::TEXT_3, "Baud:");
@@ -128,8 +143,15 @@ impl SerialView {
                             .stick_to_bottom(true)
                             .max_height(320.0)
                             .show(ui, |ui| {
-                                for line in state.lines {
-                                    ui.monospace(line);
+                                if state.connected && state.lines.is_empty() {
+                                    ui.colored_label(
+                                        ObsidianTokens::TEXT_3,
+                                        "ℹ Port opened, but no bytes received from board yet. Check baud rate (default 115200), RX/TX crossover wiring, or reset the target board.",
+                                    );
+                                } else {
+                                    for line in state.lines {
+                                        ui.monospace(line);
+                                    }
                                 }
                             });
                     }

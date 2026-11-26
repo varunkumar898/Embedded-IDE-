@@ -1,10 +1,10 @@
 use crate::glass::GlassPrimitives;
-use crate::theme::ObsidianTokens;
+use crate::theme::{MatteBlackTheme, ObsidianTokens};
 use core_disasm::{
     BuildDiffSummary, DiffKind, DisassembledInstruction, DisassemblyEngine, DisassemblyMode,
     DwarfLineTable, IsaMode,
 };
-use egui::{Color32, Ui};
+use egui::Ui;
 
 #[derive(Debug, Clone)]
 pub enum DisasmAction {
@@ -118,17 +118,20 @@ impl DisassemblyView {
 
                                     // Line Number Gutter
                                     let gutter_color = if is_selected {
-                                        Color32::from_rgb(255, 200, 50)
+                                        MatteBlackTheme::WARN_TEXT
                                     } else {
-                                        Color32::GRAY
+                                        MatteBlackTheme::TEXT_1
                                     };
 
                                     if ui
-                                        .add(egui::Label::new(
-                                            egui::RichText::new(format!("{:>3}", line_no))
-                                                .color(gutter_color)
-                                                .monospace(),
-                                        ).sense(egui::Sense::click()))
+                                        .add(
+                                            egui::Label::new(
+                                                egui::RichText::new(format!("{:>3}", line_no))
+                                                    .color(gutter_color)
+                                                    .monospace(),
+                                            )
+                                            .sense(egui::Sense::click()),
+                                        )
                                         .clicked()
                                     {
                                         *state.selected_source_line = Some(line_no);
@@ -137,9 +140,9 @@ impl DisassemblyView {
 
                                     // Line Content
                                     let content_color = if is_selected {
-                                        Color32::from_rgb(255, 240, 150)
+                                        MatteBlackTheme::WARN_TEXT
                                     } else {
-                                        Color32::from_rgb(210, 210, 220)
+                                        MatteBlackTheme::TEXT_1
                                     };
 
                                     let line_btn = ui.add(
@@ -194,36 +197,46 @@ impl DisassemblyView {
                                     let is_mapped = mapped_addrs.contains(&inst.address);
                                     let has_bp = state.active_breakpoints.contains(&inst.address);
 
-                                    let pc_indicator = if is_pc { "▶" } else if has_bp { "●" } else { " " };
-                                    let pc_color = if is_pc {
-                                        Color32::from_rgb(255, 215, 0)
+                                    let pc_indicator = if is_pc {
+                                        "▶"
                                     } else if has_bp {
-                                        Color32::from_rgb(255, 60, 60)
+                                        "●"
                                     } else {
-                                        Color32::TRANSPARENT
+                                        " "
+                                    };
+                                    let pc_color = if is_pc {
+                                        MatteBlackTheme::WARN_TEXT
+                                    } else if has_bp {
+                                        MatteBlackTheme::BREAKPOINT
+                                    } else {
+                                        egui::Color32::TRANSPARENT
                                     };
 
                                     ui.colored_label(pc_color, pc_indicator);
 
                                     // Address button (click toggles breakpoint)
                                     let addr_color = if is_mapped {
-                                        Color32::from_rgb(255, 200, 50)
+                                        MatteBlackTheme::WARN_TEXT
                                     } else {
-                                        Color32::from_rgb(100, 180, 255)
+                                        MatteBlackTheme::ACCENT_TEXT
                                     };
 
                                     if ui
                                         .add(
                                             egui::Label::new(
-                                                egui::RichText::new(format!("0x{:08X}", inst.address))
-                                                    .color(addr_color)
-                                                    .monospace(),
+                                                egui::RichText::new(format!(
+                                                    "0x{:08X}",
+                                                    inst.address
+                                                ))
+                                                .color(addr_color)
+                                                .monospace(),
                                             )
                                             .sense(egui::Sense::click()),
                                         )
                                         .clicked()
                                     {
-                                        triggered = Some(DisasmAction::ToggleBreakpoint(inst.address));
+                                        triggered =
+                                            Some(DisasmAction::ToggleBreakpoint(inst.address));
                                     }
 
                                     // Machine Code Bytes
@@ -237,9 +250,9 @@ impl DisassemblyView {
 
                                     // Mnemonic
                                     let text_color = if is_mapped {
-                                        Color32::from_rgb(255, 240, 150)
+                                        MatteBlackTheme::WARN_TEXT
                                     } else {
-                                        Color32::from_rgb(220, 220, 230)
+                                        MatteBlackTheme::TEXT_0
                                     };
                                     ui.colored_label(text_color, &inst.mnemonic);
 
@@ -249,7 +262,7 @@ impl DisassemblyView {
                                             .add(
                                                 egui::Label::new(
                                                     egui::RichText::new(&inst.operands)
-                                                        .color(Color32::from_rgb(120, 200, 255))
+                                                        .color(MatteBlackTheme::SYNTAX_INSTR)
                                                         .underline(),
                                                 )
                                                 .sense(egui::Sense::click()),
@@ -289,93 +302,91 @@ impl DisassemblyView {
         ui.label("Addresses, instruction opcodes, decoded Thumb-2 mnemonics, and cycle estimates.");
         ui.add_space(4.0);
 
-        egui::ScrollArea::both()
-            .max_height(480.0)
-            .show(ui, |ui| {
-                egui::Grid::new("linked_elf_grid")
-                    .striped(true)
-                    .min_col_width(60.0)
-                    .show(ui, |ui| {
-                        ui.strong("PC");
-                        ui.strong("Address");
-                        ui.strong("ISA");
-                        ui.strong("Hex Bytes");
-                        ui.strong("Mnemonic");
-                        ui.strong("Operands");
-                        ui.strong("Cycle Hint");
-                        ui.end_row();
+        egui::ScrollArea::both().max_height(480.0).show(ui, |ui| {
+            egui::Grid::new("linked_elf_grid")
+                .striped(true)
+                .min_col_width(60.0)
+                .show(ui, |ui| {
+                    ui.strong("PC");
+                    ui.strong("Address");
+                    ui.strong("ISA");
+                    ui.strong("Hex Bytes");
+                    ui.strong("Mnemonic");
+                    ui.strong("Operands");
+                    ui.strong("Cycle Hint");
+                    ui.end_row();
 
-                        for inst in state.instructions {
-                            let is_pc = inst.address == state.current_pc;
-                            let (ind, ind_col) = if is_pc {
-                                ("▶", Color32::from_rgb(255, 215, 0))
-                            } else {
-                                (" ", Color32::TRANSPARENT)
-                            };
+                    for inst in state.instructions {
+                        let is_pc = inst.address == state.current_pc;
+                        let (ind, ind_col) = if is_pc {
+                            ("▶", MatteBlackTheme::WARN_TEXT)
+                        } else {
+                            (" ", egui::Color32::TRANSPARENT)
+                        };
 
-                            ui.colored_label(ind_col, ind);
+                        ui.colored_label(ind_col, ind);
 
+                        if ui
+                            .add(
+                                egui::Label::new(
+                                    egui::RichText::new(format!("0x{:08X}", inst.address))
+                                        .color(MatteBlackTheme::ACCENT_TEXT)
+                                        .monospace(),
+                                )
+                                .sense(egui::Sense::click()),
+                            )
+                            .clicked()
+                        {
+                            triggered = Some(DisasmAction::ToggleBreakpoint(inst.address));
+                        }
+
+                        let isa_str = match inst.isa_mode {
+                            IsaMode::Thumb => "Thumb",
+                            IsaMode::Thumb2 => "Thumb-2",
+                            IsaMode::Arm => "ARM",
+                            IsaMode::RiscV32 => "RV32C",
+                            IsaMode::Xtensa => "Xtensa",
+                        };
+                        ui.label(isa_str);
+
+                        let hex_str = inst
+                            .bytes
+                            .iter()
+                            .map(|b| format!("{:02X}", b))
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        ui.monospace(hex_str);
+
+                        ui.colored_label(MatteBlackTheme::TEXT_0, &inst.mnemonic);
+
+                        if let Some(target) = inst.branch_target {
                             if ui
                                 .add(
                                     egui::Label::new(
-                                        egui::RichText::new(format!("0x{:08X}", inst.address))
-                                            .color(Color32::from_rgb(100, 180, 255))
-                                            .monospace(),
+                                        egui::RichText::new(&inst.operands)
+                                            .color(MatteBlackTheme::SYNTAX_INSTR)
+                                            .underline(),
                                     )
                                     .sense(egui::Sense::click()),
                                 )
                                 .clicked()
                             {
-                                triggered = Some(DisasmAction::ToggleBreakpoint(inst.address));
+                                triggered = Some(DisasmAction::JumpToAddress(target));
                             }
-
-                            let isa_str = match inst.isa_mode {
-                                IsaMode::Thumb => "Thumb",
-                                IsaMode::Thumb2 => "Thumb-2",
-                                IsaMode::Arm => "ARM",
-                                IsaMode::RiscV32 => "RV32C",
-                                IsaMode::Xtensa => "Xtensa",
-                            };
-                            ui.label(isa_str);
-
-                            let hex_str = inst
-                                .bytes
-                                .iter()
-                                .map(|b| format!("{:02X}", b))
-                                .collect::<Vec<_>>()
-                                .join(" ");
-                            ui.monospace(hex_str);
-
-                            ui.colored_label(Color32::from_rgb(220, 220, 230), &inst.mnemonic);
-
-                            if let Some(target) = inst.branch_target {
-                                if ui
-                                    .add(
-                                        egui::Label::new(
-                                            egui::RichText::new(&inst.operands)
-                                                .color(Color32::from_rgb(120, 200, 255))
-                                                .underline(),
-                                        )
-                                        .sense(egui::Sense::click()),
-                                    )
-                                    .clicked()
-                                {
-                                    triggered = Some(DisasmAction::JumpToAddress(target));
-                                }
-                            } else {
-                                ui.colored_label(Color32::from_rgb(220, 220, 230), &inst.operands);
-                            }
-
-                            if let Some(cyc) = inst.cycle_estimate {
-                                ui.colored_label(Color32::from_rgb(150, 220, 150), format!("{} cyc", cyc));
-                            } else {
-                                ui.label("-");
-                            }
-
-                            ui.end_row();
+                        } else {
+                            ui.colored_label(MatteBlackTheme::TEXT_1, &inst.operands);
                         }
-                    });
-            });
+
+                        if let Some(cyc) = inst.cycle_estimate {
+                            ui.colored_label(MatteBlackTheme::SYNTAX_REG, format!("{} cyc", cyc));
+                        } else {
+                            ui.label("-");
+                        }
+
+                        ui.end_row();
+                    }
+                });
+        });
 
         triggered
     }
@@ -398,11 +409,11 @@ impl DisassemblyView {
                     // Source statement row
                     ui.horizontal(|ui| {
                         ui.colored_label(
-                            Color32::from_rgb(100, 200, 255),
+                            MatteBlackTheme::ACCENT_TEXT,
                             format!("{:>3} |", line.source_line_number),
                         );
                         ui.colored_label(
-                            Color32::from_rgb(240, 240, 240),
+                            MatteBlackTheme::TEXT_0,
                             egui::RichText::new(&line.source_text).strong().monospace(),
                         );
                     });
@@ -413,15 +424,23 @@ impl DisassemblyView {
                             ui.horizontal(|ui| {
                                 ui.label("       ");
                                 ui.colored_label(
-                                    Color32::from_rgb(120, 160, 220),
+                                    MatteBlackTheme::ACCENT_TEXT,
                                     format!("0x{:08X}:", inst.address),
                                 );
-                                let hex = inst.bytes.iter().map(|b| format!("{:02X}", b)).collect::<Vec<_>>().join(" ");
+                                let hex = inst
+                                    .bytes
+                                    .iter()
+                                    .map(|b| format!("{:02X}", b))
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
                                 ui.monospace(format!("{:<8}", hex));
-                                ui.colored_label(Color32::from_rgb(255, 215, 100), &inst.mnemonic);
+                                ui.colored_label(MatteBlackTheme::SYNTAX_NUM, &inst.mnemonic);
                                 ui.label(&inst.operands);
                                 if let Some(cyc) = inst.cycle_estimate {
-                                    ui.colored_label(Color32::from_rgb(150, 200, 150), format!("[{} cyc]", cyc));
+                                    ui.colored_label(
+                                        MatteBlackTheme::SYNTAX_REG,
+                                        format!("[{} cyc]", cyc),
+                                    );
                                 }
                             });
                         }
@@ -436,11 +455,9 @@ impl DisassemblyView {
         ui.label("Direct assembler source containing symbol directives (.global, .type), section tags, and GNU comments.");
         ui.add_space(4.0);
 
-        egui::ScrollArea::both()
-            .max_height(480.0)
-            .show(ui, |ui| {
-                ui.monospace(asm_text);
-            });
+        egui::ScrollArea::both().max_height(480.0).show(ui, |ui| {
+            ui.monospace(asm_text);
+        });
     }
 
     fn render_build_diff(ui: &mut Ui, summary: &BuildDiffSummary) {
@@ -453,27 +470,38 @@ impl DisassemblyView {
             cols[0].group(|ui| {
                 ui.label("Code Size Reduction:");
                 ui.colored_label(
-                    Color32::from_rgb(80, 220, 120),
-                    format!("-{:.1}% ({} → {} B)", summary.size_reduction_percent, summary.debug_total_bytes, summary.release_total_bytes),
+                    MatteBlackTheme::OK_TEXT,
+                    format!(
+                        "-{:.1}% ({} → {} B)",
+                        summary.size_reduction_percent,
+                        summary.debug_total_bytes,
+                        summary.release_total_bytes
+                    ),
                 );
             });
             cols[1].group(|ui| {
                 ui.label("Instruction Count:");
                 ui.colored_label(
-                    Color32::from_rgb(100, 200, 255),
-                    format!("{} → {} instrs", summary.debug_instruction_count, summary.release_instruction_count),
+                    MatteBlackTheme::ACCENT_TEXT,
+                    format!(
+                        "{} → {} instrs",
+                        summary.debug_instruction_count, summary.release_instruction_count
+                    ),
                 );
             });
             cols[2].group(|ui| {
                 ui.label("Loop Execution Cost:");
                 ui.colored_label(
-                    Color32::from_rgb(255, 200, 50),
-                    format!("{} → {} cycles", summary.debug_total_cycles, summary.release_total_cycles),
+                    MatteBlackTheme::WARN_TEXT,
+                    format!(
+                        "{} → {} cycles",
+                        summary.debug_total_cycles, summary.release_total_cycles
+                    ),
                 );
             });
             cols[3].group(|ui| {
                 ui.label("Leaf Function Inlining:");
-                ui.colored_label(Color32::from_rgb(100, 220, 100), "Stack Frame Eliminated");
+                ui.colored_label(MatteBlackTheme::OK_TEXT, "Stack Frame Eliminated");
             });
         });
 
@@ -495,10 +523,10 @@ impl DisassemblyView {
 
                         for entry in &summary.entries {
                             let (badge_text, badge_color) = match entry.kind {
-                                DiffKind::Removed => ("REMOVED", Color32::from_rgb(255, 80, 80)),
-                                DiffKind::Added => ("ADDED", Color32::from_rgb(80, 220, 120)),
-                                DiffKind::Modified => ("MODIFIED", Color32::from_rgb(255, 200, 50)),
-                                DiffKind::Unchanged => ("SAME", Color32::GRAY),
+                                DiffKind::Removed => ("REMOVED", MatteBlackTheme::ERR_TEXT),
+                                DiffKind::Added => ("ADDED", MatteBlackTheme::OK_TEXT),
+                                DiffKind::Modified => ("MODIFIED", MatteBlackTheme::WARN_TEXT),
+                                DiffKind::Unchanged => ("SAME", MatteBlackTheme::TEXT_1),
                             };
 
                             ui.colored_label(badge_color, format!("[{}]", badge_text));
@@ -513,11 +541,11 @@ impl DisassemblyView {
                             // Release instruction
                             if let Some(rel) = &entry.release_inst {
                                 ui.colored_label(
-                                    Color32::from_rgb(80, 220, 120),
+                                    MatteBlackTheme::OK_TEXT,
                                     format!("{} {}", rel.mnemonic, rel.operands),
                                 );
                             } else {
-                                ui.colored_label(Color32::from_rgb(200, 100, 100), "(Eliminated)");
+                                ui.colored_label(MatteBlackTheme::ERR_TEXT, "(Eliminated)");
                             }
 
                             ui.label(&entry.explanation);

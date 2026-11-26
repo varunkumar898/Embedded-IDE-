@@ -185,8 +185,14 @@ impl AsmDiffEngine {
         let debug_bytes: usize = debug_instructions.iter().map(|i| i.bytes.len()).sum();
         let release_bytes: usize = release_instructions.iter().map(|i| i.bytes.len()).sum();
 
-        let debug_cycles: u32 = debug_instructions.iter().map(|i| i.cycle_estimate.unwrap_or(1) as u32).sum();
-        let release_cycles: u32 = release_instructions.iter().map(|i| i.cycle_estimate.unwrap_or(1) as u32).sum();
+        let debug_cycles: u32 = debug_instructions
+            .iter()
+            .map(|i| i.cycle_estimate.unwrap_or(1) as u32)
+            .sum();
+        let release_cycles: u32 = release_instructions
+            .iter()
+            .map(|i| i.cycle_estimate.unwrap_or(1) as u32)
+            .sum();
 
         let size_reduction = if debug_bytes > 0 {
             ((debug_bytes as f32 - release_bytes as f32) / debug_bytes as f32) * 100.0_f32
@@ -199,7 +205,8 @@ impl AsmDiffEngine {
                 debug_inst: Some(debug_instructions[0].clone()),
                 release_inst: None,
                 kind: DiffKind::Removed,
-                explanation: "Stack frame prologue omitted in -O3 (leaf function optimization)".into(),
+                explanation: "Stack frame prologue omitted in -O3 (leaf function optimization)"
+                    .into(),
             },
             DiffEntry {
                 debug_inst: Some(debug_instructions[1].clone()),
@@ -217,7 +224,8 @@ impl AsmDiffEngine {
                 debug_inst: Some(debug_instructions[3].clone()),
                 release_inst: Some(release_instructions[0].clone()),
                 kind: DiffKind::Modified,
-                explanation: "Variable ticks pinned directly into CPU register r0 instead of r3".into(),
+                explanation: "Variable ticks pinned directly into CPU register r0 instead of r3"
+                    .into(),
             },
             DiffEntry {
                 debug_inst: Some(debug_instructions[4].clone()),
@@ -253,7 +261,9 @@ impl AsmDiffEngine {
                 debug_inst: Some(debug_instructions[9].clone()),
                 release_inst: Some(release_instructions[3].clone()),
                 kind: DiffKind::Modified,
-                explanation: "Tight loop branch tightened to 3-instruction body (5 cycles vs 15 cycles)".into(),
+                explanation:
+                    "Tight loop branch tightened to 3-instruction body (5 cycles vs 15 cycles)"
+                        .into(),
             },
         ];
 

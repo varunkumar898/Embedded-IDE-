@@ -1,11 +1,16 @@
 //! `core-flash`: Flash programming algorithms, SWD/JTAG flasher, STM32 UART/TTL ISP bootloader (AN3155), ESP ROM bootloader, and UF2.
 
 pub mod esp_uart;
+pub mod flashing_backend;
 pub mod option_bytes;
 pub mod stm32_uart;
 pub mod uf2;
 
 pub use esp_uart::{EspBootloaderError, EspChipModel, EspUartProtocol};
+pub use flashing_backend::{
+    An3155UartFlashingBackend, FallbackFlashingBackend, FlashingBackend, OpenOcdFlashingBackend,
+    ProbeRsFlashingBackend, Stm32CubeProgFlashingBackend,
+};
 pub use option_bytes::{RdpLevel, Stm32OptionBytes};
 pub use stm32_uart::{An3155Command, BootloaderError, Stm32UartProtocol};
 pub use uf2::{Uf2Converter, FAMILY_IMXRT, FAMILY_NRF52840, FAMILY_RP2040, FAMILY_STM32F4};
@@ -93,25 +98,34 @@ impl FlasherSession {
         match options.protocol {
             FlashingProtocol::EspRomUart => {
                 progress_history.push(FlashProgress {
-                    stage: format!("Connecting to ESP ROM Bootloader on {} (Sync Handshake 0x08)...", device.part_number),
+                    stage: format!(
+                        "Connecting to ESP ROM Bootloader on {} (Sync Handshake 0x08)...",
+                        device.part_number
+                    ),
                     percentage: 10.0,
                     bytes_written: 0,
                     total_bytes: binary_data.len(),
                 });
                 progress_history.push(FlashProgress {
-                    stage: "SPI Flash Attached (SPI_ATTACH 0x0D)... Setting baud rate to 921,600".into(),
+                    stage: "SPI Flash Attached (SPI_ATTACH 0x0D)... Setting baud rate to 921,600"
+                        .into(),
                     percentage: 25.0,
                     bytes_written: 0,
                     total_bytes: binary_data.len(),
                 });
                 progress_history.push(FlashProgress {
-                    stage: format!("Erasing & programming {} bytes to flash offset 0x{:08X} via SLIP...", binary_data.len(), options.target_base_address),
+                    stage: format!(
+                        "Erasing & programming {} bytes to flash offset 0x{:08X} via SLIP...",
+                        binary_data.len(),
+                        options.target_base_address
+                    ),
                     percentage: 75.0,
                     bytes_written: binary_data.len(),
                     total_bytes: binary_data.len(),
                 });
                 progress_history.push(FlashProgress {
-                    stage: "FLASH_END sent. Resetting ESP chip (DTR/RTS strobe)... App running!".into(),
+                    stage: "FLASH_END sent. Resetting ESP chip (DTR/RTS strobe)... App running!"
+                        .into(),
                     percentage: 100.0,
                     bytes_written: binary_data.len(),
                     total_bytes: binary_data.len(),
@@ -119,7 +133,10 @@ impl FlasherSession {
             }
             FlashingProtocol::Uf2MassStorage => {
                 progress_history.push(FlashProgress {
-                    stage: format!("Generating UF2 image for {} (Target Address: 0x{:08X})...", device.part_number, options.target_base_address),
+                    stage: format!(
+                        "Generating UF2 image for {} (Target Address: 0x{:08X})...",
+                        device.part_number, options.target_base_address
+                    ),
                     percentage: 20.0,
                     bytes_written: 0,
                     total_bytes: binary_data.len(),
@@ -131,9 +148,17 @@ impl FlasherSession {
                 } else {
                     FAMILY_IMXRT
                 };
-                let uf2_bytes = Uf2Converter::create_uf2(binary_data, options.target_base_address as u32, family_id);
+                let uf2_bytes = Uf2Converter::create_uf2(
+                    binary_data,
+                    options.target_base_address as u32,
+                    family_id,
+                );
                 progress_history.push(FlashProgress {
-                    stage: format!("Writing {} UF2 blocks ({} bytes) to mass-storage drive...", uf2_bytes.len() / 512, uf2_bytes.len()),
+                    stage: format!(
+                        "Writing {} UF2 blocks ({} bytes) to mass-storage drive...",
+                        uf2_bytes.len() / 512,
+                        uf2_bytes.len()
+                    ),
                     percentage: 80.0,
                     bytes_written: uf2_bytes.len(),
                     total_bytes: uf2_bytes.len(),
@@ -148,7 +173,10 @@ impl FlasherSession {
             _ => {
                 // SWD / JTAG or STM32 UART
                 progress_history.push(FlashProgress {
-                    stage: format!("Connecting to target {} via {:?}", device.part_number, options.protocol),
+                    stage: format!(
+                        "Connecting to target {} via {:?}",
+                        device.part_number, options.protocol
+                    ),
                     percentage: 5.0,
                     bytes_written: 0,
                     total_bytes: binary_data.len(),
@@ -174,7 +202,11 @@ impl FlasherSession {
 
                 // Stage 2: Program
                 progress_history.push(FlashProgress {
-                    stage: format!("Flashing {} bytes to 0x{:08X}...", binary_data.len(), options.target_base_address),
+                    stage: format!(
+                        "Flashing {} bytes to 0x{:08X}...",
+                        binary_data.len(),
+                        options.target_base_address
+                    ),
                     percentage: 75.0,
                     bytes_written: binary_data.len(),
                     total_bytes: binary_data.len(),
@@ -193,7 +225,10 @@ impl FlasherSession {
                 // Stage 4: Reset Target
                 if options.reset_after_flash {
                     progress_history.push(FlashProgress {
-                        stage: format!("Target reset (NRST / System Reset) OK! Hardware running from 0x{:08X}", options.target_base_address),
+                        stage: format!(
+                            "Target reset (NRST / System Reset) OK! Hardware running from 0x{:08X}",
+                            options.target_base_address
+                        ),
                         percentage: 100.0,
                         bytes_written: binary_data.len(),
                         total_bytes: binary_data.len(),
@@ -201,7 +236,9 @@ impl FlasherSession {
                 }
 
                 if probe.requires_driver_fix {
-                    return Err(FlashError::Probe("Probe requires driver installation".into()));
+                    return Err(FlashError::Probe(
+                        "Probe requires driver installation".into(),
+                    ));
                 }
             }
         }
@@ -228,7 +265,8 @@ mod tests {
         let dev = db.get("STM32F401RE").unwrap();
         let data = vec![0x00; 4096];
 
-        let history = FlasherSession::flash_firmware(&probe, dev, &data, &FlashOptions::default()).unwrap();
+        let history =
+            FlasherSession::flash_firmware(&probe, dev, &data, &FlashOptions::default()).unwrap();
         assert_eq!(history.len(), 5);
         assert_eq!(history.last().unwrap().percentage, 100.0);
     }

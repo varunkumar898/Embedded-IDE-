@@ -24,10 +24,10 @@ impl RdpLevel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stm32OptionBytes {
     pub rdp_level: RdpLevel,
-    pub wdg_sw: bool,       // Software vs Hardware Watchdog
-    pub nrst_stop: bool,    // Reset generated upon entering Stop mode
-    pub nrst_stdby: bool,   // Reset generated upon entering Standby mode
-    pub bfb2: bool,         // Dual-bank boot selection
+    pub wdg_sw: bool,     // Software vs Hardware Watchdog
+    pub nrst_stop: bool,  // Reset generated upon entering Stop mode
+    pub nrst_stdby: bool, // Reset generated upon entering Standby mode
+    pub bfb2: bool,       // Dual-bank boot selection
     pub write_protect_mask: u32,
 }
 

@@ -5,8 +5,18 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-tokio = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
 regex = { workspace = true }
 core-transport = { path = "../core-transport" }
+core-winusb = { path = "../core-winusb" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_Security",
+    "Win32_System_IO",
+    "Win32_Devices_Communication",
+    "Win32_System_Registry",
+] }

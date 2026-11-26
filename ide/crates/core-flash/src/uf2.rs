@@ -70,12 +70,16 @@ impl Uf2Converter {
             let magic1 = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
             let magic_end = u32::from_le_bytes([block[508], block[509], block[510], block[511]]);
 
-            if magic0 != UF2_MAGIC_START0 || magic1 != UF2_MAGIC_START1 || magic_end != UF2_MAGIC_END {
+            if magic0 != UF2_MAGIC_START0
+                || magic1 != UF2_MAGIC_START1
+                || magic_end != UF2_MAGIC_END
+            {
                 return Err(format!("Corrupt UF2 block #{} magic header/trailer", i));
             }
 
             let target_addr = u32::from_le_bytes([block[12], block[13], block[14], block[15]]);
-            let payload_size = u32::from_le_bytes([block[16], block[17], block[18], block[19]]) as usize;
+            let payload_size =
+                u32::from_le_bytes([block[16], block[17], block[18], block[19]]) as usize;
             let payload_len = payload_size.min(476);
 
             let data = block[32..32 + payload_len].to_vec();

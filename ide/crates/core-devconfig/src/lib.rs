@@ -5,10 +5,22 @@ pub enum PinSignal {
     Reset,
     Power(String),
     Ground,
-    GpioInput { pull: GpioPull },
-    GpioOutput { speed: GpioSpeed, output_type: GpioOutputType },
-    AlternateFunction { peripheral: String, signal: String, af_num: u8 },
-    Analog { peripheral: String, channel: u8 },
+    GpioInput {
+        pull: GpioPull,
+    },
+    GpioOutput {
+        speed: GpioSpeed,
+        output_type: GpioOutputType,
+    },
+    AlternateFunction {
+        peripheral: String,
+        signal: String,
+        af_num: u8,
+    },
+    Analog {
+        peripheral: String,
+        channel: u8,
+    },
     Unconfigured,
 }
 

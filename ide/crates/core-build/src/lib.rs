@@ -1,5 +1,7 @@
 //! `core-build`: Compilation runner, diagnostic parsing, build footprint analyzer, and linker map viewer.
 
+pub mod backend;
+pub mod cmake;
 pub mod complexity;
 pub mod map_parser;
 pub mod runner;
@@ -9,9 +11,24 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use cmake::{CMakeGenerator, CMakeOrchestrator};
+
+pub use backend::{
+    check_server_health, detect_build_server_status, detect_local_gcc_version,
+    evaluate_build_server_status, evaluate_health_response, BuildBackend, BuildBackendDispatcher,
+    BuildBackendError, BuildBackendMode, BuildServerDetector, BuildServerStatus, LocalBuildBackend,
+    RemoteBuildBackend, RemoteBuildConfig, ServerHealthResponse,
+};
 pub use complexity::{ComplexityRisk, CyclomaticAnalyzer, FunctionComplexity};
-pub use map_parser::{LinkerMapParser, LinkerMapReport, MemoryRegionUsage, ObjectContribution, SymbolFootprint};
-pub use runner::{BuildLogEntry, BuildLogKind, BuildResult, BuildRunner, CMakeBuildRunner, CargoBuildRunner, SimulatedBuildRunner};
+pub use map_parser::{
+    LinkerMapParser, LinkerMapReport, MemoryRegionUsage, ObjectContribution, SymbolFootprint,
+};
+#[cfg(test)]
+pub use runner::SimulatedBuildRunner;
+pub use runner::{
+    core_to_cpu_flags, core_to_target_triple, generate_arm_toolchain_file, verify_embedded_binary,
+    BuildLogEntry, BuildLogKind, BuildResult, BuildRunner, CMakeBuildRunner, CargoBuildRunner,
+};
 pub use stack_usage::{StackUsageParser, StackUsageRecord};
 
 #[derive(Debug, Error)]
@@ -90,15 +107,23 @@ impl DiagnosticParser {
     /// Parses GCC/Clang diagnostic output lines
     /// Format: `path/to/file.c:42:10: error: message [-Wsome-flag]`
     pub fn parse_gcc_clang(output: &str) -> Vec<Diagnostic> {
-        let re = Regex::new(r"^(.*?):(\d+):(\d+):\s+(error|warning|note):\s+(.*?)(?:\s+\[(.*?)\])?$").unwrap();
+        let re =
+            Regex::new(r"^(.*?):(\d+):(\d+):\s+(error|warning|note):\s+(.*?)(?:\s+\[(.*?)\])?$")
+                .unwrap();
         let mut diagnostics = Vec::new();
 
         for line in output.lines() {
             let trimmed = line.trim();
             if let Some(caps) = re.captures(trimmed) {
                 let file = caps.get(1).map_or("", |m| m.as_str()).to_string();
-                let line_num: u32 = caps.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(1);
-                let col_num: u32 = caps.get(3).and_then(|m| m.as_str().parse().ok()).unwrap_or(1);
+                let line_num: u32 = caps
+                    .get(2)
+                    .and_then(|m| m.as_str().parse().ok())
+                    .unwrap_or(1);
+                let col_num: u32 = caps
+                    .get(3)
+                    .and_then(|m| m.as_str().parse().ok())
+                    .unwrap_or(1);
                 let sev_str = caps.get(4).map_or("error", |m| m.as_str());
                 let message = caps.get(5).map_or("", |m| m.as_str()).to_string();
                 let rule = caps.get(6).map(|m| m.as_str().to_string());
@@ -154,9 +179,18 @@ impl DiagnosticParser {
                 if i + 1 < lines.len() {
                     let next_line = lines[i + 1].trim();
                     if let Some(loc_caps) = loc_re.captures(next_line) {
-                        file = loc_caps.get(1).map_or("unknown", |m| m.as_str()).to_string();
-                        line_num = loc_caps.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(1);
-                        col_num = loc_caps.get(3).and_then(|m| m.as_str().parse().ok()).unwrap_or(1);
+                        file = loc_caps
+                            .get(1)
+                            .map_or("unknown", |m| m.as_str())
+                            .to_string();
+                        line_num = loc_caps
+                            .get(2)
+                            .and_then(|m| m.as_str().parse().ok())
+                            .unwrap_or(1);
+                        col_num = loc_caps
+                            .get(3)
+                            .and_then(|m| m.as_str().parse().ok())
+                            .unwrap_or(1);
                         i += 1;
                     }
                 }

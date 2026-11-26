@@ -86,7 +86,7 @@ mod tests {
         };
 
         // First scan: arrived
-        let events = tracker.update_probes(&[probe_a.clone()]);
+        let events = tracker.update_probes(std::slice::from_ref(&probe_a));
         assert_eq!(events.len(), 1);
         match &events[0] {
             HotPlugEvent::ProbeConnected(p) => assert_eq!(p.identifier, "stlink-1"),
@@ -94,7 +94,7 @@ mod tests {
         }
 
         // Second scan with same list: no events
-        let events_same = tracker.update_probes(&[probe_a.clone()]);
+        let events_same = tracker.update_probes(std::slice::from_ref(&probe_a));
         assert!(events_same.is_empty());
 
         // Third scan with empty list: disconnected

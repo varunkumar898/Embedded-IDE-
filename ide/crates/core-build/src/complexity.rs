@@ -2,10 +2,10 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ComplexityRisk {
-    Low,       // 1 - 10: Simple, easy to test, low defect risk
-    Moderate,  // 11 - 20: Moderate complexity, moderate defect risk
-    High,      // 21 - 50: High complexity, difficult to verify, refactoring advised
-    VeryHigh,  // > 50: Untestable, high instability hazard in embedded firmware
+    Low,      // 1 - 10: Simple, easy to test, low defect risk
+    Moderate, // 11 - 20: Moderate complexity, moderate defect risk
+    High,     // 21 - 50: High complexity, difficult to verify, refactoring advised
+    VeryHigh, // > 50: Untestable, high instability hazard in embedded firmware
 }
 
 impl ComplexityRisk {
@@ -97,7 +97,10 @@ impl CyclomaticAnalyzer {
                 current_decisions += Self::count_line_decisions(trimmed, lang);
 
                 // Check if function ended
-                if brace_depth <= func_brace_start && (trimmed.contains('}') || trimmed.ends_with(';')) && line_num > current_func_start_line {
+                if brace_depth <= func_brace_start
+                    && (trimmed.contains('}') || trimmed.ends_with(';'))
+                    && line_num > current_func_start_line
+                {
                     let loc = line_num.saturating_sub(current_func_start_line) + 1;
                     let score = current_decisions + 1;
                     results.push(FunctionComplexity {
@@ -144,7 +147,9 @@ impl CyclomaticAnalyzer {
                 let tokens: Vec<&str> = before_paren.split_whitespace().collect();
                 if tokens.len() >= 2 {
                     let name = tokens.last()?.trim_start_matches('*');
-                    if !matches!(name, "if" | "while" | "for" | "switch" | "sizeof") && !name.is_empty() {
+                    if !matches!(name, "if" | "while" | "for" | "switch" | "sizeof")
+                        && !name.is_empty()
+                    {
                         return Some(name.to_string());
                     }
                 }

@@ -1,0 +1,4 @@
+# ninja log v7
+18	184	8170293973062866	CMakeFiles/stm32f030_blink.dir/src/main.c.obj	d284eb7195aec1dc
+22	71	8170294328802271	CMakeFiles/stm32f030_blink.dir/src/startup_stm32f030x8.s.obj	813d37988a3e08a7
+72	295	8170294329299989	stm32f030_blink.elf	76dc400074d8b82b

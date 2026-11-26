@@ -4,12 +4,14 @@ pub mod debug_config;
 pub mod fault_analyzer;
 pub mod multicore;
 pub mod rtos;
+pub mod stlink;
 pub mod svd_view;
 
 pub use debug_config::{DebugConfiguration, DebugInterface, ResetType};
 pub use fault_analyzer::{FaultAnalyzer, FaultDiagnosis, StackedFrame};
 pub use multicore::{CoreDescriptor, MultiCoreManager};
 pub use rtos::{RtosInspector, RtosKind, RtosTask, TaskState};
+pub use stlink::{ProbeTransport, StLinkProtocol, StLinkVersion};
 pub use svd_view::{LiveExpression, SvdField, SvdPeripheral, SvdRegister, SvdTreeGenerator};
 
 use core_transport::ProbeDescriptor;
@@ -69,123 +71,123 @@ pub trait DebugBackend: Send + Sync {
     fn read_memory(&self, address: u32, length: usize) -> Result<Vec<u8>, DebugError>;
 }
 
-/// Simulated in-memory debug backend for testing, CI, and UI development
-pub struct MockDebugBackend {
-    state: TargetExecutionState,
-    registers: HashMap<String, CoreRegister>,
-    breakpoints: HashMap<u32, Breakpoint>,
-    next_bp_id: u32,
-    pc: u32,
-}
-
-impl Default for MockDebugBackend {
-    fn default() -> Self {
-        let mut registers = HashMap::new();
-        let reg_names = [
-            "R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12", "SP",
-            "LR", "PC", "xPSR", "S0", "S1", "FPSCR",
-        ];
-        for name in reg_names {
-            registers.insert(
-                name.to_string(),
-                CoreRegister {
-                    name: name.to_string(),
-                    value: 0,
-                    changed: false,
-                },
-            );
-        }
-
-        Self {
-            state: TargetExecutionState::Disconnected,
-            registers,
-            breakpoints: HashMap::new(),
-            next_bp_id: 1,
-            pc: 0x08000100,
-        }
-    }
-}
-
-impl DebugBackend for MockDebugBackend {
-    fn attach(&mut self, _probe: &ProbeDescriptor) -> Result<(), DebugError> {
-        self.state = TargetExecutionState::Halted {
-            pc: self.pc,
-            reason: "Initial connect halt",
-        };
-        self.registers.get_mut("PC").unwrap().value = self.pc;
-        self.registers.get_mut("SP").unwrap().value = 0x20010000;
-        self.registers.get_mut("LR").unwrap().value = 0xFFFFFFFF;
-        Ok(())
-    }
-
-    fn detach(&mut self) -> Result<(), DebugError> {
-        self.state = TargetExecutionState::Disconnected;
-        Ok(())
-    }
-
-    fn state(&self) -> TargetExecutionState {
-        self.state
-    }
-
-    fn halt(&mut self) -> Result<(), DebugError> {
-        self.state = TargetExecutionState::Halted {
-            pc: self.pc,
-            reason: "User requested halt",
-        };
-        Ok(())
-    }
-
-    fn resume(&mut self) -> Result<(), DebugError> {
-        self.state = TargetExecutionState::Running;
-        Ok(())
-    }
-
-    fn step_instruction(&mut self) -> Result<u32, DebugError> {
-        self.pc = self.pc.wrapping_add(2); // Thumb 16-bit instruction step
-        self.registers.get_mut("PC").unwrap().value = self.pc;
-        self.registers.get_mut("PC").unwrap().changed = true;
-        self.state = TargetExecutionState::Halted {
-            pc: self.pc,
-            reason: "Single step",
-        };
-        Ok(self.pc)
-    }
-
-    fn read_registers(&self) -> Result<HashMap<String, CoreRegister>, DebugError> {
-        Ok(self.registers.clone())
-    }
-
-    fn set_breakpoint(&mut self, address: u32) -> Result<u32, DebugError> {
-        let id = self.next_bp_id;
-        self.next_bp_id += 1;
-        self.breakpoints.insert(
-            id,
-            Breakpoint {
-                id,
-                address,
-                file: None,
-                line: None,
-                enabled: true,
-                hit_count: 0,
-            },
-        );
-        Ok(id)
-    }
-
-    fn clear_breakpoint(&mut self, id: u32) -> Result<(), DebugError> {
-        self.breakpoints.remove(&id);
-        Ok(())
-    }
-
-    fn read_memory(&self, _address: u32, length: usize) -> Result<Vec<u8>, DebugError> {
-        Ok(vec![0xAA; length])
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use core_transport::ProbeType;
+
+    /// Simulated in-memory debug backend strictly for unit tests and CI
+    pub struct MockDebugBackend {
+        state: TargetExecutionState,
+        registers: HashMap<String, CoreRegister>,
+        breakpoints: HashMap<u32, Breakpoint>,
+        next_bp_id: u32,
+        pc: u32,
+    }
+
+    impl Default for MockDebugBackend {
+        fn default() -> Self {
+            let mut registers = HashMap::new();
+            let reg_names = [
+                "R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12",
+                "SP", "LR", "PC", "xPSR", "S0", "S1", "FPSCR",
+            ];
+            for name in reg_names {
+                registers.insert(
+                    name.to_string(),
+                    CoreRegister {
+                        name: name.to_string(),
+                        value: 0,
+                        changed: false,
+                    },
+                );
+            }
+
+            Self {
+                state: TargetExecutionState::Disconnected,
+                registers,
+                breakpoints: HashMap::new(),
+                next_bp_id: 1,
+                pc: 0x08000100,
+            }
+        }
+    }
+
+    impl DebugBackend for MockDebugBackend {
+        fn attach(&mut self, _probe: &ProbeDescriptor) -> Result<(), DebugError> {
+            self.state = TargetExecutionState::Halted {
+                pc: self.pc,
+                reason: "Initial connect halt",
+            };
+            self.registers.get_mut("PC").unwrap().value = self.pc;
+            self.registers.get_mut("SP").unwrap().value = 0x20010000;
+            self.registers.get_mut("LR").unwrap().value = 0xFFFFFFFF;
+            Ok(())
+        }
+
+        fn detach(&mut self) -> Result<(), DebugError> {
+            self.state = TargetExecutionState::Disconnected;
+            Ok(())
+        }
+
+        fn state(&self) -> TargetExecutionState {
+            self.state
+        }
+
+        fn halt(&mut self) -> Result<(), DebugError> {
+            self.state = TargetExecutionState::Halted {
+                pc: self.pc,
+                reason: "User requested halt",
+            };
+            Ok(())
+        }
+
+        fn resume(&mut self) -> Result<(), DebugError> {
+            self.state = TargetExecutionState::Running;
+            Ok(())
+        }
+
+        fn step_instruction(&mut self) -> Result<u32, DebugError> {
+            self.pc = self.pc.wrapping_add(2); // Thumb 16-bit instruction step
+            self.registers.get_mut("PC").unwrap().value = self.pc;
+            self.registers.get_mut("PC").unwrap().changed = true;
+            self.state = TargetExecutionState::Halted {
+                pc: self.pc,
+                reason: "Single step",
+            };
+            Ok(self.pc)
+        }
+
+        fn read_registers(&self) -> Result<HashMap<String, CoreRegister>, DebugError> {
+            Ok(self.registers.clone())
+        }
+
+        fn set_breakpoint(&mut self, address: u32) -> Result<u32, DebugError> {
+            let id = self.next_bp_id;
+            self.next_bp_id += 1;
+            self.breakpoints.insert(
+                id,
+                Breakpoint {
+                    id,
+                    address,
+                    file: None,
+                    line: None,
+                    enabled: true,
+                    hit_count: 0,
+                },
+            );
+            Ok(id)
+        }
+
+        fn clear_breakpoint(&mut self, id: u32) -> Result<(), DebugError> {
+            self.breakpoints.remove(&id);
+            Ok(())
+        }
+
+        fn read_memory(&self, _address: u32, length: usize) -> Result<Vec<u8>, DebugError> {
+            Ok(vec![0xAA; length])
+        }
+    }
 
     #[test]
     fn test_mock_debug_session_lifecycle() {
