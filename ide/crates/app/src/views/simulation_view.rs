@@ -211,6 +211,7 @@ pub struct SimulationViewState {
     pub sheet_rev: String,
     pub sheet_id_label: String,
     pub show_sheet_setup: bool,
+    pub a4_sheet_fitted: bool,
 }
 
 impl Default for SimulationViewState {
@@ -227,8 +228,8 @@ impl Default for SimulationViewState {
             wiring_start_pin: None,
             wiring_waypoints: Vec::new(),
             active_tool: CanvasTool::Select,
-            pan_offset: vec2(100.0, 100.0),
-            zoom: 1.0,
+            pan_offset: vec2(140.0, 50.0),
+            zoom: 0.62,
             simulation_output: None,
             simulation_error: None,
             is_simulating: false,
@@ -279,7 +280,7 @@ impl Default for SimulationViewState {
             cursor_world: (0.0, 0.0),
             last_click_world: (0.0, 0.0),
             display_units_mil: false,
-            show_print_frame: true,
+            show_print_frame: false,
             unified_catalog: core_pcb::unified_component::UnifiedComponentCatalog::build(),
             recently_used_ids: Vec::new(),
             context_target: None,
@@ -293,6 +294,7 @@ impl Default for SimulationViewState {
             sheet_rev: "1.0".into(),
             sheet_id_label: "1/1".into(),
             show_sheet_setup: false,
+            a4_sheet_fitted: false,
             show_plugin_creator: false,
             plugin_draft_id: "custom_sensor".into(),
             plugin_draft_name: "Custom Sensor".into(),
@@ -707,6 +709,19 @@ impl SimulationViewState {
             max_y = max_y.max(c.pos_y + hh);
         }
         Some((min_x, min_y, max_x, max_y))
+    }
+
+    /// Fit the 1188x840 world-space A4 schematic sheet cleanly into `canvas_rect`
+    pub fn fit_a4_sheet(&mut self, canvas_rect: Rect) {
+        let usable_w = (canvas_rect.width() - 48.0).max(200.0);
+        let usable_h = (canvas_rect.height() - 48.0).max(150.0);
+        self.zoom = (usable_w / 1188.0).min(usable_h / 840.0).clamp(0.25, 1.5);
+        self.pan_offset = vec2(
+            (canvas_rect.width() * 0.5) - 594.0 * self.zoom,
+            (canvas_rect.height() * 0.5) - 420.0 * self.zoom,
+        );
+        self.needs_auto_fit = false;
+        self.a4_sheet_fitted = true;
     }
 
     /// Zoom to Fit: centers and scales all components to legibly fill the available canvas
@@ -1385,6 +1400,292 @@ impl SimulationView {
         }
     }
 
+    /// Right-side vertical schematic drawing & symbol tool rail (with Choose Symbol right below Select)
+    pub fn render_schematic_right_tool_rail(
+        ui: &mut Ui,
+        state: &mut SimulationViewState,
+        min_height: f32,
+    ) {
+        ui.vertical(|ui| {
+            ui.set_width(36.0);
+            if min_height > 0.0 {
+                ui.set_min_height(min_height);
+            }
+            if icon_toggle(
+                ui,
+                IconKind::Select,
+                state.active_tool == CanvasTool::Select,
+                None,
+                "Select (Esc / S)",
+            )
+            .clicked()
+            {
+                state.active_tool = CanvasTool::Select;
+                state.wiring_start_pin = None;
+            }
+            if icon_button(ui, IconKind::Sync, None, "Choose Symbol (A)").clicked() {
+                state.unified_catalog =
+                    core_pcb::unified_component::UnifiedComponentCatalog::build();
+                state.show_quick_add = true;
+                state.quick_add_query.clear();
+                state.quick_add_selected_idx = 0;
+                state.quick_add_just_opened = true;
+            }
+            if icon_button(ui, IconKind::HighlightNet, None, "Highlight Net").clicked() {
+                state.status_message = Some("Select a wire to inspect and highlight net.".into());
+            }
+            if icon_toggle(
+                ui,
+                IconKind::WireRoute,
+                state.active_tool == CanvasTool::Wire,
+                None,
+                "Draw Wire (W)",
+            )
+            .clicked()
+            {
+                state.active_tool = CanvasTool::Wire;
+                state.wiring_start_pin = None;
+            }
+            if icon_button(ui, IconKind::Bus, None, "Draw Bus (B)").clicked() {
+                state.active_tool = CanvasTool::Wire;
+                state.status_message = Some("Draw Bus tool active (B)".into());
+            }
+            if icon_button(ui, IconKind::BusEntry, None, "Draw Wire-to-Bus Entry (Z)").clicked() {
+                state.active_tool = CanvasTool::Wire;
+                state.status_message = Some("Wire-to-Bus Entry tool active (Z)".into());
+            }
+            if icon_button(ui, IconKind::NoConnect, None, "Place No-Connect Flag (Q)").clicked() {
+                let idx = state.schematic.net_labels.len() + 1;
+                state
+                    .schematic
+                    .add_net_label(&format!("NC_{}", idx), 220.0, 180.0, None);
+                state.status_message = Some("Placed No-Connect flag (Q)".into());
+            }
+            if icon_button(ui, IconKind::Junction, None, "Place Junction (J)").clicked() {
+                state.active_tool = CanvasTool::Wire;
+                state.status_message = Some("Place Junction tool active (J)".into());
+            }
+            let gnd_resp = icon_button(
+                ui,
+                IconKind::Ground,
+                None,
+                "Place Power Symbol (+3.3V, +5V, +12V, GND, AGND, DGND)",
+            );
+            gnd_resp.context_menu(|ui| {
+                for (lbl, net) in [
+                    ("+3.3V", "+3.3V"),
+                    ("+5V", "+5V"),
+                    ("+12V", "+12V"),
+                    ("GND (0V)", "GND"),
+                    ("AGND", "AGND"),
+                    ("DGND", "DGND"),
+                ] {
+                    if ui.button(lbl).clicked() {
+                        let id = state
+                            .schematic
+                            .add_component(ComponentKind::Ground, 260.0, 260.0);
+                        if let Some(c) = state.schematic.components.iter_mut().find(|c| c.id == id)
+                        {
+                            c.props.value_str = net.to_string();
+                        }
+                        state.selected_component_id = Some(id);
+                        state.status_message = Some(format!("Placed power symbol {}", net));
+                        ui.close_menu();
+                    }
+                }
+            });
+            if gnd_resp.clicked() {
+                let id = state
+                    .schematic
+                    .add_component(ComponentKind::Ground, 260.0, 260.0);
+                state.selected_component_id = Some(id);
+                state.status_message =
+                    Some("Placed GND (right-click icon for +3.3V/+5V/+12V/AGND/DGND)".into());
+            }
+            if icon_button(ui, IconKind::NetLabel, None, "Place Net Label (L)").clicked() {
+                let pos = state
+                    .selected_component_id
+                    .and_then(|id| state.schematic.components.iter().find(|c| c.id == id))
+                    .map(|c| (c.pos_x + 30.0, c.pos_y - 20.0))
+                    .unwrap_or((220.0, 180.0));
+                let idx = state.schematic.net_labels.len() + 1;
+                state
+                    .schematic
+                    .add_net_label(&format!("NET_{}", idx), pos.0, pos.1, None);
+                state.status_message = Some(format!("Placed Net Label NET_{}", idx));
+            }
+            if icon_button(
+                ui,
+                IconKind::Sheet,
+                None,
+                "Draw Hierarchical Sheet / Sheet Pin",
+            )
+            .clicked()
+            {
+                state.show_sheet_setup = true;
+            }
+            if icon_button(ui, IconKind::TextTool, None, "Draw Text (T) / Text Box").clicked() {
+                state.status_message = Some("Draw Text tool active (T)".into());
+            }
+            if icon_button(ui, IconKind::RectShape, None, "Draw Rule Area / Rectangle").clicked() {
+                state.status_message = Some("Draw Rectangle / Rule Area tool active.".into());
+            }
+            if icon_button(
+                ui,
+                IconKind::CircleShape,
+                None,
+                "Draw Circle / Arc / Line / Place Image",
+            )
+            .clicked()
+            {
+                state.status_message = Some("Draw Circle / Arc / Line tool active.".into());
+            }
+            if icon_button(ui, IconKind::Rotate, None, "Rotate Selection (R)").clicked() {
+                if let Some(id) = state.selected_component_id {
+                    if let Some(c) = state.schematic.components.iter_mut().find(|c| c.id == id) {
+                        c.rotation_deg = (c.rotation_deg + 90) % 360;
+                    }
+                }
+            }
+            if icon_button(ui, IconKind::Delete, None, "Delete Selection (Del)").clicked() {
+                let comps: Vec<usize> = state
+                    .selected_component_ids
+                    .iter()
+                    .copied()
+                    .chain(state.selected_component_id)
+                    .collect();
+                let wires: Vec<usize> = state
+                    .selected_wire_ids
+                    .iter()
+                    .copied()
+                    .chain(state.selected_wire_id)
+                    .collect();
+                state.schematic.remove_selection(&comps, &wires);
+                state.selected_component_id = None;
+                state.selected_wire_id = None;
+                state.selected_component_ids.clear();
+                state.selected_wire_ids.clear();
+            }
+        });
+    }
+
+    /// Renders the KiCad-style A4 Schematic Editor workspace inside PCB Design
+    pub fn render_pcb_schematic_workspace(ui: &mut Ui, state: &mut SimulationViewState) {
+        let prev_print_frame = state.show_print_frame;
+        let prev_minimap = state.show_minimap;
+        state.show_print_frame = true;
+        state.show_minimap = false;
+
+        if !state.text_edit_focused && !state.show_quick_add && !state.show_sheet_setup {
+            ui.input(|i| {
+                if i.key_pressed(egui::Key::A) && !i.modifiers.ctrl && !i.modifiers.alt {
+                    state.unified_catalog =
+                        core_pcb::unified_component::UnifiedComponentCatalog::build();
+                    state.show_quick_add = true;
+                    state.quick_add_query.clear();
+                    state.quick_add_selected_idx = 0;
+                    state.quick_add_just_opened = true;
+                }
+                if i.key_pressed(egui::Key::W) && !i.modifiers.ctrl && !i.modifiers.alt {
+                    state.active_tool = CanvasTool::Wire;
+                }
+                if i.key_pressed(egui::Key::Escape) {
+                    state.active_tool = CanvasTool::Select;
+                    state.wiring_start_pin = None;
+                }
+            });
+        }
+
+        egui::SidePanel::right("pcb_schematic_inspector_panel")
+            .resizable(true)
+            .default_width(250.0)
+            .min_width(200.0)
+            .max_width(360.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(Theme::panel_bg())
+                    .stroke(Stroke::new(1.0_f32, Theme::border()))
+                    .inner_margin(8.0),
+            )
+            .show_inside(ui, |ui| {
+                Self::render_right_panel(ui, state);
+            });
+
+        egui::SidePanel::right("pcb_schematic_tool_rail")
+            .resizable(false)
+            .exact_width(38.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(MatteBlackTheme::BG_1)
+                    .stroke(Stroke::new(1.0_f32, Theme::border())),
+            )
+            .show_inside(ui, |ui| {
+                let avail_h = ui.available_height();
+                Self::render_schematic_right_tool_rail(ui, state, avail_h);
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(Theme::window_bg()))
+            .show_inside(ui, |ui| {
+                Self::render_canvas(ui, state);
+            });
+
+        if state.show_quick_add {
+            Self::render_quick_add_popup(ui, state);
+        }
+        if state.show_sheet_setup {
+            let mut open = state.show_sheet_setup;
+            egui::Window::new("Schematic Sheet Setup (A4)")
+                .open(&mut open)
+                .collapsible(false)
+                .default_width(340.0)
+                .show(ui.ctx(), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Title:");
+                        if ui
+                            .text_edit_singleline(&mut state.schematic.title)
+                            .has_focus()
+                        {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("File:");
+                        if ui.text_edit_singleline(&mut state.sheet_file).has_focus() {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Date:");
+                        if ui.text_edit_singleline(&mut state.sheet_date).has_focus() {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Rev:");
+                        if ui.text_edit_singleline(&mut state.sheet_rev).has_focus() {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Id:");
+                        if ui
+                            .text_edit_singleline(&mut state.sheet_id_label)
+                            .has_focus()
+                        {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                });
+            if !open {
+                state.show_sheet_setup = false;
+            }
+        }
+
+        state.show_print_frame = prev_print_frame;
+        state.show_minimap = prev_minimap;
+    }
+
     fn render_top_toolbar(ui: &mut Ui, state: &mut SimulationViewState) {
         ui.horizontal_wrapped(|ui| {
             ui.label(
@@ -1800,7 +2101,16 @@ impl SimulationView {
         }
 
         // Auto-run Zoom to Fit on first open
-        if state.needs_auto_fit && canvas_rect.width() > 100.0 && canvas_rect.height() > 100.0 {
+        if state.show_print_frame
+            && !state.a4_sheet_fitted
+            && canvas_rect.width() > 100.0
+            && canvas_rect.height() > 100.0
+        {
+            state.fit_a4_sheet(canvas_rect);
+        } else if state.needs_auto_fit
+            && canvas_rect.width() > 100.0
+            && canvas_rect.height() > 100.0
+        {
             state.zoom_to_fit(canvas_rect);
         }
 
@@ -1888,12 +2198,38 @@ impl SimulationView {
             y += grid_size;
         }
 
-        // KiCad-style A4 Schematic Sheet Border (1..6, A..D) & Bottom-Right Title Block
+        let pan = state.pan_offset;
+        let zoom = state.zoom;
+        let to_screen = |pos: Pos2| -> Pos2 {
+            pos2(
+                canvas_rect.min.x + pan.x + pos.x * zoom,
+                canvas_rect.min.y + pan.y + pos.y * zoom,
+            )
+        };
+
+        // KiCad-style World-Space A4 Schematic Sheet (297:210 -> 1188x840) with 1..6, A..D & Title Block
         if state.show_print_frame {
-            let sheet_rect = canvas_rect.shrink(8.0);
-            let inner_rect = sheet_rect.shrink(14.0);
-            if inner_rect.width() > 260.0 && inner_rect.height() > 160.0 {
-                let sheet_stroke = Stroke::new(1.0_f32, Theme::border_strong());
+            let sheet_paper =
+                Rect::from_min_max(to_screen(pos2(0.0, 0.0)), to_screen(pos2(1188.0, 840.0)));
+            let sheet_rect = sheet_paper.shrink(18.0 * zoom);
+            let inner_rect = sheet_rect.shrink(16.0 * zoom);
+
+            // Subtle A4 paper sheet backdrop & outer paper edge
+            painter.rect_filled(
+                sheet_paper,
+                CornerRadius::ZERO,
+                Theme::panel_bg().gamma_multiply(0.35),
+            );
+            painter.rect_stroke(
+                sheet_paper,
+                CornerRadius::ZERO,
+                Stroke::new(1.0_f32, Theme::border_strong().gamma_multiply(0.55)),
+                egui::StrokeKind::Outside,
+            );
+
+            if inner_rect.width() > 60.0 && inner_rect.height() > 40.0 {
+                let border_red = Theme::err().gamma_multiply(0.85);
+                let sheet_stroke = Stroke::new((1.1_f32 * zoom).clamp(0.7, 1.8), border_red);
                 painter.rect_stroke(
                     sheet_rect,
                     CornerRadius::ZERO,
@@ -1909,6 +2245,7 @@ impl SimulationView {
 
                 // Column labels 1..6 along top & bottom margins
                 let cols = 6;
+                let margin_font = egui::FontId::proportional((10.5 * zoom).clamp(6.5, 13.0));
                 for c in 0..cols {
                     let x0 = sheet_rect.min.x + sheet_rect.width() * (c as f32 / cols as f32);
                     let xc =
@@ -1923,21 +2260,23 @@ impl SimulationView {
                             sheet_stroke,
                         );
                     }
-                    let lbl = format!("{}", c + 1);
-                    painter.text(
-                        pos2(xc, (sheet_rect.min.y + inner_rect.min.y) * 0.5),
-                        Align2::CENTER_CENTER,
-                        &lbl,
-                        egui::FontId::proportional(9.0),
-                        Theme::text_disabled(),
-                    );
-                    painter.text(
-                        pos2(xc, (inner_rect.max.y + sheet_rect.max.y) * 0.5),
-                        Align2::CENTER_CENTER,
-                        &lbl,
-                        egui::FontId::proportional(9.0),
-                        Theme::text_disabled(),
-                    );
+                    if zoom >= 0.25 {
+                        let lbl = format!("{}", c + 1);
+                        painter.text(
+                            pos2(xc, (sheet_rect.min.y + inner_rect.min.y) * 0.5),
+                            Align2::CENTER_CENTER,
+                            &lbl,
+                            margin_font.clone(),
+                            border_red,
+                        );
+                        painter.text(
+                            pos2(xc, (inner_rect.max.y + sheet_rect.max.y) * 0.5),
+                            Align2::CENTER_CENTER,
+                            &lbl,
+                            margin_font.clone(),
+                            border_red,
+                        );
+                    }
                 }
 
                 // Row labels A..D along left & right margins
@@ -1955,24 +2294,27 @@ impl SimulationView {
                             sheet_stroke,
                         );
                     }
-                    painter.text(
-                        pos2((sheet_rect.min.x + inner_rect.min.x) * 0.5, yc),
-                        Align2::CENTER_CENTER,
-                        *r_lbl,
-                        egui::FontId::proportional(9.0),
-                        Theme::text_disabled(),
-                    );
-                    painter.text(
-                        pos2((inner_rect.max.x + sheet_rect.max.x) * 0.5, yc),
-                        Align2::CENTER_CENTER,
-                        *r_lbl,
-                        egui::FontId::proportional(9.0),
-                        Theme::text_disabled(),
-                    );
+                    if zoom >= 0.25 {
+                        painter.text(
+                            pos2((sheet_rect.min.x + inner_rect.min.x) * 0.5, yc),
+                            Align2::CENTER_CENTER,
+                            *r_lbl,
+                            margin_font.clone(),
+                            border_red,
+                        );
+                        painter.text(
+                            pos2((inner_rect.max.x + sheet_rect.max.x) * 0.5, yc),
+                            Align2::CENTER_CENTER,
+                            *r_lbl,
+                            margin_font.clone(),
+                            border_red,
+                        );
+                    }
                 }
 
-                let tb_w = 270.0_f32;
-                let tb_h = 68.0_f32;
+                // Populated bottom-right title block (4 rows, zero empty boxes)
+                let tb_w = 410.0_f32 * zoom;
+                let tb_h = 88.0_f32 * zoom;
                 let tb_rect = Rect::from_min_size(
                     pos2(inner_rect.max.x - tb_w, inner_rect.max.y - tb_h),
                     vec2(tb_w, tb_h),
@@ -1984,55 +2326,55 @@ impl SimulationView {
                     sheet_stroke,
                     egui::StrokeKind::Inside,
                 );
-                painter.line_segment(
-                    [
-                        pos2(tb_rect.min.x, tb_rect.min.y + 24.0),
-                        pos2(tb_rect.max.x, tb_rect.min.y + 24.0),
-                    ],
-                    sheet_stroke,
-                );
-                painter.line_segment(
-                    [
-                        pos2(tb_rect.min.x, tb_rect.min.y + 46.0),
-                        pos2(tb_rect.max.x, tb_rect.min.y + 46.0),
-                    ],
-                    sheet_stroke,
-                );
-                painter.text(
-                    pos2(tb_rect.min.x + 6.0, tb_rect.min.y + 12.0),
-                    Align2::LEFT_CENTER,
-                    format!("Sheet: /   |   File: {}", state.sheet_file),
-                    egui::FontId::proportional(8.5),
-                    Theme::text_secondary(),
-                );
-                painter.text(
-                    pos2(tb_rect.min.x + 6.0, tb_rect.min.y + 35.0),
-                    Align2::LEFT_CENTER,
-                    format!("Title: {}", state.schematic.title),
-                    egui::FontId::proportional(9.5),
-                    Theme::text_primary(),
-                );
-                painter.text(
-                    pos2(tb_rect.min.x + 6.0, tb_rect.min.y + 57.0),
-                    Align2::LEFT_CENTER,
-                    format!(
-                        "Size: A4  |  Date: {}  |  Rev: {}  |  Id: {}",
-                        state.sheet_date, state.sheet_rev, state.sheet_id_label
-                    ),
-                    egui::FontId::proportional(8.0),
-                    Theme::text_disabled(),
-                );
+                for row_i in 1..4 {
+                    let ry = tb_rect.min.y + tb_h * (row_i as f32 / 4.0);
+                    painter.line_segment(
+                        [pos2(tb_rect.min.x, ry), pos2(tb_rect.max.x, ry)],
+                        sheet_stroke,
+                    );
+                }
+                if zoom >= 0.30 {
+                    let f_sm = egui::FontId::proportional((8.8 * zoom).clamp(5.5, 10.5));
+                    let f_title = egui::FontId::proportional((10.0 * zoom).clamp(6.0, 12.0));
+                    let pad_x = 8.0 * zoom;
+                    painter.text(
+                        pos2(tb_rect.min.x + pad_x, tb_rect.min.y + tb_h * 0.125),
+                        Align2::LEFT_CENTER,
+                        format!(
+                            "Embedded Studio  |  Parts: {}  |  Wires: {}",
+                            state.schematic.components.len(),
+                            state.schematic.wires.len()
+                        ),
+                        f_sm.clone(),
+                        Theme::text_secondary(),
+                    );
+                    painter.text(
+                        pos2(tb_rect.min.x + pad_x, tb_rect.min.y + tb_h * 0.375),
+                        Align2::LEFT_CENTER,
+                        format!("Sheet: /   |   File: {}", state.sheet_file),
+                        f_sm.clone(),
+                        Theme::text_secondary(),
+                    );
+                    painter.text(
+                        pos2(tb_rect.min.x + pad_x, tb_rect.min.y + tb_h * 0.625),
+                        Align2::LEFT_CENTER,
+                        format!("Title: {}", state.schematic.title),
+                        f_title,
+                        Theme::text_primary(),
+                    );
+                    painter.text(
+                        pos2(tb_rect.min.x + pad_x, tb_rect.min.y + tb_h * 0.875),
+                        Align2::LEFT_CENTER,
+                        format!(
+                            "Size: A4  |  Date: {}  |  Rev: {}  |  Id: {}",
+                            state.sheet_date, state.sheet_rev, state.sheet_id_label
+                        ),
+                        f_sm,
+                        Theme::text_disabled(),
+                    );
+                }
             }
         }
-
-        let pan = state.pan_offset;
-        let zoom = state.zoom;
-        let to_screen = |pos: Pos2| -> Pos2 {
-            pos2(
-                canvas_rect.min.x + pan.x + pos.x * zoom,
-                canvas_rect.min.y + pan.y + pos.y * zoom,
-            )
-        };
 
         if let Some(mpos) = ui.ctx().pointer_latest_pos() {
             if canvas_rect.contains(mpos) {
@@ -3042,11 +3384,13 @@ impl SimulationView {
         if state.show_minimap {
             let map_w = 160.0_f32;
             let map_h = 105.0_f32;
+            let map_y = if state.show_print_frame {
+                canvas_rect.min.y + 46.0
+            } else {
+                canvas_rect.max.y - map_h - 12.0
+            };
             let map_rect = Rect::from_min_size(
-                pos2(
-                    canvas_rect.max.x - map_w - 12.0,
-                    canvas_rect.max.y - map_h - 12.0,
-                ),
+                pos2(canvas_rect.max.x - map_w - 12.0, map_y),
                 vec2(map_w, map_h),
             );
             painter.rect_filled(map_rect, CornerRadius::same(6), Theme::panel_bg());

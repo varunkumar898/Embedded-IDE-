@@ -4751,12 +4751,11 @@ impl eframe::App for EmbeddedIdeApp {
                         .stroke(Stroke::new(1.0_f32, Theme::border())),
                 )
                 .show(ctx, |ui| {
-                    let schematic = Some(&self.simulation_view_state.schematic);
                     let mcu_cfg = self.simulation_view_state.find_mcu_config();
                     crate::views::pcb_view::PcbView::render_toolbar(
                         ui,
                         &mut self.pcb_view_state,
-                        schematic,
+                        &mut self.simulation_view_state,
                         mcu_cfg.as_ref(),
                     );
                 });
@@ -5020,12 +5019,11 @@ impl eframe::App for EmbeddedIdeApp {
                     self.dock_states.insert(self.active_perspective, dock_state);
                 }
                 core_project::WorkspaceMode::PcbDesign => {
-                    let schematic = Some(&self.simulation_view_state.schematic);
                     let mcu_cfg = self.simulation_view_state.find_mcu_config();
                     crate::views::pcb_view::PcbView::render(
                         ui,
                         &mut self.pcb_view_state,
-                        schematic,
+                        &mut self.simulation_view_state,
                         mcu_cfg.as_ref(),
                     );
                 }

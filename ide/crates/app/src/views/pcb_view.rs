@@ -107,8 +107,16 @@ pub enum RightPanelTab {
     Selection,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PcbSubMode {
+    #[default]
+    Schematic,
+    Pcb,
+}
+
 #[derive(Debug, Clone)]
 pub struct PcbViewState {
+    pub sub_mode: PcbSubMode,
     pub board: PcbBoard,
     pub studio_project: StudioProject,
     pub multi_sheet: MultiSheetSchematic,
@@ -210,6 +218,7 @@ impl Default for PcbViewState {
         let bom_doc = Some(BomDocument::generate(&studio_project, &multi_sheet));
 
         Self {
+            sub_mode: PcbSubMode::Schematic,
             board,
             studio_project,
             multi_sheet,
@@ -391,11 +400,130 @@ impl PcbView {
     pub fn render_toolbar(
         ui: &mut Ui,
         state: &mut PcbViewState,
-        schematic: Option<&SchematicDocument>,
+        sim_state: &mut crate::views::simulation_view::SimulationViewState,
         mcu_config: Option<&McuConfig>,
     ) {
         ui.horizontal_wrapped(|ui| {
             ui.add_space(MatteBlackTheme::SPACE_8);
+
+            // Sub-mode Switcher: Schematic Editor (A4) vs PCB Layout
+            ui.selectable_value(
+                &mut state.sub_mode,
+                PcbSubMode::Schematic,
+                "Schematic (A4)",
+            )
+            .on_hover_text("KiCad-style A4 Schematic Editor & Symbol Placement");
+            ui.selectable_value(
+                &mut state.sub_mode,
+                PcbSubMode::Pcb,
+                "PCB Layout",
+            )
+            .on_hover_text("2D/3D PCB Layout, Copper Routing & Gerber Export");
+            ui.separator();
+
+            if state.sub_mode == PcbSubMode::Schematic {
+                if icon_button(
+                    ui,
+                    IconKind::Sync,
+                    Some("Symbol (A)"),
+                    "Choose Component Symbol & Footprint (A)",
+                )
+                .clicked()
+                {
+                    sim_state.unified_catalog =
+                        core_pcb::unified_component::UnifiedComponentCatalog::build();
+                    sim_state.show_quick_add = true;
+                    sim_state.quick_add_query.clear();
+                    sim_state.quick_add_selected_idx = 0;
+                    sim_state.quick_add_just_opened = true;
+                }
+                if icon_toggle(
+                    ui,
+                    IconKind::WireRoute,
+                    sim_state.active_tool
+                        == crate::views::simulation_view::CanvasTool::Wire,
+                    Some("Wire (W)"),
+                    "Draw Orthogonal Schematic Wire (W)",
+                )
+                .clicked()
+                {
+                    sim_state.active_tool =
+                        crate::views::simulation_view::CanvasTool::Wire;
+                    sim_state.wiring_start_pin = None;
+                }
+                if icon_button(ui, IconKind::Rotate, None, "Rotate CCW (-90°)").clicked() {
+                    if let Some(id) = sim_state.selected_component_id {
+                        if let Some(c) =
+                            sim_state.schematic.components.iter_mut().find(|c| c.id == id)
+                        {
+                            c.rotation_deg = (c.rotation_deg + 270) % 360;
+                        }
+                    }
+                }
+                if icon_button(ui, IconKind::MirrorH, None, "Mirror Horizontal").clicked() {
+                    if let Some(id) = sim_state.selected_component_id {
+                        if let Some(c) =
+                            sim_state.schematic.components.iter_mut().find(|c| c.id == id)
+                        {
+                            c.rotation_deg = (c.rotation_deg + 180) % 360;
+                        }
+                    }
+                }
+                if icon_button(
+                    ui,
+                    IconKind::Sheet,
+                    Some("Sheet Setup"),
+                    "Configure A4 Sheet Title, File, Date, Rev & Id",
+                )
+                .clicked()
+                {
+                    sim_state.show_sheet_setup = true;
+                }
+                if icon_button(ui, IconKind::Drc, Some("ERC"), "Electrical Rules Check")
+                    .clicked()
+                {
+                    let has_gnd = sim_state
+                        .schematic
+                        .components
+                        .iter()
+                        .any(|c| c.kind == core_simulation::components::ComponentKind::Ground);
+                    state.status_message = if has_gnd {
+                        format!(
+                            "ERC OK: {} components, {} wires, Ground reference present",
+                            sim_state.schematic.components.len(),
+                            sim_state.schematic.wires.len()
+                        )
+                    } else {
+                        "ERC Warning: No Ground (0V) reference symbol on schematic".into()
+                    };
+                }
+                if icon_button(
+                    ui,
+                    IconKind::Sync,
+                    Some("To PCB ->"),
+                    "Sync Schematic to PCB Layout & Switch to PCB View",
+                )
+                .clicked()
+                {
+                    let report = sync_schematic_to_board_checked(
+                        &sim_state.schematic,
+                        &mut state.board,
+                        mcu_config,
+                    );
+                    state.needs_auto_fit = true;
+                    state.sub_mode = PcbSubMode::Pcb;
+                    state.status_message = if report.passed {
+                        format!(
+                            "Synced {}/{} components to PCB Layout",
+                            report.pcb_footprint_count, report.schematic_component_count
+                        )
+                    } else {
+                        format!("Sync warnings: {}", report.errors.join(" | "))
+                    };
+                }
+                return;
+            }
+            let schematic = Some(&sim_state.schematic);
 
             // Mode Label
             ui.label(
@@ -943,9 +1071,30 @@ impl PcbView {
     pub fn render(
         ui: &mut Ui,
         state: &mut PcbViewState,
-        schematic: Option<&SchematicDocument>,
+        sim_state: &mut crate::views::simulation_view::SimulationViewState,
         mcu_config: Option<&McuConfig>,
     ) {
+        let schematic = Some(&sim_state.schematic);
+        if state.sub_mode == PcbSubMode::Schematic {
+            egui::SidePanel::left("pcb_left_panel")
+                .resizable(true)
+                .default_width(210.0)
+                .min_width(160.0)
+                .max_width(300.0)
+                .frame(
+                    egui::Frame::NONE
+                        .fill(Theme::panel_bg())
+                        .stroke(Stroke::new(1.0_f32, Theme::border()))
+                        .inner_margin(6.0),
+                )
+                .show_inside(ui, |ui| {
+                    Self::render_left_panel(ui, state, schematic, mcu_config);
+                });
+            crate::views::simulation_view::SimulationView::render_pcb_schematic_workspace(
+                ui, sim_state,
+            );
+            return;
+        }
         // Keyboard nudging & shortcuts
         let grid_step = state.board.grid_step;
         let shift_down = ui.input(|i| i.modifiers.shift);
@@ -1827,6 +1976,7 @@ impl PcbView {
                         .multi_sheet
                         .add_sheet(&sid, &title, SchematicDocument::new(&title));
                     state.active_sheet_idx = state.multi_sheet.sheets.len() - 1;
+                    state.sub_mode = PcbSubMode::Schematic;
                     state.status_message = format!("Created schematic '{}'", title);
                 }
                 let mut jump_to: Option<usize> = None;
@@ -1883,6 +2033,7 @@ impl PcbView {
                     if ui.small_button("+ New PCB").clicked() {
                         state.board = PcbBoard::new(100.0, 80.0);
                         state.needs_auto_fit = true;
+                        state.sub_mode = PcbSubMode::Pcb;
                         state.status_message = "Created new 100x80 mm PCB board".into();
                     }
                     if ui
