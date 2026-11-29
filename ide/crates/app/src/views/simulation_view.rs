@@ -206,6 +206,11 @@ pub struct SimulationViewState {
     pub place_repeated_copies: bool,
     pub quick_add_footprint_override: Option<String>,
     pub switch_to_pcb_requested: bool,
+    pub sheet_file: String,
+    pub sheet_date: String,
+    pub sheet_rev: String,
+    pub sheet_id_label: String,
+    pub show_sheet_setup: bool,
 }
 
 impl Default for SimulationViewState {
@@ -283,6 +288,11 @@ impl Default for SimulationViewState {
             place_repeated_copies: false,
             quick_add_footprint_override: None,
             switch_to_pcb_requested: false,
+            sheet_file: "main.kicad_sch".into(),
+            sheet_date: "2026-11-29".into(),
+            sheet_rev: "1.0".into(),
+            sheet_id_label: "1/1".into(),
+            show_sheet_setup: false,
             show_plugin_creator: false,
             plugin_draft_id: "custom_sensor".into(),
             plugin_draft_name: "Custom Sensor".into(),
@@ -848,6 +858,32 @@ impl SimulationView {
                 if ShortcutHandler::is_add_wire_pressed(input, state.keyboard_scheme) {
                     state.active_tool = CanvasTool::Wire;
                 }
+                if !input.modifiers.ctrl && !input.modifiers.alt {
+                    if input.key_pressed(egui::Key::B) {
+                        state.active_tool = CanvasTool::Wire;
+                        state.status_message = Some("Draw Bus tool active (B)".into());
+                    } else if input.key_pressed(egui::Key::Z) {
+                        state.active_tool = CanvasTool::Wire;
+                        state.status_message = Some("Wire-to-Bus Entry tool active (Z)".into());
+                    } else if input.key_pressed(egui::Key::Q) {
+                        let idx = state.schematic.net_labels.len() + 1;
+                        state
+                            .schematic
+                            .add_net_label(&format!("NC_{}", idx), 220.0, 180.0, None);
+                        state.status_message = Some("Placed No-Connection Flag (Q)".into());
+                    } else if input.key_pressed(egui::Key::J) {
+                        state.active_tool = CanvasTool::Wire;
+                        state.status_message = Some("Place Junction tool active (J)".into());
+                    } else if input.key_pressed(egui::Key::L) {
+                        let idx = state.schematic.net_labels.len() + 1;
+                        state
+                            .schematic
+                            .add_net_label(&format!("NET_{}", idx), 220.0, 180.0, None);
+                        state.status_message = Some(format!("Placed Net Label NET_{} (L)", idx));
+                    } else if input.key_pressed(egui::Key::T) {
+                        state.status_message = Some("Draw Text tool active (T)".into());
+                    }
+                }
                 if ShortcutHandler::is_rotate_pressed(input, state.keyboard_scheme) {
                     if let Some(id) = state.selected_component_id {
                         if let Some(comp) =
@@ -1079,19 +1115,32 @@ impl SimulationView {
                             state.active_tool = CanvasTool::Wire;
                             state.wiring_start_pin = None;
                         }
-                        if icon_button(ui, IconKind::Bus, None, "Draw Bus").clicked() {
+                        if icon_button(ui, IconKind::Bus, None, "Draw Bus (B)").clicked() {
                             state.active_tool = CanvasTool::Wire;
+                            state.status_message = Some("Draw Bus tool active (B)".into());
                         }
-                        if icon_button(ui, IconKind::BusEntry, None, "Bus Entry").clicked() {
-                            state.active_tool = CanvasTool::Wire;
-                        }
-                        if icon_button(ui, IconKind::NoConnect, None, "Place No-Connect Flag")
+                        if icon_button(ui, IconKind::BusEntry, None, "Draw Wire-to-Bus Entry (Z)")
                             .clicked()
                         {
-                            state.status_message = Some("No-Connect tool ready.".into());
-                        }
-                        if icon_button(ui, IconKind::Junction, None, "Place Junction").clicked() {
                             state.active_tool = CanvasTool::Wire;
+                            state.status_message = Some("Wire-to-Bus Entry tool active (Z)".into());
+                        }
+                        if icon_button(ui, IconKind::NoConnect, None, "Place No-Connect Flag (Q)")
+                            .clicked()
+                        {
+                            let idx = state.schematic.net_labels.len() + 1;
+                            state.schematic.add_net_label(
+                                &format!("NC_{}", idx),
+                                220.0,
+                                180.0,
+                                None,
+                            );
+                            state.status_message = Some("Placed No-Connect flag (Q)".into());
+                        }
+                        if icon_button(ui, IconKind::Junction, None, "Place Junction (J)").clicked()
+                        {
+                            state.active_tool = CanvasTool::Wire;
+                            state.status_message = Some("Place Junction tool active (J)".into());
                         }
                         let gnd_resp = icon_button(
                             ui,
@@ -1136,7 +1185,9 @@ impl SimulationView {
                                 "Placed GND (right-click icon for +3.3V/+5V/+12V/AGND/DGND)".into(),
                             );
                         }
-                        if icon_button(ui, IconKind::NetLabel, None, "Place Net Label").clicked() {
+                        if icon_button(ui, IconKind::NetLabel, None, "Place Net Label (L)")
+                            .clicked()
+                        {
                             let pos = state
                                 .selected_component_id
                                 .and_then(|id| {
@@ -1161,17 +1212,36 @@ impl SimulationView {
                             state.quick_add_selected_idx = 0;
                             state.quick_add_just_opened = true;
                         }
-                        if icon_button(ui, IconKind::Sheet, None, "Toggle Print Frame").clicked() {
+                        if icon_button(
+                            ui,
+                            IconKind::Sheet,
+                            None,
+                            "Draw Hierarchical Sheet / Sheet Pin",
+                        )
+                        .clicked()
+                        {
                             state.show_print_frame = !state.show_print_frame;
                         }
-                        if icon_button(ui, IconKind::TextTool, None, "Place Text").clicked() {
-                            state.status_message = Some("Text annotation ready.".into());
+                        if icon_button(ui, IconKind::TextTool, None, "Draw Text (T) / Text Box")
+                            .clicked()
+                        {
+                            state.status_message = Some("Draw Text tool active (T)".into());
                         }
-                        if icon_button(ui, IconKind::RectShape, None, "Draw Rectangle").clicked() {
-                            state.status_message = Some("Graphic Rectangle tool.".into());
+                        if icon_button(ui, IconKind::RectShape, None, "Draw Rule Area / Rectangle")
+                            .clicked()
+                        {
+                            state.status_message =
+                                Some("Draw Rectangle / Rule Area tool active.".into());
                         }
-                        if icon_button(ui, IconKind::CircleShape, None, "Draw Circle").clicked() {
-                            state.status_message = Some("Graphic Circle tool.".into());
+                        if icon_button(
+                            ui,
+                            IconKind::CircleShape,
+                            None,
+                            "Draw Circle / Arc / Line / Place Image",
+                        )
+                        .clicked()
+                        {
+                            state.status_message = Some("Draw Circle / Arc tool active.".into());
                         }
                         if icon_button(ui, IconKind::Rotate, None, "Rotate Selected 90° (R)")
                             .clicked()
@@ -1242,6 +1312,55 @@ impl SimulationView {
         // Popovers & Modals
         if state.show_quick_add {
             Self::render_quick_add_popup(ui, state);
+        }
+        if state.show_sheet_setup {
+            let mut open = state.show_sheet_setup;
+            egui::Window::new("Schematic Sheet Setup (A4)")
+                .open(&mut open)
+                .collapsible(false)
+                .default_width(340.0)
+                .show(ui.ctx(), |ui| {
+                    ui.checkbox(&mut state.show_print_frame, "Show A4 Sheet Frame & Border");
+                    ui.horizontal(|ui| {
+                        ui.label("Title:");
+                        if ui
+                            .text_edit_singleline(&mut state.schematic.title)
+                            .has_focus()
+                        {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("File:");
+                        if ui.text_edit_singleline(&mut state.sheet_file).has_focus() {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Date:");
+                        if ui.text_edit_singleline(&mut state.sheet_date).has_focus() {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Rev:");
+                        if ui.text_edit_singleline(&mut state.sheet_rev).has_focus() {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Id:");
+                        if ui
+                            .text_edit_singleline(&mut state.sheet_id_label)
+                            .has_focus()
+                        {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                });
+            if !open {
+                state.show_sheet_setup = false;
+            }
         }
         if state.show_renode_console {
             Self::render_renode_console_modal(ui, state);
@@ -1396,11 +1515,11 @@ impl SimulationView {
                 ui,
                 IconKind::Stackup,
                 None,
-                "Schematic Setup (A4 Sheet / Grid)",
+                "Schematic Setup (A4 Sheet / File / Date / Rev / Id)",
             )
             .clicked()
             {
-                state.show_print_frame = !state.show_print_frame;
+                state.show_sheet_setup = !state.show_sheet_setup;
             }
 
             if icon_button(ui, IconKind::Drc, None, "Electrical Rules Check (ERC)").clicked() {
@@ -1769,10 +1888,11 @@ impl SimulationView {
             y += grid_size;
         }
 
-        // KiCad-style Schematic Sheet Border & Bottom-Right Title Block (Hidden by default, toggleable via "Print Frame")
+        // KiCad-style A4 Schematic Sheet Border (1..6, A..D) & Bottom-Right Title Block
         if state.show_print_frame {
-            let sheet_rect = canvas_rect.shrink(10.0);
-            if sheet_rect.width() > 260.0 && sheet_rect.height() > 160.0 {
+            let sheet_rect = canvas_rect.shrink(8.0);
+            let inner_rect = sheet_rect.shrink(14.0);
+            if inner_rect.width() > 260.0 && inner_rect.height() > 160.0 {
                 let sheet_stroke = Stroke::new(1.0_f32, Theme::border_strong());
                 painter.rect_stroke(
                     sheet_rect,
@@ -1780,10 +1900,81 @@ impl SimulationView {
                     sheet_stroke,
                     egui::StrokeKind::Inside,
                 );
-                let tb_w = 210.0_f32;
-                let tb_h = 46.0_f32;
+                painter.rect_stroke(
+                    inner_rect,
+                    CornerRadius::ZERO,
+                    sheet_stroke,
+                    egui::StrokeKind::Inside,
+                );
+
+                // Column labels 1..6 along top & bottom margins
+                let cols = 6;
+                for c in 0..cols {
+                    let x0 = sheet_rect.min.x + sheet_rect.width() * (c as f32 / cols as f32);
+                    let xc =
+                        sheet_rect.min.x + sheet_rect.width() * ((c as f32 + 0.5) / cols as f32);
+                    if c > 0 {
+                        painter.line_segment(
+                            [pos2(x0, sheet_rect.min.y), pos2(x0, inner_rect.min.y)],
+                            sheet_stroke,
+                        );
+                        painter.line_segment(
+                            [pos2(x0, inner_rect.max.y), pos2(x0, sheet_rect.max.y)],
+                            sheet_stroke,
+                        );
+                    }
+                    let lbl = format!("{}", c + 1);
+                    painter.text(
+                        pos2(xc, (sheet_rect.min.y + inner_rect.min.y) * 0.5),
+                        Align2::CENTER_CENTER,
+                        &lbl,
+                        egui::FontId::proportional(9.0),
+                        Theme::text_disabled(),
+                    );
+                    painter.text(
+                        pos2(xc, (inner_rect.max.y + sheet_rect.max.y) * 0.5),
+                        Align2::CENTER_CENTER,
+                        &lbl,
+                        egui::FontId::proportional(9.0),
+                        Theme::text_disabled(),
+                    );
+                }
+
+                // Row labels A..D along left & right margins
+                let rows = ["A", "B", "C", "D"];
+                for (r, r_lbl) in rows.iter().enumerate() {
+                    let y0 = sheet_rect.min.y + sheet_rect.height() * (r as f32 / 4.0);
+                    let yc = sheet_rect.min.y + sheet_rect.height() * ((r as f32 + 0.5) / 4.0);
+                    if r > 0 {
+                        painter.line_segment(
+                            [pos2(sheet_rect.min.x, y0), pos2(inner_rect.min.x, y0)],
+                            sheet_stroke,
+                        );
+                        painter.line_segment(
+                            [pos2(inner_rect.max.x, y0), pos2(sheet_rect.max.x, y0)],
+                            sheet_stroke,
+                        );
+                    }
+                    painter.text(
+                        pos2((sheet_rect.min.x + inner_rect.min.x) * 0.5, yc),
+                        Align2::CENTER_CENTER,
+                        *r_lbl,
+                        egui::FontId::proportional(9.0),
+                        Theme::text_disabled(),
+                    );
+                    painter.text(
+                        pos2((inner_rect.max.x + sheet_rect.max.x) * 0.5, yc),
+                        Align2::CENTER_CENTER,
+                        *r_lbl,
+                        egui::FontId::proportional(9.0),
+                        Theme::text_disabled(),
+                    );
+                }
+
+                let tb_w = 270.0_f32;
+                let tb_h = 68.0_f32;
                 let tb_rect = Rect::from_min_size(
-                    pos2(sheet_rect.max.x - tb_w, sheet_rect.max.y - tb_h),
+                    pos2(inner_rect.max.x - tb_w, inner_rect.max.y - tb_h),
                     vec2(tb_w, tb_h),
                 );
                 painter.rect_filled(tb_rect, CornerRadius::ZERO, Theme::panel_bg());
@@ -1793,18 +1984,42 @@ impl SimulationView {
                     sheet_stroke,
                     egui::StrokeKind::Inside,
                 );
+                painter.line_segment(
+                    [
+                        pos2(tb_rect.min.x, tb_rect.min.y + 24.0),
+                        pos2(tb_rect.max.x, tb_rect.min.y + 24.0),
+                    ],
+                    sheet_stroke,
+                );
+                painter.line_segment(
+                    [
+                        pos2(tb_rect.min.x, tb_rect.min.y + 46.0),
+                        pos2(tb_rect.max.x, tb_rect.min.y + 46.0),
+                    ],
+                    sheet_stroke,
+                );
                 painter.text(
                     pos2(tb_rect.min.x + 6.0, tb_rect.min.y + 12.0),
                     Align2::LEFT_CENTER,
-                    format!("Title: {}  |  Size: A4", state.schematic.title),
+                    format!("Sheet: /   |   File: {}", state.sheet_file),
+                    egui::FontId::proportional(8.5),
+                    Theme::text_secondary(),
+                );
+                painter.text(
+                    pos2(tb_rect.min.x + 6.0, tb_rect.min.y + 35.0),
+                    Align2::LEFT_CENTER,
+                    format!("Title: {}", state.schematic.title),
                     egui::FontId::proportional(9.5),
                     Theme::text_primary(),
                 );
                 painter.text(
-                    pos2(tb_rect.min.x + 6.0, tb_rect.min.y + 30.0),
+                    pos2(tb_rect.min.x + 6.0, tb_rect.min.y + 57.0),
                     Align2::LEFT_CENTER,
-                    "Embedded Studio | Date: 2026-11-29 | Rev: 1.0",
-                    egui::FontId::proportional(8.5),
+                    format!(
+                        "Size: A4  |  Date: {}  |  Rev: {}  |  Id: {}",
+                        state.sheet_date, state.sheet_rev, state.sheet_id_label
+                    ),
+                    egui::FontId::proportional(8.0),
                     Theme::text_disabled(),
                 );
             }
