@@ -3323,11 +3323,10 @@ impl ChipFamilyRegistry {
     pub fn find_family_for_part(&self, part_number: &str) -> Option<&dyn McuFamily> {
         let part_upper = part_number.to_uppercase();
         for family in self.families.values() {
-            if family
-                .supported_parts()
-                .iter()
-                .any(|p| p.to_uppercase() == part_upper)
-            {
+            if family.supported_parts().iter().any(|p| {
+                let pu = p.to_uppercase();
+                pu == part_upper || part_upper.starts_with(&pu)
+            }) {
                 return Some(family.as_ref());
             }
         }

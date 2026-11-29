@@ -21,6 +21,7 @@ pub enum ComponentKind {
     DcMotor,
     Ground,
     Microcontroller,
+    Custom(String),
 }
 
 impl ComponentKind {
@@ -40,6 +41,7 @@ impl ComponentKind {
             Self::DcMotor => "DC Motor (RLC + Back-EMF)",
             Self::Ground => "Ground (0V Reference)",
             Self::Microcontroller => "Microcontroller (MCU)",
+            Self::Custom(_) => "Custom Plugin Component",
         }
     }
 
@@ -59,6 +61,7 @@ impl ComponentKind {
             Self::DcMotor => "X_MOT",
             Self::Ground => "GND",
             Self::Microcontroller => "U",
+            Self::Custom(_) => "X",
         }
     }
 
@@ -87,19 +90,55 @@ impl ComponentKind {
 pub enum DiodeModel {
     Switching1N4148,
     Rectifier1N4007,
+    Zener5V1,
+    Schottky1N5819,
     LedRed,
     LedGreen,
     LedBlue,
+    LedWhite,
+    LedIr,
 }
 
 impl DiodeModel {
+    pub fn all() -> &'static [Self] {
+        &[
+            Self::Switching1N4148,
+            Self::Rectifier1N4007,
+            Self::Zener5V1,
+            Self::Schottky1N5819,
+            Self::LedRed,
+            Self::LedGreen,
+            Self::LedBlue,
+            Self::LedWhite,
+            Self::LedIr,
+        ]
+    }
+
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::Switching1N4148 => "Signal Diode (1N4148)",
+            Self::Rectifier1N4007 => "Rectifier Diode (1N4007)",
+            Self::Zener5V1 => "Zener Diode 5.1V (1N4733A)",
+            Self::Schottky1N5819 => "Schottky Diode (1N5819)",
+            Self::LedRed => "LED Red (1.85V)",
+            Self::LedGreen => "LED Green (2.10V)",
+            Self::LedBlue => "LED Blue (3.10V)",
+            Self::LedWhite => "LED White (3.20V)",
+            Self::LedIr => "LED Infrared (1.30V)",
+        }
+    }
+
     pub fn model_name(&self) -> &'static str {
         match self {
             Self::Switching1N4148 => "D1N4148",
             Self::Rectifier1N4007 => "D1N4007",
+            Self::Zener5V1 => "DZ5V1",
+            Self::Schottky1N5819 => "D1N5819",
             Self::LedRed => "LED_RED",
             Self::LedGreen => "LED_GREEN",
             Self::LedBlue => "LED_BLUE",
+            Self::LedWhite => "LED_WHITE",
+            Self::LedIr => "LED_IR",
         }
     }
 
@@ -111,9 +150,15 @@ impl DiodeModel {
             Self::Rectifier1N4007 => {
                 ".model D1N4007 D(Is=7.027n Rs=0.0341 N=1.8 Cjo=10p M=0.333 Bv=1000 Ibv=5u)"
             }
+            Self::Zener5V1 => ".model DZ5V1 D(Is=1.5n Rs=0.5 N=1.5 Cjo=20p Bv=5.1 Ibv=5m)",
+            Self::Schottky1N5819 => {
+                ".model D1N5819 D(Is=3.0u Rs=0.05 N=1.05 Cjo=110p Bv=40 Ibv=1m)"
+            }
             Self::LedRed => ".model LED_RED D(Is=1e-19 Rs=2.0 N=1.8 Cjo=15p Bv=5 Ibv=10u)",
             Self::LedGreen => ".model LED_GREEN D(Is=1e-20 Rs=2.5 N=1.9 Cjo=15p Bv=5 Ibv=10u)",
             Self::LedBlue => ".model LED_BLUE D(Is=1e-22 Rs=3.0 N=2.0 Cjo=15p Bv=5 Ibv=10u)",
+            Self::LedWhite => ".model LED_WHITE D(Is=1e-23 Rs=3.2 N=2.1 Cjo=15p Bv=5 Ibv=10u)",
+            Self::LedIr => ".model LED_IR D(Is=1e-13 Rs=1.5 N=1.5 Cjo=20p Bv=5 Ibv=10u)",
         }
     }
 
@@ -121,9 +166,13 @@ impl DiodeModel {
         match self {
             Self::Switching1N4148 => 0.65,
             Self::Rectifier1N4007 => 0.70,
+            Self::Zener5V1 => 0.72,
+            Self::Schottky1N5819 => 0.32,
             Self::LedRed => 1.85,
             Self::LedGreen => 2.10,
             Self::LedBlue => 3.10,
+            Self::LedWhite => 3.20,
+            Self::LedIr => 1.30,
         }
     }
 }
@@ -241,6 +290,10 @@ pub struct ComponentProps {
     pub motor_params: Option<MotorParams>,
     pub mcu_config: Option<McuConfig>,
     pub current_probe_readout: Option<f64>,
+    #[serde(default)]
+    pub footprint_name: Option<String>,
+    #[serde(default)]
+    pub unified_id: Option<String>,
 }
 
 impl Default for ComponentProps {
@@ -256,6 +309,8 @@ impl Default for ComponentProps {
             motor_params: None,
             mcu_config: None,
             current_probe_readout: None,
+            footprint_name: None,
+            unified_id: None,
         }
     }
 }
@@ -327,6 +382,10 @@ impl ComponentProps {
             ComponentKind::Microcontroller => Self {
                 value_str: "STM32F401RE".into(),
                 mcu_config: Some(McuConfig::default()),
+                ..Default::default()
+            },
+            ComponentKind::Custom(id) => Self {
+                value_str: id.clone(),
                 ..Default::default()
             },
         }

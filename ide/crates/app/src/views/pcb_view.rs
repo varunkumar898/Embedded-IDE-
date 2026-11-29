@@ -6,13 +6,13 @@
 //! scoped 3D board view with dimensional extruded bodies, live ratsnest calculation,
 //! real physical DRC verification, and RS-274X Gerber & Excellon export.
 
+use crate::icons::{icon_button, icon_menu_item, icon_toggle, IconKind};
 use crate::theme::{MatteBlackTheme, Theme};
 use core_pcb::{
-    export_kicad_pcb, export_kicad_sch, generate_capacitor_0603, generate_mcu_footprint,
-    generate_resistor_0603, generate_soic8, parse_kicad_mod, sync_multi_sheet_to_board,
-    sync_schematic_to_board, AlignMode, BomDocument, CuratedLibrary, DistributeMode, DrcViolation,
-    GerberParser, KiCadCli, KiCadStatus, PadShape, PadType, PcbAlignmentEngine, PcbBoard,
-    PcbFootprint, PcbLayer, Point2D, SharedLibrary, StackupDefinition,
+    export_kicad_pcb, export_kicad_sch, sync_schematic_to_board_checked, AlignMode, BomDocument,
+    CuratedLibrary, DistributeMode, DrcViolation, GerberParser, KiCadCli, KiCadStatus, PadShape,
+    PadType, PcbAlignmentEngine, PcbBoard, PcbFootprint, PcbLayer, Point2D, StackupDefinition,
+    SyncVerificationReport,
 };
 
 use core_project::StudioProject;
@@ -29,12 +29,68 @@ pub enum PcbTool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LeftPanelTab {
-    Projects,
-    Schematic,
-    FootprintLib,
-    SymbolLib,
-    BoardStats,
+pub enum RouteAngleMode {
+    /// Standard 45° / 90° octilinear copper trace routing
+    Octilinear45,
+    /// Strict 90° orthogonal copper trace routing
+    Orthogonal90,
+    /// Unconstrained angle
+    Free,
+}
+
+impl RouteAngleMode {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Octilinear45 => "45°",
+            Self::Orthogonal90 => "90°",
+            Self::Free => "Free",
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            Self::Octilinear45 => Self::Orthogonal90,
+            Self::Orthogonal90 => Self::Free,
+            Self::Free => Self::Octilinear45,
+        }
+    }
+}
+
+/// Snap a copper trace target point to 45°/90° increments relative to `start`.
+/// Note: Ratsnest lines are intentionally left as straight diagonal shortest-path
+/// connectivity hints and do NOT use this snapping function.
+pub fn snap_route_point(start: Point2D, target: Point2D, mode: RouteAngleMode) -> Point2D {
+    let dx = target.x - start.x;
+    let dy = target.y - start.y;
+    if dx.abs() < 1e-6 && dy.abs() < 1e-6 {
+        return target;
+    }
+    match mode {
+        RouteAngleMode::Free => target,
+        RouteAngleMode::Orthogonal90 => {
+            if dx.abs() >= dy.abs() {
+                Point2D::new(target.x, start.y)
+            } else {
+                Point2D::new(start.x, target.y)
+            }
+        }
+        RouteAngleMode::Octilinear45 => {
+            let angle = dy.atan2(dx);
+            let step = std::f64::consts::FRAC_PI_4;
+            let snapped_angle = (angle / step).round() * step;
+            let ux = snapped_angle.cos();
+            let uy = snapped_angle.sin();
+            let proj = (dx * ux + dy * uy).max(0.0);
+            Point2D::new(start.x + ux * proj, start.y + uy * proj)
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum PcbContextTarget {
+    Footprint(usize),
+    Trace(usize),
+    Empty(Point2D),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +98,13 @@ pub enum PcbDrcFilter {
     All,
     Errors,
     Warnings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RightPanelTab {
+    Layers,
+    Nets,
+    Selection,
 }
 
 #[derive(Debug, Clone)]
@@ -56,23 +119,44 @@ pub struct PcbViewState {
     pub drag_start_mouse_pos: Option<Point2D>,
     pub drag_start_fp_pos: Option<Point2D>,
     pub active_tool: PcbTool,
-    pub left_panel_tab: LeftPanelTab,
+    pub right_panel_tab: RightPanelTab,
+    pub highlighted_net: Option<String>,
 
     // Routing state
     pub routing_active: bool,
     pub route_start_point: Option<Point2D>,
     pub route_current_net: Option<String>,
     pub route_via_mode: bool,
+    pub route_angle_mode: RouteAngleMode,
 
     // Properties panel move-to
     pub move_to_x: f64,
     pub move_to_y: f64,
 
-    // 3D View
+    // 3D View & STEP/OBJ Import
     pub view_3d_mode: bool,
     pub orbit_azimuth: f32,   // Degrees (default: 45°)
     pub orbit_elevation: f32, // Degrees (default: 35°)
     pub show_stackup_dialog: bool,
+    pub show_grid: bool,
+    pub display_units_mil: bool,
+    pub full_crosshair: bool,
+    pub cursor_world_mm: (f64, f64),
+    pub last_click_world_mm: (f64, f64),
+    pub active_sheet_idx: usize,
+    pub show_hierarchy_panel: bool,
+    pub selection_filter: core_simulation::schematic::SelectionFilter,
+    pub show_selection_filter: bool,
+    pub unified_catalog: Vec<core_pcb::unified_component::UnifiedComponent>,
+    pub selected_catalog_component: Option<core_pcb::unified_component::UnifiedComponent>,
+    pub tree_group_schematics_open: bool,
+    pub tree_group_pcb_open: bool,
+    pub tree_group_components_open: bool,
+    pub show_raw_libraries_subview: bool,
+    pub imported_3d_models: HashMap<String, core_pcb::model_3d::Imported3dModel>,
+    pub show_3d_import_modal: bool,
+    pub import_3d_path_input: String,
+    pub import_3d_target_ref: String,
 
     // BOM
     pub bom_doc: Option<BomDocument>,
@@ -106,102 +190,23 @@ pub struct PcbViewState {
     pub pan_offset: egui::Vec2,
     pub zoom_scale: f32, // pixels per mm (default: 8.0)
     pub needs_auto_fit: bool,
+    pub pending_zoom_to_violation: Option<usize>,
     pub show_minimap: bool,
     pub status_message: String,
+    pub last_sync_report: Option<SyncVerificationReport>,
+    pub sync_error_message: Option<String>,
+    pub context_target: Option<PcbContextTarget>,
+    pub clipboard_footprint: Option<PcbFootprint>,
+    pub show_pcb_quick_add: bool,
+    pub pcb_quick_add_query: String,
+    pub pcb_quick_add_selected_idx: usize,
 }
 
 impl Default for PcbViewState {
     fn default() -> Self {
-        let mut board = PcbBoard::new(100.0, 80.0);
+        let board = PcbBoard::new(100.0, 80.0);
         let studio_project = StudioProject::new_nucleo_demo("Nucleo_Sensor_Node", None);
         let multi_sheet = MultiSheetSchematic::new_nucleo_demo();
-
-        // Populate board from multi-sheet schematic
-        sync_multi_sheet_to_board(&multi_sheet, &mut board, None);
-
-        // Assign some default realistic placement for demonstration
-        if let Some(u1) = board.footprints.iter_mut().find(|f| f.ref_des == "U1") {
-            u1.pos_x = 55.0;
-            u1.pos_y = 42.0;
-        }
-        if let Some(u2) = board.footprints.iter_mut().find(|f| f.ref_des == "U2") {
-            u2.pos_x = 82.0;
-            u2.pos_y = 22.0;
-        }
-        if let Some(u3) = board.footprints.iter_mut().find(|f| f.ref_des == "U3") {
-            u3.pos_x = 22.0;
-            u3.pos_y = 22.0;
-        }
-        if let Some(r1) = board.footprints.iter_mut().find(|f| f.ref_des == "R1") {
-            r1.pos_x = 25.0;
-            r1.pos_y = 42.0;
-        }
-        if let Some(r2) = board.footprints.iter_mut().find(|f| f.ref_des == "R2") {
-            r2.pos_x = 25.0;
-            r2.pos_y = 56.0;
-        }
-        if let Some(c1) = board.footprints.iter_mut().find(|f| f.ref_des == "C1") {
-            c1.pos_x = 15.0;
-            c1.pos_y = 30.0;
-        }
-        if let Some(c2) = board.footprints.iter_mut().find(|f| f.ref_des == "C2") {
-            c2.pos_x = 30.0;
-            c2.pos_y = 30.0;
-        }
-        if let Some(d1) = board.footprints.iter_mut().find(|f| f.ref_des == "D1") {
-            d1.pos_x = 25.0;
-            d1.pos_y = 66.0;
-        }
-
-        // Add standard 4-layer routing traces and vias
-        board.add_trace(
-            "VCC_3V3",
-            PcbLayer::TopCopper,
-            Point2D::new(22.0, 22.0),
-            Point2D::new(45.0, 22.0),
-            0.50,
-        );
-        board.add_trace(
-            "VCC_3V3",
-            PcbLayer::TopCopper,
-            Point2D::new(45.0, 22.0),
-            Point2D::new(50.0, 35.0),
-            0.50,
-        );
-        board.add_multilayer_via(
-            "VCC_3V3",
-            Point2D::new(45.0, 22.0),
-            0.40,
-            0.80,
-            PcbLayer::TopCopper,
-            PcbLayer::InnerCopper2,
-        );
-
-        board.add_trace(
-            "USART1_TX",
-            PcbLayer::TopCopper,
-            Point2D::new(25.0, 42.0),
-            Point2D::new(48.0, 42.0),
-            0.25,
-        );
-        board.add_multilayer_via(
-            "USART1_TX",
-            Point2D::new(48.0, 42.0),
-            0.30,
-            0.60,
-            PcbLayer::TopCopper,
-            PcbLayer::BottomCopper,
-        );
-        board.add_trace(
-            "USART1_TX",
-            PcbLayer::BottomCopper,
-            Point2D::new(48.0, 42.0),
-            Point2D::new(55.0, 45.0),
-            0.25,
-        );
-
-        board.update_ratsnest_connectivity();
-
         let bom_doc = Some(BomDocument::generate(&studio_project, &multi_sheet));
 
         Self {
@@ -215,17 +220,38 @@ impl Default for PcbViewState {
             drag_start_mouse_pos: None,
             drag_start_fp_pos: None,
             active_tool: PcbTool::Select,
-            left_panel_tab: LeftPanelTab::Projects,
+            right_panel_tab: RightPanelTab::Layers,
+            highlighted_net: None,
             routing_active: false,
             route_start_point: None,
             route_current_net: None,
             route_via_mode: false,
+            route_angle_mode: RouteAngleMode::Octilinear45,
             move_to_x: 50.0,
             move_to_y: 40.0,
             view_3d_mode: false,
             orbit_azimuth: 45.0,
             orbit_elevation: 35.0,
             show_stackup_dialog: false,
+            show_grid: true,
+            display_units_mil: false,
+            full_crosshair: true,
+            cursor_world_mm: (0.0, 0.0),
+            last_click_world_mm: (0.0, 0.0),
+            active_sheet_idx: 0,
+            show_hierarchy_panel: true,
+            selection_filter: core_simulation::schematic::SelectionFilter::default(),
+            show_selection_filter: true,
+            unified_catalog: core_pcb::unified_component::UnifiedComponentCatalog::build(),
+            selected_catalog_component: None,
+            tree_group_schematics_open: true,
+            tree_group_pcb_open: true,
+            tree_group_components_open: true,
+            show_raw_libraries_subview: false,
+            imported_3d_models: HashMap::new(),
+            show_3d_import_modal: false,
+            import_3d_path_input: String::new(),
+            import_3d_target_ref: "U11".into(),
             bom_doc,
             kicad_import_text: String::new(),
             kicad_preview_footprint: None,
@@ -250,8 +276,16 @@ impl Default for PcbViewState {
             pan_offset: vec2(60.0, 40.0),
             zoom_scale: 8.0,
             needs_auto_fit: true,
+            pending_zoom_to_violation: None,
             show_minimap: true,
             status_message: "Ready - Select footprint or start routing".into(),
+            last_sync_report: None,
+            sync_error_message: None,
+            context_target: None,
+            clipboard_footprint: None,
+            show_pcb_quick_add: false,
+            pcb_quick_add_query: String::new(),
+            pcb_quick_add_selected_idx: 0,
         }
     }
 }
@@ -323,6 +357,21 @@ impl PcbViewState {
         self.zoom_to_fit(canvas_rect);
     }
 
+    /// Center canvas and zoom to a specific DRC violation location
+    pub fn zoom_to_violation(&mut self, idx: usize, canvas_rect: Rect) {
+        if let Some(v) = self.drc_violations.get(idx) {
+            let cx = v.location.0 as f32;
+            let cy = v.location.1 as f32;
+            // Provide a focused zoom level to examine clearance violations in detail
+            self.zoom_scale = self.zoom_scale.clamp(14.0, 32.0);
+            self.pan_offset = vec2(
+                (canvas_rect.width() * 0.5) - cx * self.zoom_scale,
+                (canvas_rect.height() * 0.5) - cy * self.zoom_scale,
+            );
+            self.selected_violation_idx = Some(idx);
+        }
+    }
+
     /// Reset zoom to standard 100% (8 pixels per mm)
     pub fn reset_zoom(&mut self, canvas_rect: Rect) {
         self.zoom_scale = 8.0;
@@ -345,31 +394,107 @@ impl PcbView {
         schematic: Option<&SchematicDocument>,
         mcu_config: Option<&McuConfig>,
     ) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_space(MatteBlackTheme::SPACE_8);
 
             // Mode Label
             ui.label(
-                RichText::new("🔌 PCB Design")
+                RichText::new("🔌")
                     .color(MatteBlackTheme::TEXT_PRIMARY)
                     .strong(),
-            );
+            )
+            .on_hover_text("KiCad-Compatible PCB Layout Editor");
             ui.separator();
 
-            // 2D / 3D Mode Toggle
-            if ui
-                .selectable_label(!state.view_3d_mode, "📐 2D Layout")
-                .on_hover_text("Standard 2D vector EDA canvas for trace routing and footprint placement")
+            // Primary Ecosystem Workflow Actions (Original SVG Icons)
+            if let Some(doc) = schematic {
+                if icon_button(
+                    ui,
+                    IconKind::Sync,
+                    Some("Sync"),
+                    "Sync from Simulation Schematic (.kicad_pcb / .kicad_sch)",
+                )
                 .clicked()
+                {
+                    let report = sync_schematic_to_board_checked(doc, &mut state.board, mcu_config);
+                    let export_dir = std::env::temp_dir().join("embedded_studio_pcb");
+                    let _ = std::fs::create_dir_all(&export_dir);
+                    let _ = std::fs::write(
+                        export_dir.join("board.kicad_pcb"),
+                        export_kicad_pcb(&state.board),
+                    );
+                    let _ =
+                        std::fs::write(export_dir.join("board.kicad_sch"), export_kicad_sch(doc));
+                    state.bom_doc = Some(BomDocument::generate(
+                        &state.studio_project,
+                        &state.multi_sheet,
+                    ));
+                    state.needs_auto_fit = true;
+                    if report.passed {
+                        state.sync_error_message = None;
+                        state.status_message = format!(
+                            "Sync self-check PASSED for '{}': {}/{} components, {}/{} nets verified",
+                            doc.title,
+                            report.pcb_footprint_count,
+                            report.schematic_component_count,
+                            report.pcb_net_count,
+                            report.schematic_net_count
+                        );
+                    } else {
+                        let err_msg = report.errors.join("\n");
+                        state.status_message =
+                            format!("Sync self-check FAILED: {}", report.errors.join(" | "));
+                        state.sync_error_message = Some(err_msg);
+                    }
+                    state.last_sync_report = Some(report);
+                }
+            }
+
+            if icon_button(ui, IconKind::Save, None, "Save Board (.kicad_pcb)").clicked() {
+                let export_dir = std::env::temp_dir().join("embedded_studio_pcb");
+                let _ = std::fs::create_dir_all(&export_dir);
+                let _ = std::fs::write(
+                    export_dir.join("board.kicad_pcb"),
+                    export_kicad_pcb(&state.board),
+                );
+                state.status_message = format!(
+                    "Saved board to {}",
+                    export_dir.join("board.kicad_pcb").display()
+                );
+            }
+
+            // 2D / 3D Mode Toggle
+            if icon_toggle(
+                ui,
+                IconKind::View2d,
+                !state.view_3d_mode,
+                Some("2D"),
+                "2D PCB Layout Canvas",
+            )
+            .clicked()
             {
                 state.view_3d_mode = false;
             }
-            if ui
-                .selectable_label(state.view_3d_mode, "🧊 3D Board View")
-                .on_hover_text("Dimensional 3D preview with extruded component bodies from curated library")
-                .clicked()
+            if icon_toggle(
+                ui,
+                IconKind::View3d,
+                state.view_3d_mode,
+                Some("3D"),
+                "3D View (Extruded + Imported STEP/OBJ Models)",
+            )
+            .clicked()
             {
                 state.view_3d_mode = true;
+            }
+            if icon_button(
+                ui,
+                IconKind::ExportGerber,
+                Some("3D Import"),
+                "Import 3D Model (.obj / .step) for footprint",
+            )
+            .clicked()
+            {
+                state.show_3d_import_modal = true;
             }
 
             ui.separator();
@@ -388,10 +513,26 @@ impl PcbView {
             egui::ComboBox::from_id_salt("pcb_active_layer")
                 .selected_text(layer_text)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut state.board.active_layer, PcbLayer::TopCopper, "🔴 F.Cu (Top Copper - L1)");
-                    ui.selectable_value(&mut state.board.active_layer, PcbLayer::InnerCopper1, "🟠 In1.Cu (GND Plane - L2)");
-                    ui.selectable_value(&mut state.board.active_layer, PcbLayer::InnerCopper2, "🟣 In2.Cu (PWR Plane - L3)");
-                    ui.selectable_value(&mut state.board.active_layer, PcbLayer::BottomCopper, "🔵 B.Cu (Bottom Copper - L4)");
+                    ui.selectable_value(
+                        &mut state.board.active_layer,
+                        PcbLayer::TopCopper,
+                        "🔴 F.Cu (Top Copper - L1)",
+                    );
+                    ui.selectable_value(
+                        &mut state.board.active_layer,
+                        PcbLayer::InnerCopper1,
+                        "🟠 In1.Cu (GND Plane - L2)",
+                    );
+                    ui.selectable_value(
+                        &mut state.board.active_layer,
+                        PcbLayer::InnerCopper2,
+                        "🟣 In2.Cu (PWR Plane - L3)",
+                    );
+                    ui.selectable_value(
+                        &mut state.board.active_layer,
+                        PcbLayer::BottomCopper,
+                        "🔵 B.Cu (Bottom Copper - L4)",
+                    );
                 });
 
             ui.separator();
@@ -412,32 +553,57 @@ impl PcbView {
 
             ui.separator();
 
-            // Tools
+            // Tools (Original SVG Icons)
             let select_active = state.active_tool == PcbTool::Select;
-            if ui
-                .selectable_label(select_active, "👆 Select")
-                .on_hover_text("Select and drag footprints, inspect pads (Key: S)")
-                .clicked()
+            if icon_toggle(
+                ui,
+                IconKind::Select,
+                select_active,
+                Some("Select"),
+                "Select & Drag Footprints (Key: S)",
+            )
+            .clicked()
             {
                 state.active_tool = PcbTool::Select;
                 state.routing_active = false;
             }
 
             let route_active = state.active_tool == PcbTool::RouteTrace;
-            if ui
-                .selectable_label(route_active, "⚡ Route Trace")
-                .on_hover_text("Manual track routing with net class rules (Key: X). Autorouting explicitly deferred.")
-                .clicked()
+            if icon_toggle(
+                ui,
+                IconKind::WireRoute,
+                route_active,
+                Some("Route"),
+                "Route Copper Trace (Key: X)",
+            )
+            .clicked()
             {
                 state.active_tool = PcbTool::RouteTrace;
                 state.status_message = "Click a pad or trace to start route".into();
             }
 
+            if icon_button(
+                ui,
+                IconKind::WireRoute,
+                Some(state.route_angle_mode.label()),
+                "Toggle PCB copper trace angle constraint: 45° / 90° / Free (ratsnest stays diagonal)",
+            )
+            .clicked()
+            {
+                state.route_angle_mode = state.route_angle_mode.next();
+                state.status_message =
+                    format!("Trace angle constraint: {}", state.route_angle_mode.label());
+            }
+
             let via_active = state.active_tool == PcbTool::PlaceVia;
-            if ui
-                .selectable_label(via_active, "🔘 Place Via")
-                .on_hover_text("Place multi-layer transition via (Key: V)")
-                .clicked()
+            if icon_toggle(
+                ui,
+                IconKind::Via,
+                via_active,
+                Some("Via"),
+                "Place Multi-Layer Via (Key: V)",
+            )
+            .clicked()
             {
                 state.active_tool = PcbTool::PlaceVia;
                 state.status_message = "Click to place multi-layer via at coordinates".into();
@@ -447,64 +613,93 @@ impl PcbView {
                     .selected_text(format!("To: {}", state.via_target_layer.short_name()))
                     .width(95.0)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut state.via_target_layer, PcbLayer::TopCopper, "F.Cu");
+                        ui.selectable_value(
+                            &mut state.via_target_layer,
+                            PcbLayer::TopCopper,
+                            "F.Cu",
+                        );
                         if state.board.stackup.copper_layers >= 4 {
-                            ui.selectable_value(&mut state.via_target_layer, PcbLayer::InnerCopper1, "In1.Cu");
-                            ui.selectable_value(&mut state.via_target_layer, PcbLayer::InnerCopper2, "In2.Cu");
+                            ui.selectable_value(
+                                &mut state.via_target_layer,
+                                PcbLayer::InnerCopper1,
+                                "In1.Cu",
+                            );
+                            ui.selectable_value(
+                                &mut state.via_target_layer,
+                                PcbLayer::InnerCopper2,
+                                "In2.Cu",
+                            );
                         }
                         if state.board.stackup.copper_layers >= 6 {
-                            ui.selectable_value(&mut state.via_target_layer, PcbLayer::InnerCopper3, "In3.Cu");
-                            ui.selectable_value(&mut state.via_target_layer, PcbLayer::InnerCopper4, "In4.Cu");
+                            ui.selectable_value(
+                                &mut state.via_target_layer,
+                                PcbLayer::InnerCopper3,
+                                "In3.Cu",
+                            );
+                            ui.selectable_value(
+                                &mut state.via_target_layer,
+                                PcbLayer::InnerCopper4,
+                                "In4.Cu",
+                            );
                         }
-                        ui.selectable_value(&mut state.via_target_layer, PcbLayer::BottomCopper, "B.Cu");
+                        ui.selectable_value(
+                            &mut state.via_target_layer,
+                            PcbLayer::BottomCopper,
+                            "B.Cu",
+                        );
                     });
             }
 
             ui.separator();
 
-            // 2D Alignment & Distribution Tools
-            ui.label(RichText::new("Align:").color(MatteBlackTheme::TEXT_SECONDARY));
-            if ui.button("⇥ Left").on_hover_text("Align selected components to leftmost edge").clicked() {
+            // 2D Alignment & Distribution Tools (Original SVG Icons)
+            if icon_button(ui, IconKind::AlignLeft, None, "Align Left").clicked() {
                 Self::apply_alignment(state, AlignMode::Left);
             }
-            if ui.button("⇤ Right").on_hover_text("Align selected components to rightmost edge").clicked() {
+            if icon_button(ui, IconKind::AlignRight, None, "Align Right").clicked() {
                 Self::apply_alignment(state, AlignMode::Right);
             }
-            if ui.button("⤒ Top").on_hover_text("Align selected components to top edge").clicked() {
+            if icon_button(ui, IconKind::AlignTop, None, "Align Top").clicked() {
                 Self::apply_alignment(state, AlignMode::Top);
             }
-            if ui.button("⤓ Bottom").on_hover_text("Align selected components to bottom edge").clicked() {
+            if icon_button(ui, IconKind::AlignBottom, None, "Align Bottom").clicked() {
                 Self::apply_alignment(state, AlignMode::Bottom);
             }
-            if ui.button("⇹ Center X").on_hover_text("Center components horizontally").clicked() {
+            if icon_button(ui, IconKind::AlignCenterH, None, "Center Horizontal").clicked() {
                 Self::apply_alignment(state, AlignMode::CenterHorizontal);
             }
-            if ui.button("⇳ Center Y").on_hover_text("Center components vertically").clicked() {
+            if icon_button(ui, IconKind::AlignCenterV, None, "Center Vertical").clicked() {
                 Self::apply_alignment(state, AlignMode::CenterVertical);
             }
-            if ui.button("↔ Distribute H").on_hover_text("Even horizontal spacing between components").clicked() {
+            if icon_button(ui, IconKind::DistributeH, None, "Distribute Horizontally").clicked() {
                 Self::apply_distribution(state, DistributeMode::Horizontal);
             }
-            if ui.button("↕ Distribute V").on_hover_text("Even vertical spacing between components").clicked() {
+            if icon_button(ui, IconKind::DistributeV, None, "Distribute Vertically").clicked() {
                 Self::apply_distribution(state, DistributeMode::Vertical);
             }
 
             ui.separator();
 
             // Stackup Manager Button
-            if ui
-                .button(RichText::new("📚 Stackup Manager").color(MatteBlackTheme::TEXT_PRIMARY))
-                .on_hover_text("Configure 2, 4, or 6 layer stackup, copper thicknesses, and dielectric cores")
-                .clicked()
+            if icon_button(
+                ui,
+                IconKind::Stackup,
+                Some("Stackup"),
+                "Layer Stackup Manager (2/4/6 layers)",
+            )
+            .clicked()
             {
                 state.show_stackup_dialog = true;
             }
 
             // DRC Button (Orchestrates real KiCad CLI)
-            if ui
-                .button(RichText::new("🔍 Run KiCad DRC").color(MatteBlackTheme::TEXT_PRIMARY))
-                .on_hover_text("Execute Design Rule Checks via official KiCad CLI (kicad-cli pcb drc)")
-                .clicked()
+            if icon_button(
+                ui,
+                IconKind::Drc,
+                Some("DRC"),
+                "Run KiCad Design Rule Check (kicad-cli pcb drc)",
+            )
+            .clicked()
             {
                 let status = KiCadCli::detect();
                 state.kicad_status = status.clone();
@@ -527,6 +722,10 @@ impl PcbView {
                                     Ok(violations) => {
                                         state.drc_violations = violations;
                                         state.drc_has_run = true;
+                                        if !state.drc_violations.is_empty() {
+                                            state.selected_violation_idx = Some(0);
+                                            state.pending_zoom_to_violation = Some(0);
+                                        }
                                         state.status_message = format!(
                                             "KiCad {} DRC complete: {} violation(s) found",
                                             version,
@@ -556,133 +755,35 @@ impl PcbView {
             }
 
             // Export Button (Orchestrates real KiCad CLI)
-            if ui
-                .button(
-                    RichText::new("📦 Export KiCad Gerbers / Drill")
-                        .color(MatteBlackTheme::TEXT_PRIMARY),
-                )
-                .on_hover_text(
-                    "Export standard RS-274X Gerber and Excellon drill files via real KiCad CLI",
-                )
-                .clicked()
+            if icon_button(
+                ui,
+                IconKind::ExportGerber,
+                Some("Gerbers"),
+                "Export standard RS-274X Gerber and Excellon drill files via real KiCad CLI",
+            )
+            .clicked()
             {
-                let status = KiCadCli::detect();
-                state.kicad_status = status.clone();
-                match status {
-                    KiCadStatus::Available {
-                        version,
-                        binary_path,
-                    } => match KiCadCli::new(binary_path) {
-                        Ok(cli) => {
-                            let temp_dir = std::env::temp_dir().join("embedded_studio_pcb_export");
-                            let _ = std::fs::create_dir_all(&temp_dir);
-                            let pcb_path = temp_dir.join("board.kicad_pcb");
-                            if let Some(doc) = schematic {
-                                let sch_path = temp_dir.join("board.kicad_sch");
-                                let _ = std::fs::write(&sch_path, export_kicad_sch(doc));
-                            }
-                            let pcb_content = export_kicad_pcb(&state.board);
-                            if let Err(e) = std::fs::write(&pcb_path, pcb_content) {
-                                state.status_message =
-                                    format!("Failed to write board for KiCad export: {}", e);
-                            } else {
-                                let gerber_dir = temp_dir.join("gerbers");
-                                let drill_dir = temp_dir.join("drill");
-                                let g_res = cli.export_gerbers(&pcb_path, &gerber_dir);
-                                let d_res = cli.export_drill(&pcb_path, &drill_dir);
-                                state.exported_gerber_files.clear();
-                                state.exported_file_paths.clear();
-                                state.export_output_dir = Some(temp_dir.clone());
-                                if let Ok(files) = g_res {
-                                    for f in files {
-                                        if let Ok(content) = std::fs::read_to_string(&f) {
-                                            let fname = f
-                                                .file_name()
-                                                .and_then(|n| n.to_str())
-                                                .unwrap_or("layer.gbr");
-                                            state
-                                                .exported_gerber_files
-                                                .insert(fname.to_string(), content);
-                                            state.exported_file_paths.push(f);
-                                        }
-                                    }
-                                }
-                                if let Ok(drills) = d_res {
-                                    for f in drills {
-                                        if let Ok(content) = std::fs::read_to_string(&f) {
-                                            let fname = f
-                                                .file_name()
-                                                .and_then(|n| n.to_str())
-                                                .unwrap_or("board.drl");
-                                            state
-                                                .exported_gerber_files
-                                                .insert(fname.to_string(), content);
-                                            state.exported_file_paths.push(f);
-                                        }
-                                    }
-                                }
-                                state.show_gerber_dialog = true;
-                                state.gerber_verify_message = None;
-                                state.status_message = format!(
-                                    "KiCad {} plotted {} Gerber & drill files",
-                                    version,
-                                    state.exported_gerber_files.len()
-                                );
-                            }
-                        }
-                        Err(e) => {
-                            state.status_message = format!("Failed to initialize KiCad CLI: {}", e);
-                        }
-                    },
-                    KiCadStatus::NotInstalled { download_url, .. } => {
-                        state.show_gerber_dialog = true;
-                        state.status_message = format!(
-                            "KiCad not installed. Cannot export Gerbers without KiCad. Download: {}",
-                            download_url
-                        );
-                    }
-                }
+                Self::trigger_gerber_export(state, schematic);
             }
 
-
-            // Right-aligned status and variant selector
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // Variant Selector Dropdown
-                let current_variant = state.studio_project.active_variant.clone();
-                egui::ComboBox::from_id_salt("pcb_variant_selector")
-                    .selected_text(format!("Variant: [{}]", current_variant))
-                    .show_ui(ui, |ui| {
-                        for v in &state.studio_project.variants {
-                            let is_sel = state.studio_project.active_variant == v.name;
-                            if ui.selectable_label(is_sel, &v.name).clicked() {
-                                state.studio_project.active_variant = v.name.clone();
-                                state.bom_doc = Some(BomDocument::generate(&state.studio_project, &state.multi_sheet));
-                                state.status_message = format!("Active design variant changed to [{}]", v.name);
-                            }
+            // Variant Selector Dropdown
+            let current_variant = state.studio_project.active_variant.clone();
+            egui::ComboBox::from_id_salt("pcb_variant_selector")
+                .selected_text(format!("Variant: [{}]", current_variant))
+                .show_ui(ui, |ui| {
+                    for v in &state.studio_project.variants {
+                        let is_sel = state.studio_project.active_variant == v.name;
+                        if ui.selectable_label(is_sel, &v.name).clicked() {
+                            state.studio_project.active_variant = v.name.clone();
+                            state.bom_doc = Some(BomDocument::generate(
+                                &state.studio_project,
+                                &state.multi_sheet,
+                            ));
+                            state.status_message =
+                                format!("Active design variant changed to [{}]", v.name);
                         }
-                    });
-
-                if let Some(doc) = schematic {
-                    if ui
-                        .button(RichText::new("🔄 Sync from Simulation").color(MatteBlackTheme::ACCENT_TEXT))
-                        .on_hover_text("Import active Simulation schematic netlist and write .kicad_pcb / .kicad_sch")
-                        .clicked()
-                    {
-                        sync_schematic_to_board(doc, &mut state.board, mcu_config);
-                        let export_dir = std::env::temp_dir().join("embedded_studio_pcb");
-                        let _ = std::fs::create_dir_all(&export_dir);
-                        let _ = std::fs::write(export_dir.join("board.kicad_pcb"), export_kicad_pcb(&state.board));
-                        let _ = std::fs::write(export_dir.join("board.kicad_sch"), export_kicad_sch(doc));
-                        state.bom_doc = Some(BomDocument::generate(&state.studio_project, &state.multi_sheet));
-                        state.status_message = format!(
-                            "Synced '{}' -> {} footprints, {} nets (.kicad_pcb & .kicad_sch updated)",
-                            doc.title,
-                            state.board.footprints.len(),
-                            state.board.ratsnest.len()
-                        );
                     }
-                }
-            });
+                });
         });
     }
 
@@ -731,7 +832,7 @@ impl PcbView {
     }
 
     /// Render status bar at bottom of window
-    pub fn render_status_bar(ui: &mut Ui, state: &PcbViewState) {
+    pub fn render_status_bar(ui: &mut Ui, state: &mut PcbViewState) {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(&state.status_message)
@@ -739,17 +840,56 @@ impl PcbView {
                     .size(12.0),
             );
             ui.separator();
+            let (cx, cy) = state.cursor_world_mm;
+            let (lx, ly) = state.last_click_world_mm;
+            let dx = cx - lx;
+            let dy = cy - ly;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let zoom_factor = state.zoom_scale / 8.0;
+            let coord_text = if state.display_units_mil {
+                format!(
+                    "Z {:.2} | X {:.0} Y {:.0} | dx {:.0} dy {:.0} dist {:.0} | grid {:.1}",
+                    zoom_factor,
+                    cx * 39.3701,
+                    cy * 39.3701,
+                    dx * 39.3701,
+                    dy * 39.3701,
+                    dist * 39.3701,
+                    state.board.grid_step * 39.3701
+                )
+            } else {
+                format!(
+                    "Z {:.2} | X {:.2} Y {:.2} | dx {:.2} dy {:.2} dist {:.2} | grid {:.2}",
+                    zoom_factor, cx, cy, dx, dy, dist, state.board.grid_step
+                )
+            };
+            ui.label(
+                RichText::new(coord_text)
+                    .color(MatteBlackTheme::TEXT_PRIMARY)
+                    .size(11.5),
+            );
+            let unit_btn = if state.display_units_mil {
+                "mils"
+            } else {
+                "mm"
+            };
+            if ui
+                .small_button(unit_btn)
+                .on_hover_text("Toggle Units (mm / mils)")
+                .clicked()
+            {
+                state.display_units_mil = !state.display_units_mil;
+            }
+            ui.separator();
             ui.label(
                 RichText::new(format!(
-                    "Footprints: {} | Traces: {} | Vias: {} | Stackup: {} | Variant: [{}]",
+                    "FP: {} | Tr: {} | Via: {}",
                     state.board.footprints.len(),
                     state.board.traces.len(),
                     state.board.vias.len(),
-                    state.board.stackup.name,
-                    state.studio_project.active_variant
                 ))
                 .color(MatteBlackTheme::TEXT_SECONDARY)
-                .size(12.0),
+                .size(11.5),
             );
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -864,6 +1004,115 @@ impl PcbView {
             );
         }
 
+        // Step 3: Persistent Left-Side Vertical Tool & View Palette (Original SVG Icons)
+        egui::SidePanel::left("pcb_kicad_left_rail")
+            .resizable(false)
+            .exact_width(36.0)
+            .frame(egui::Frame::NONE.fill(Theme::panel_bg()).inner_margin(4.0))
+            .show_inside(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    if icon_toggle(
+                        ui,
+                        IconKind::Select,
+                        state.active_tool == PcbTool::Select,
+                        None,
+                        "Select & Drag (S)",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::Select;
+                        state.routing_active = false;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::WireRoute,
+                        state.active_tool == PcbTool::RouteTrace,
+                        None,
+                        "Route Trace (X)",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::RouteTrace;
+                        state.status_message = "Click a pad or trace to start route".into();
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::Via,
+                        state.active_tool == PcbTool::PlaceVia,
+                        None,
+                        "Place Via (V)",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::PlaceVia;
+                        state.status_message = "Click to place multi-layer via".into();
+                    }
+                    if icon_button(ui, IconKind::Rotate, None, "Rotate Selected 90° (R)").clicked()
+                    {
+                        if let Some(fp_id) = state.selected_footprint_id {
+                            if let Some(fp) =
+                                state.board.footprints.iter_mut().find(|f| f.id == fp_id)
+                            {
+                                fp.rotate_90();
+                            }
+                            state.board.update_ratsnest_connectivity();
+                        }
+                    }
+                    if icon_button(ui, IconKind::Delete, None, "Delete Selected (Del)").clicked() {
+                        if let Some(fp_id) = state.selected_footprint_id.take() {
+                            state.board.footprints.retain(|f| f.id != fp_id);
+                            state.board.update_ratsnest_connectivity();
+                        }
+                    }
+                    ui.separator();
+                    if icon_toggle(ui, IconKind::Grid, state.show_grid, None, "Toggle Grid")
+                        .clicked()
+                    {
+                        state.show_grid = !state.show_grid;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::Snap,
+                        state.board.snap_to_grid,
+                        None,
+                        "Toggle Grid Snap",
+                    )
+                    .clicked()
+                    {
+                        state.board.snap_to_grid = !state.board.snap_to_grid;
+                    }
+                    let unit_lbl = if state.display_units_mil { "mil" } else { "mm" };
+                    if ui
+                        .button(unit_lbl)
+                        .on_hover_text("Switch Units (mm / mils)")
+                        .clicked()
+                    {
+                        state.display_units_mil = !state.display_units_mil;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::NetLabel,
+                        state.show_net_labels,
+                        None,
+                        "Toggle Net Labels",
+                    )
+                    .clicked()
+                    {
+                        state.show_net_labels = !state.show_net_labels;
+                    }
+                    ui.separator();
+                    if icon_button(ui, IconKind::ZoomFit, None, "Zoom to Fit Board (F)").clicked() {
+                        state.needs_auto_fit = true;
+                    }
+                    if icon_button(ui, IconKind::ZoomIn, None, "Zoom In (+)").clicked() {
+                        state.zoom_scale = (state.zoom_scale * 1.2).clamp(1.5, 50.0);
+                    }
+                    if icon_button(ui, IconKind::ZoomOut, None, "Zoom Out (-)").clicked() {
+                        state.zoom_scale = (state.zoom_scale / 1.2).clamp(1.5, 50.0);
+                    }
+                });
+            });
+
         // Layout: Left Panel + Center Canvas + Bottom DRC/Export Drawer
         egui::SidePanel::left("pcb_left_panel")
             .resizable(true)
@@ -896,9 +1145,151 @@ impl PcbView {
                 });
         }
 
+        // KiCad-style Right Appearance Panel (Layers, Nets, Selection)
+        egui::SidePanel::right("pcb_appearance_panel")
+            .resizable(true)
+            .default_width(225.0)
+            .min_width(190.0)
+            .max_width(320.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(Theme::panel_bg())
+                    .stroke(Stroke::new(1.0_f32, Theme::border())),
+            )
+            .show_inside(ui, |ui| {
+                Self::render_appearance_panel(ui, state);
+            });
+
+        // KiCad-style Vertical Tool Rail on Canvas Right Edge
+        egui::SidePanel::right("pcb_tool_rail")
+            .resizable(false)
+            .exact_width(38.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(MatteBlackTheme::BG_1)
+                    .stroke(Stroke::new(1.0_f32, Theme::border())),
+            )
+            .show_inside(ui, |ui| {
+                Self::render_tool_rail(ui, state);
+            });
+
         // Modal Stackup Manager Dialog
         if state.show_stackup_dialog {
             Self::render_stackup_dialog(ui, state);
+        }
+        if state.show_3d_import_modal {
+            Self::render_3d_import_modal(ui, state);
+        }
+        if let Some(err_msg) = state.sync_error_message.clone() {
+            let mut open = true;
+            egui::Window::new("Schematic -> PCB Sync Self-Check Failed")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_width(440.0)
+                .show(ui.ctx(), |ui| {
+                    ui.colored_label(
+                        MatteBlackTheme::ERR_TEXT,
+                        "Sync verification detected a component or net mismatch:",
+                    );
+                    ui.add_space(4.0);
+                    ui.label(err_msg);
+                    ui.add_space(6.0);
+                    if ui.button("Dismiss").clicked() {
+                        state.sync_error_message = None;
+                    }
+                });
+            if !open {
+                state.sync_error_message = None;
+            }
+        }
+
+        // PCB Hotkey 'A': Combined Component & Footprint Library Picker
+        if !state.show_pcb_quick_add
+            && !state.show_stackup_dialog
+            && !state.show_3d_import_modal
+            && ui.input(|i| i.key_pressed(egui::Key::A) && !i.modifiers.ctrl && !i.modifiers.alt)
+        {
+            state.unified_catalog = core_pcb::unified_component::UnifiedComponentCatalog::build();
+            state.show_pcb_quick_add = true;
+            state.pcb_quick_add_query.clear();
+            state.pcb_quick_add_selected_idx = 0;
+        }
+        if state.show_pcb_quick_add {
+            let mut open = state.show_pcb_quick_add;
+            let q = state.pcb_quick_add_query.trim().to_lowercase();
+            let filtered: Vec<_> = state
+                .unified_catalog
+                .iter()
+                .filter(|u| {
+                    q.is_empty()
+                        || u.name.to_lowercase().contains(&q)
+                        || u.description.to_lowercase().contains(&q)
+                        || u.default_footprint.to_lowercase().contains(&q)
+                })
+                .cloned()
+                .collect();
+            if !filtered.is_empty() && state.pcb_quick_add_selected_idx >= filtered.len() {
+                state.pcb_quick_add_selected_idx = filtered.len() - 1;
+            }
+            let mut to_place: Option<core_pcb::unified_component::UnifiedComponent> = None;
+            egui::Window::new("Choose Component & Footprint (Hotkey: A)")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_size(vec2(560.0, 380.0))
+                .show(ui.ctx(), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Filter:");
+                        ui.text_edit_singleline(&mut state.pcb_quick_add_query);
+                    });
+                    ui.separator();
+                    ui.columns(2, |cols| {
+                        egui::ScrollArea::vertical()
+                            .max_height(280.0)
+                            .show(&mut cols[0], |ui| {
+                                for (idx, uc) in filtered.iter().enumerate() {
+                                    let sel = idx == state.pcb_quick_add_selected_idx;
+                                    let row = format!("{} [{}]", uc.name, uc.source.badge());
+                                    if ui.selectable_label(sel, row).clicked() {
+                                        state.pcb_quick_add_selected_idx = idx;
+                                    }
+                                }
+                            });
+                        if let Some(sel) = filtered.get(state.pcb_quick_add_selected_idx) {
+                            cols[1].label(RichText::new(&sel.name).strong());
+                            cols[1].label(&sel.description);
+                            cols[1].separator();
+                            cols[1].label(format!("Footprint: {}", sel.default_footprint));
+                            cols[1].label(format!(
+                                "Package: {} ({:.2} mm)",
+                                sel.package, sel.package_height_mm
+                            ));
+                            cols[1].label(format!("Pins: {}", sel.pin_count));
+                            cols[1].label(format!("Source: {}", sel.source.badge()));
+                            cols[1].add_space(8.0);
+                            if cols[1].button("Place Footprint").clicked() {
+                                to_place = Some(sel.clone());
+                            }
+                        }
+                    });
+                });
+            if !open {
+                state.show_pcb_quick_add = false;
+            }
+            if let Some(uc) = to_place {
+                let ref_des = format!("{}{}", uc.ref_prefix, state.board.footprints.len() + 1);
+                let fp =
+                    core_pcb::unified_component::UnifiedComponentCatalog::instantiate_footprint(
+                        &uc, 0, &ref_des, 50.0, 40.0,
+                    );
+                let id = state.board.add_footprint(fp);
+                state.selected_footprint_id = Some(id);
+                state.selected_footprint_ids = vec![id];
+                state.board.update_ratsnest_connectivity();
+                state.show_pcb_quick_add = false;
+                state.status_message = format!("Placed {} ({})", ref_des, uc.default_footprint);
+            }
         }
 
         egui::CentralPanel::default()
@@ -910,6 +1301,394 @@ impl PcbView {
                     Self::render_canvas(ui, state);
                 }
             });
+    }
+
+    /// KiCad-style vertical drawing/routing tool rail (Right Edge, Original SVG Icons)
+    fn render_tool_rail(ui: &mut Ui, state: &mut PcbViewState) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(6.0);
+            if icon_toggle(
+                ui,
+                IconKind::Select,
+                state.active_tool == PcbTool::Select,
+                None,
+                "Select Items (S)",
+            )
+            .clicked()
+            {
+                state.active_tool = PcbTool::Select;
+                state.routing_active = false;
+            }
+            if icon_toggle(
+                ui,
+                IconKind::WireRoute,
+                state.active_tool == PcbTool::RouteTrace,
+                None,
+                "Route Tracks (X)",
+            )
+            .clicked()
+            {
+                state.active_tool = PcbTool::RouteTrace;
+            }
+            if icon_toggle(
+                ui,
+                IconKind::Via,
+                state.active_tool == PcbTool::PlaceVia,
+                None,
+                "Place Via (V)",
+            )
+            .clicked()
+            {
+                state.active_tool = PcbTool::PlaceVia;
+            }
+            if icon_button(ui, IconKind::HighlightNet, None, "Highlight Net").clicked() {
+                state.right_panel_tab = RightPanelTab::Nets;
+            }
+            if icon_button(ui, IconKind::Rotate, None, "Rotate Selected 90° (R)").clicked() {
+                if let Some(fp_id) = state.selected_footprint_id {
+                    if let Some(fp) = state.board.footprints.iter_mut().find(|f| f.id == fp_id) {
+                        fp.rotate_90();
+                    }
+                    state.board.update_ratsnest_connectivity();
+                }
+            }
+            if icon_button(ui, IconKind::Delete, None, "Delete Selected (Del)").clicked() {
+                if let Some(fp_id) = state.selected_footprint_id.take() {
+                    state.board.footprints.retain(|f| f.id != fp_id);
+                    state.board.update_ratsnest_connectivity();
+                }
+            }
+            ui.separator();
+            if icon_button(ui, IconKind::ZoomFit, None, "Zoom to Fit Board (F / Home)").clicked() {
+                state.needs_auto_fit = true;
+            }
+            if icon_button(ui, IconKind::ZoomIn, None, "Zoom In (+)").clicked() {
+                state.zoom_scale = (state.zoom_scale * 1.2).clamp(1.5, 50.0);
+            }
+            if icon_button(ui, IconKind::ZoomOut, None, "Zoom Out (-)").clicked() {
+                state.zoom_scale = (state.zoom_scale / 1.2).clamp(1.5, 50.0);
+            }
+            ui.separator();
+            if icon_toggle(
+                ui,
+                IconKind::NetLabel,
+                state.show_net_labels,
+                None,
+                "Toggle Pad Net Labels",
+            )
+            .clicked()
+            {
+                state.show_net_labels = !state.show_net_labels;
+            }
+            if icon_toggle(ui, IconKind::Grid, state.show_grid, None, "Toggle Grid").clicked() {
+                state.show_grid = !state.show_grid;
+            }
+            if icon_toggle(
+                ui,
+                IconKind::Snap,
+                state.board.snap_to_grid,
+                None,
+                "Toggle Grid Snap",
+            )
+            .clicked()
+            {
+                state.board.snap_to_grid = !state.board.snap_to_grid;
+            }
+        });
+    }
+
+    /// KiCad-style Right Appearance Panel (Layers, Nets, Selection)
+    fn render_appearance_panel(ui: &mut Ui, state: &mut PcbViewState) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Appearance")
+                    .strong()
+                    .color(MatteBlackTheme::TEXT_PRIMARY)
+                    .size(12.0),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            ui.selectable_value(&mut state.right_panel_tab, RightPanelTab::Layers, "Layers");
+            ui.selectable_value(&mut state.right_panel_tab, RightPanelTab::Nets, "Nets");
+            ui.selectable_value(
+                &mut state.right_panel_tab,
+                RightPanelTab::Selection,
+                "Inspect",
+            );
+        });
+        ui.separator();
+
+        egui::ScrollArea::vertical().show(ui, |ui| match state.right_panel_tab {
+            RightPanelTab::Layers => {
+                let copper_rows: [(PcbLayer, &str, egui::Color32, bool); 4] = [
+                    (
+                        PcbLayer::TopCopper,
+                        "F.Cu (Top)",
+                        MatteBlackTheme::PCB_TOP_COPPER,
+                        state.board.layer_visibility.top_copper,
+                    ),
+                    (
+                        PcbLayer::InnerCopper1,
+                        "In1.Cu (GND)",
+                        MatteBlackTheme::PCB_INNER_COPPER_1,
+                        state.board.layer_visibility.inner_copper_1,
+                    ),
+                    (
+                        PcbLayer::InnerCopper2,
+                        "In2.Cu (PWR)",
+                        MatteBlackTheme::PCB_INNER_COPPER_2,
+                        state.board.layer_visibility.inner_copper_2,
+                    ),
+                    (
+                        PcbLayer::BottomCopper,
+                        "B.Cu (Bottom)",
+                        MatteBlackTheme::PCB_BOTTOM_COPPER,
+                        state.board.layer_visibility.bottom_copper,
+                    ),
+                ];
+
+                for (layer, label, color, mut visible) in copper_rows {
+                    let is_active = state.board.active_layer == layer;
+                    ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        let marker = if is_active { "▶" } else { " " };
+                        ui.label(
+                            RichText::new(marker)
+                                .monospace()
+                                .color(MatteBlackTheme::ACCENT_TEXT)
+                                .size(11.0),
+                        );
+                        if ui.checkbox(&mut visible, "").changed() {
+                            match layer {
+                                PcbLayer::TopCopper => {
+                                    state.board.layer_visibility.top_copper = visible;
+                                }
+                                PcbLayer::InnerCopper1 => {
+                                    state.board.layer_visibility.inner_copper_1 = visible;
+                                }
+                                PcbLayer::InnerCopper2 => {
+                                    state.board.layer_visibility.inner_copper_2 = visible;
+                                }
+                                PcbLayer::BottomCopper => {
+                                    state.board.layer_visibility.bottom_copper = visible;
+                                }
+                                _ => {}
+                            }
+                        }
+                        let (swatch_rect, _) =
+                            ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                        ui.painter()
+                            .rect_filled(swatch_rect, CornerRadius::same(2), color);
+                        if ui
+                            .selectable_label(
+                                is_active,
+                                RichText::new(label)
+                                    .color(if is_active {
+                                        MatteBlackTheme::TEXT_PRIMARY
+                                    } else {
+                                        MatteBlackTheme::TEXT_SECONDARY
+                                    })
+                                    .size(11.5),
+                            )
+                            .clicked()
+                        {
+                            state.board.active_layer = layer;
+                        }
+                    });
+                }
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    ui.checkbox(&mut state.board.layer_visibility.top_silkscreen, "");
+                    let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                    ui.painter().rect_filled(
+                        r,
+                        CornerRadius::same(2),
+                        MatteBlackTheme::PCB_SILKSCREEN,
+                    );
+                    ui.label(
+                        RichText::new("F.Silkscreen")
+                            .color(MatteBlackTheme::TEXT_SECONDARY)
+                            .size(11.5),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    ui.checkbox(&mut state.board.layer_visibility.edge_cuts, "");
+                    let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                    ui.painter().rect_filled(
+                        r,
+                        CornerRadius::same(2),
+                        MatteBlackTheme::PCB_EDGE_CUTS,
+                    );
+                    ui.label(
+                        RichText::new("Edge.Cuts")
+                            .color(MatteBlackTheme::TEXT_SECONDARY)
+                            .size(11.5),
+                    );
+                });
+            }
+            RightPanelTab::Nets => {
+                let mut net_counts: std::collections::BTreeMap<String, (usize, usize)> =
+                    std::collections::BTreeMap::new();
+                for fp in &state.board.footprints {
+                    for pad in &fp.pads {
+                        if let Some(ref net) = pad.net {
+                            let entry = net_counts.entry(net.clone()).or_insert((0, 0));
+                            entry.0 += 1;
+                        }
+                    }
+                }
+                for t in &state.board.traces {
+                    let entry = net_counts.entry(t.net.clone()).or_insert((0, 0));
+                    entry.1 += 1;
+                }
+                if net_counts.is_empty() {
+                    ui.label(
+                        RichText::new("No nets on board. Click Sync from Sim.")
+                            .color(MatteBlackTheme::TEXT_DISABLED)
+                            .size(11.0),
+                    );
+                } else {
+                    for (net, (pads, traces)) in net_counts {
+                        let is_hl = state.highlighted_net.as_deref() == Some(net.as_str());
+                        if ui
+                            .selectable_label(is_hl, format!("{} ({}p / {}t)", net, pads, traces))
+                            .clicked()
+                        {
+                            state.highlighted_net = if is_hl { None } else { Some(net) };
+                        }
+                    }
+                }
+            }
+            RightPanelTab::Selection => {
+                if let Some(fp_id) = state.selected_footprint_id {
+                    let mut rotate_clicked = false;
+                    let mut pos_changed = false;
+                    if let Some(fp) = state.board.footprints.iter_mut().find(|f| f.id == fp_id) {
+                        ui.label(
+                            RichText::new(format!("{} ({})", fp.ref_des, fp.package_name))
+                                .strong()
+                                .color(MatteBlackTheme::TEXT_PRIMARY),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label("Ref:");
+                            ui.text_edit_singleline(&mut fp.ref_des);
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("X (mm):");
+                            if ui
+                                .add(egui::DragValue::new(&mut fp.pos_x).speed(0.1))
+                                .changed()
+                            {
+                                pos_changed = true;
+                            }
+                            ui.label("Y (mm):");
+                            if ui
+                                .add(egui::DragValue::new(&mut fp.pos_y).speed(0.1))
+                                .changed()
+                            {
+                                pos_changed = true;
+                            }
+                        });
+                        ui.label(
+                            RichText::new(format!(
+                                "Rot: {:.0}°  |  Pads: {}",
+                                fp.rotation_deg,
+                                fp.pads.len()
+                            ))
+                            .color(MatteBlackTheme::TEXT_SECONDARY)
+                            .size(11.0),
+                        );
+                        if ui.button("↻ Rotate 90° (R)").clicked() {
+                            rotate_clicked = true;
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new("No objects selected")
+                                .color(MatteBlackTheme::TEXT_DISABLED)
+                                .size(11.5),
+                        );
+                    }
+                    if rotate_clicked {
+                        if let Some(fp) = state.board.footprints.iter_mut().find(|f| f.id == fp_id)
+                        {
+                            fp.rotate_90();
+                        }
+                        state.board.update_ratsnest_connectivity();
+                    } else if pos_changed {
+                        state.board.update_ratsnest_connectivity();
+                    }
+                } else if let Some(ref uc) = state.selected_catalog_component.clone() {
+                    ui.label(
+                        RichText::new(&uc.name)
+                            .strong()
+                            .color(MatteBlackTheme::TEXT_PRIMARY),
+                    );
+                    ui.label(
+                        RichText::new(&uc.description)
+                            .size(10.5)
+                            .color(MatteBlackTheme::TEXT_SECONDARY),
+                    );
+                    ui.separator();
+                    ui.label(format!("Source: {}", uc.source.badge()));
+                    ui.label(format!("Ref Prefix: {}", uc.ref_prefix));
+                    ui.label(format!("Default Footprint: {}", uc.default_footprint));
+                    ui.label(format!(
+                        "Package: {} ({:.2} mm)",
+                        uc.package, uc.package_height_mm
+                    ));
+                    ui.label(format!("Pin Count: {}", uc.pin_count));
+                    ui.label(format!("Manufacturer: {}", uc.manufacturer));
+                    ui.label(format!("MPN: {}", uc.mpn));
+                    if !uc.datasheet_url.is_empty() {
+                        ui.hyperlink_to("📄 Open Datasheet", &uc.datasheet_url);
+                    }
+                    ui.add_space(6.0);
+                    if ui.button("📍 Place Matching Footprint").clicked() {
+                        let ref_des =
+                            format!("{}{}", uc.ref_prefix, state.board.footprints.len() + 1);
+                        let fp = core_pcb::unified_component::UnifiedComponentCatalog::instantiate_footprint(
+                            uc,
+                            0,
+                            &ref_des,
+                            40.0,
+                            40.0,
+                        );
+                        let id = state.board.add_footprint(fp);
+                        state.selected_footprint_id = Some(id);
+                        state.selected_footprint_ids = vec![id];
+                        state.board.update_ratsnest_connectivity();
+                        state.status_message =
+                            format!("Placed footprint {} ({})", ref_des, uc.default_footprint);
+                    }
+                } else {
+                    ui.label(
+                        RichText::new("No objects selected")
+                            .color(MatteBlackTheme::TEXT_DISABLED)
+                            .size(11.5),
+                    );
+                }
+                ui.add_space(MatteBlackTheme::SPACE_8);
+                egui::CollapsingHeader::new(
+                    RichText::new("Selection Filter")
+                        .strong()
+                        .color(MatteBlackTheme::TEXT_PRIMARY),
+                )
+                .id_salt("pcb_selection_filter")
+                .default_open(false)
+                .show(ui, |ui| {
+                    crate::views::simulation_view::SimulationView::render_selection_filter_ui(
+                        ui,
+                        &mut state.selection_filter,
+                    );
+                });
+            }
+        });
     }
 
     fn nudge_selection(state: &mut PcbViewState, dx: f64, dy: f64) {
@@ -930,436 +1709,356 @@ impl PcbView {
         }
     }
 
-    /// Render Left Explorer Panel (Projects Tree, Footprint Library, Symbol Library, Board)
+    /// Trigger real KiCad CLI RS-274X Gerber & Excellon drill export
+    fn trigger_gerber_export(state: &mut PcbViewState, schematic: Option<&SchematicDocument>) {
+        let status = KiCadCli::detect();
+        state.kicad_status = status.clone();
+        match status {
+            KiCadStatus::Available {
+                version,
+                binary_path,
+            } => match KiCadCli::new(binary_path) {
+                Ok(cli) => {
+                    let temp_dir = std::env::temp_dir().join("embedded_studio_pcb_export");
+                    let _ = std::fs::create_dir_all(&temp_dir);
+                    let pcb_path = temp_dir.join("board.kicad_pcb");
+                    if let Some(doc) = schematic {
+                        let sch_path = temp_dir.join("board.kicad_sch");
+                        let _ = std::fs::write(&sch_path, export_kicad_sch(doc));
+                    }
+                    let pcb_content = export_kicad_pcb(&state.board);
+                    if let Err(e) = std::fs::write(&pcb_path, pcb_content) {
+                        state.status_message =
+                            format!("Failed to write board for KiCad export: {}", e);
+                    } else {
+                        let gerber_dir = temp_dir.join("gerbers");
+                        let drill_dir = temp_dir.join("drill");
+                        let g_res = cli.export_gerbers(&pcb_path, &gerber_dir);
+                        let d_res = cli.export_drill(&pcb_path, &drill_dir);
+                        state.exported_gerber_files.clear();
+                        state.exported_file_paths.clear();
+                        state.export_output_dir = Some(temp_dir.clone());
+                        if let Ok(files) = g_res {
+                            for f in files {
+                                if let Ok(content) = std::fs::read_to_string(&f) {
+                                    let fname = f
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("layer.gbr");
+                                    state
+                                        .exported_gerber_files
+                                        .insert(fname.to_string(), content);
+                                    state.exported_file_paths.push(f);
+                                }
+                            }
+                        }
+                        if let Ok(drills) = d_res {
+                            for f in drills {
+                                if let Ok(content) = std::fs::read_to_string(&f) {
+                                    let fname = f
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("board.drl");
+                                    state
+                                        .exported_gerber_files
+                                        .insert(fname.to_string(), content);
+                                    state.exported_file_paths.push(f);
+                                }
+                            }
+                        }
+                        state.show_gerber_dialog = true;
+                        state.gerber_verify_message = None;
+                        state.status_message = format!(
+                            "KiCad {} plotted {} Gerber & drill files",
+                            version,
+                            state.exported_gerber_files.len()
+                        );
+                    }
+                }
+                Err(e) => {
+                    state.status_message = format!("Failed to initialize KiCad CLI: {}", e);
+                }
+            },
+            KiCadStatus::NotInstalled { download_url, .. } => {
+                state.show_gerber_dialog = true;
+                state.status_message = format!(
+                    "KiCad not installed. Cannot export Gerbers without KiCad. Download: {}",
+                    download_url
+                );
+            }
+        }
+    }
+
+    /// Render Left Explorer Panel (Minimal Project Structure):
+    /// 1. Project name
+    /// 2. Schematic (sheets)
+    /// 3. PCB (board + View Nets + Gerbers / Export)
+    /// 4. Imported Components (custom/imported components + Browse Libraries)
     fn render_left_panel(
         ui: &mut Ui,
         state: &mut PcbViewState,
-        _schematic: Option<&SchematicDocument>,
-        mcu_config: Option<&McuConfig>,
+        schematic: Option<&SchematicDocument>,
+        _mcu_config: Option<&McuConfig>,
     ) {
         ui.add_space(MatteBlackTheme::SPACE_4);
-        ui.horizontal(|ui| {
-            ui.selectable_value(
-                &mut state.left_panel_tab,
-                LeftPanelTab::Projects,
-                "Projects",
-            );
-            ui.selectable_value(
-                &mut state.left_panel_tab,
-                LeftPanelTab::FootprintLib,
-                "Footprints",
-            );
-            ui.selectable_value(
-                &mut state.left_panel_tab,
-                LeftPanelTab::SymbolLib,
-                "Symbols",
-            );
-            ui.selectable_value(&mut state.left_panel_tab, LeftPanelTab::BoardStats, "Board");
-        });
-        ui.separator();
 
         egui::ScrollArea::vertical().show(ui, |ui| {
-            match state.left_panel_tab {
-                LeftPanelTab::Projects | LeftPanelTab::Schematic => {
-                    // Project Root Node
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("📁").size(14.0));
-                        ui.label(RichText::new(format!("{}.studioproj", state.studio_project.project_name)).strong().color(MatteBlackTheme::TEXT_PRIMARY));
-                    });
+            ui.label(
+                RichText::new(format!("{}.studioproj", state.studio_project.project_name))
+                    .strong()
+                    .color(MatteBlackTheme::TEXT_PRIMARY),
+            );
+            ui.add_space(MatteBlackTheme::SPACE_4);
 
-                    // Active Variant Selector in tree
-                    ui.group(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Active Variant:").color(MatteBlackTheme::TEXT_SECONDARY).size(11.0));
-                            let cur_var = state.studio_project.active_variant.clone();
-                            egui::ComboBox::from_id_salt("tree_variant_combo")
-                                .selected_text(RichText::new(format!("[{}]", cur_var)).color(MatteBlackTheme::ACCENT_TEXT).size(11.0))
-                                .show_ui(ui, |ui| {
-                                    for v in &state.studio_project.variants {
-                                        let is_sel = state.studio_project.active_variant == v.name;
-                                        if ui.selectable_label(is_sel, &v.name).clicked() {
-                                            state.studio_project.active_variant = v.name.clone();
-                                            state.bom_doc = Some(BomDocument::generate(&state.studio_project, &state.multi_sheet));
-                                        }
-                                    }
-                                });
-                        });
-                    });
-
-                    ui.add_space(MatteBlackTheme::SPACE_4);
-
-                    // 1. Source Documents
-                    egui::CollapsingHeader::new(RichText::new("📂 Source Documents").strong().color(MatteBlackTheme::TEXT_PRIMARY))
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            for sheet in &state.studio_project.source_documents.schematic_sheets {
-                                ui.horizontal(|ui| {
-                                    ui.label("📄");
-                                    ui.label(RichText::new(&sheet.file_path).color(MatteBlackTheme::TEXT_PRIMARY).size(11.0));
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        ui.label(RichText::new(&sheet.id).color(MatteBlackTheme::TEXT_DISABLED).size(10.0));
-                                    });
-                                });
-                            }
-                            if let Some(pcb_doc) = &state.studio_project.source_documents.pcb_document {
-                                ui.horizontal(|ui| {
-                                    ui.label("🔲");
-                                    ui.label(RichText::new(pcb_doc).color(MatteBlackTheme::OK_TEXT).size(11.0));
-                                });
-                            }
-                            if let Some(bom_doc) = &state.studio_project.source_documents.bom_document {
-                                ui.horizontal(|ui| {
-                                    ui.label("📋");
-                                    ui.label(RichText::new(bom_doc).color(MatteBlackTheme::ACCENT_TEXT).size(11.0));
-                                });
-                            }
-                        });
-
-                    // 2. Curated Libraries
-                    egui::CollapsingHeader::new(RichText::new("📚 Libraries").strong().color(MatteBlackTheme::TEXT_PRIMARY))
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            ui.label(RichText::new("Curated Real-World Parts:").color(MatteBlackTheme::TEXT_SECONDARY).size(11.0));
-                            for c in CuratedLibrary::all_components() {
-                                ui.horizontal(|ui| {
-                                    ui.label("📦");
-                                    ui.label(RichText::new(&c.mpn).color(MatteBlackTheme::TEXT_PRIMARY).size(11.0));
-                                    ui.label(RichText::new(format!("H: {:.2}mm", c.component_height_mm)).color(MatteBlackTheme::TEXT_DISABLED).size(10.0));
-                                });
-                            }
-                            ui.add_space(MatteBlackTheme::SPACE_4);
-                            // Explicit disabled search online parts database button
-                            ui.add_enabled_ui(false, |ui| {
-                                let btn = ui.button("🔍 Search Online Parts Database (Octopart/DigiKey)");
-                                btn.on_disabled_hover_text("Third-party Octopart / Mouser / DigiKey API integration requires API key configuration in Settings.");
-                            });
-                        });
-
-                    // 3. Components
-                    egui::CollapsingHeader::new(RichText::new("🧩 Components").strong().color(MatteBlackTheme::TEXT_PRIMARY))
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            for fp in &state.board.footprints {
-                                let is_fitted = state.studio_project.is_component_fitted(&fp.ref_des);
-                                let is_sel = state.selected_footprint_id == Some(fp.id);
-                                let status_text = if is_fitted { "Fitted" } else { "DNP (Not Fitted)" };
-                                let status_col = if is_fitted { MatteBlackTheme::OK_TEXT } else { MatteBlackTheme::ERR_TEXT };
-
-                                ui.group(|ui| {
-                                    ui.horizontal(|ui| {
-                                        if ui.selectable_label(is_sel, &fp.ref_des).clicked() {
-                                            state.selected_footprint_id = Some(fp.id);
-                                            state.move_to_x = fp.pos_x;
-                                            state.move_to_y = fp.pos_y;
-                                        }
-                                        ui.label(RichText::new(&fp.value).color(MatteBlackTheme::TEXT_SECONDARY).size(11.0));
-                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            ui.label(RichText::new(status_text).color(status_col).size(10.0));
-                                        });
-                                    });
-                                    let h = CuratedLibrary::lookup_height_mm(&fp.package_name);
-                                    ui.label(RichText::new(format!("Pkg: {} | H: {:.2}mm", fp.package_name, h)).color(MatteBlackTheme::TEXT_DISABLED).size(10.0));
-                                });
-                            }
-                        });
-
-                    // 4. Nets
-                    egui::CollapsingHeader::new(RichText::new("🌐 Nets").strong().color(MatteBlackTheme::TEXT_PRIMARY))
-                        .default_open(false)
-                        .show(ui, |ui| {
-                            let mut net_names: Vec<String> = state.board.ratsnest.iter().map(|r| r.net.clone()).collect();
-                            for t in &state.board.traces {
-                                if !net_names.contains(&t.net) {
-                                    net_names.push(t.net.clone());
-                                }
-                            }
-                            net_names.sort();
-                            net_names.dedup();
-                            for net in net_names {
-                                ui.horizontal(|ui| {
-                                    ui.label("⚡");
-                                    ui.label(RichText::new(net).color(MatteBlackTheme::TEXT_PRIMARY).size(11.0));
-                                });
-                            }
-                        });
-
-                    // Selected Footprint Properties & Numeric Move
-                    let selected_fp_info = state.selected_footprint_id.and_then(|fp_id| {
-                        state.board.footprints.iter().find(|f| f.id == fp_id).map(|f| (f.id, f.ref_des.clone(), f.package_name.clone()))
-                    });
-
-                    if let Some((fp_id, ref_des, package_name)) = selected_fp_info {
-                        ui.separator();
-                        ui.label(RichText::new("Footprint Properties").strong().color(MatteBlackTheme::TEXT_PRIMARY));
-                        ui.label(format!("Designator: {}", ref_des));
-                        ui.label(format!("Package: {}", package_name));
-                        let height = CuratedLibrary::lookup_height_mm(&package_name);
-                        ui.label(format!("Component Height: {:.2} mm", height));
-
-                        // Move to X/Y numeric inputs
-                        ui.horizontal(|ui| {
-                            ui.label("Move to X:");
-                            ui.add(egui::DragValue::new(&mut state.move_to_x).speed(0.5).suffix(" mm"));
-                            ui.label("Y:");
-                            ui.add(egui::DragValue::new(&mut state.move_to_y).speed(0.5).suffix(" mm"));
-                            if ui.button("Apply").clicked() {
-                                if let Some(fp_mut) = state.board.footprints.iter_mut().find(|f| f.id == fp_id) {
-                                    fp_mut.pos_x = state.move_to_x;
-                                    fp_mut.pos_y = state.move_to_y;
-                                }
-                                state.board.update_ratsnest_connectivity();
-                                state.status_message = format!("Moved {} to ({:.1}, {:.1}) mm", ref_des, state.move_to_x, state.move_to_y);
-                            }
-                        });
+            // 1. Schematic
+            egui::CollapsingHeader::new(
+                RichText::new("Schematic")
+                    .strong()
+                    .color(MatteBlackTheme::TEXT_PRIMARY),
+            )
+            .id_salt("pcb_schematic_hierarchy")
+            .default_open(true)
+            .show(ui, |ui| {
+                if ui.small_button("+ New Schematic").clicked() {
+                    let next_num = state.multi_sheet.sheets.len() + 1;
+                    let sid = format!("{}_sheet", next_num);
+                    let title = format!("Sheet {}", next_num);
+                    state
+                        .multi_sheet
+                        .add_sheet(&sid, &title, SchematicDocument::new(&title));
+                    state.active_sheet_idx = state.multi_sheet.sheets.len() - 1;
+                    state.status_message = format!("Created schematic '{}'", title);
+                }
+                let mut jump_to: Option<usize> = None;
+                for (idx, sheet) in state.multi_sheet.sheets.iter().enumerate() {
+                    let is_active = state.active_sheet_idx == idx;
+                    let label = format!("{} — {}", sheet.sheet_id, sheet.title);
+                    if ui
+                        .selectable_label(is_active, RichText::new(label).size(11.0))
+                        .clicked()
+                    {
+                        jump_to = Some(idx);
                     }
                 }
-                LeftPanelTab::FootprintLib => {
-                    // Header & Attribution
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("KiCad Footprints").strong().color(MatteBlackTheme::TEXT_PRIMARY));
-                        ui.label(RichText::new("[CC-BY-SA 4.0]").size(10.0).color(MatteBlackTheme::ACCENT_TEXT));
-                    });
-                    ui.label(RichText::new("KiCad EDA Library Team & Contributors (CC-BY-SA 4.0)").size(10.0).color(MatteBlackTheme::TEXT_DISABLED));
-                    ui.add_space(MatteBlackTheme::SPACE_4);
-
-                    // 1. Official KiCad Footprints (Literal parsed KiCad geometry)
-                    let kicad_fps = SharedLibrary::kicad_footprints();
-                    for fp in &kicad_fps {
-                        ui.group(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(&fp.package_name).strong().color(MatteBlackTheme::TEXT_PRIMARY).size(12.0));
-                                ui.label(RichText::new("[CC-BY-SA 4.0]").size(9.0).color(MatteBlackTheme::ACCENT_TEXT));
-                            });
-                            ui.label(RichText::new(format!("Pads: {}  |  Silk: {} segments", fp.pads.len(), fp.silkscreen_lines.len())).color(MatteBlackTheme::TEXT_SECONDARY).size(11.0));
-                            if let Some(first_pad) = fp.pads.first() {
-                                let (w, h) = match first_pad.shape {
-                                    PadShape::Rect { width, height } | PadShape::Oval { width, height } => (width, height),
-                                    PadShape::Circle { diameter } => (diameter, diameter),
-                                };
-                                ui.label(RichText::new(format!("Pad 1: {:.2} x {:.2} mm (at {:.3}, {:.3})", w, h, first_pad.offset_x, first_pad.offset_y)).color(MatteBlackTheme::TEXT_DISABLED).size(10.0));
-                            }
-                            if ui.button("+ Place Footprint").clicked() {
-                                let mut to_add = fp.clone();
-                                let id = state.board.next_id;
-                                to_add.id = id;
-                                to_add.ref_des = format!("U{}", id);
-                                to_add.pos_x = 50.0;
-                                to_add.pos_y = 50.0;
-                                state.board.add_footprint(to_add);
-                                state.status_message = format!("Placed KiCad footprint {}", fp.package_name);
-                            }
-                        });
-                    }
-
-                    ui.add_space(MatteBlackTheme::SPACE_8);
-                    ui.separator();
-
-                    // 2. Curated Manufacturer Parts
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Curated Parts").strong().color(MatteBlackTheme::TEXT_PRIMARY));
-                        ui.label(RichText::new("[Verified Part]").size(10.0).color(MatteBlackTheme::OK_TEXT));
-                    });
-                    ui.label(RichText::new("Verified manufacturer part specifications & datasheets").size(10.0).color(MatteBlackTheme::TEXT_DISABLED));
-                    ui.add_space(MatteBlackTheme::SPACE_4);
-
-                    let curated_parts = SharedLibrary::curated_components();
-                    for part in &curated_parts {
-                        ui.group(|ui| {
-                            ui.label(RichText::new(&part.mpn).strong().color(MatteBlackTheme::TEXT_PRIMARY).size(12.0));
-                            ui.label(RichText::new(format!("{} | {}", part.manufacturer, part.description)).color(MatteBlackTheme::TEXT_SECONDARY).size(11.0));
-                            ui.label(RichText::new(format!("Pkg: {} | Height: {:.2} mm", part.package, part.component_height_mm)).color(MatteBlackTheme::TEXT_DISABLED).size(10.0));
-                            if ui.button(format!("+ Place {}", part.default_ref_des_prefix)).clicked() {
-                                let id = state.board.next_id;
-                                let fp = match part.footprint_name.as_str() {
-                                    "R_0603_1608Metric" => generate_resistor_0603(id, &format!("{}{}", part.default_ref_des_prefix, id), "10k", 50.0, 50.0),
-                                    "C_0603_1608Metric" => generate_capacitor_0603(id, &format!("{}{}", part.default_ref_des_prefix, id), "100n", 50.0, 50.0),
-                                    "SOIC-8_3.9x4.9mm_P1.27mm" => generate_soic8(id, &format!("{}{}", part.default_ref_des_prefix, id), "LM358", 50.0, 50.0),
-                                    "LQFP-64_10x10mm_P0.5mm" => generate_mcu_footprint(id, &format!("{}{}", part.default_ref_des_prefix, id), "STM32F401RE", 50.0, 50.0, mcu_config),
-                                    _ => generate_mcu_footprint(id, &format!("{}{}", part.default_ref_des_prefix, id), "ESP32", 50.0, 50.0, mcu_config),
-                                };
-                                state.board.add_footprint(fp);
-                                state.status_message = format!("Placed curated part {}", part.mpn);
-                            }
-                        });
-                    }
-
-                    ui.add_space(MatteBlackTheme::SPACE_8);
-                    ui.separator();
-
-                    // 3. KiCad .kicad_mod Importer
-                    ui.label(RichText::new("KiCad .kicad_mod S-Expr Importer").strong().color(MatteBlackTheme::TEXT_PRIMARY));
-                    ui.label(RichText::new("Paste KiCad S-expression below:").color(MatteBlackTheme::TEXT_SECONDARY).size(11.0));
-
-                    ui.add(
-                        egui::TextEdit::multiline(&mut state.kicad_import_text)
-                            .desired_rows(4)
-                            .hint_text("(footprint \"Package_SO:SOIC-8\" ... (pad 1 ...))"),
-                    );
-
-                    if ui.button("Parse & Preview").clicked() {
-                        match parse_kicad_mod(&state.kicad_import_text) {
-                            Ok(fp) => {
-                                state.status_message = format!("Successfully parsed: {}", fp.package_name);
-                                state.kicad_preview_footprint = Some(fp);
-                                state.kicad_error = None;
-                            }
-                            Err(e) => {
-                                state.kicad_error = Some(e);
-                                state.kicad_preview_footprint = None;
-                            }
-                        }
-                    }
-
-                    if let Some(err) = &state.kicad_error {
-                        ui.label(RichText::new(format!("Parse error: {}", err)).color(MatteBlackTheme::ERR_TEXT).size(11.0));
-                    }
-
-                    if let Some(preview) = &state.kicad_preview_footprint {
-                        ui.group(|ui| {
-                            ui.label(RichText::new("Preview:").strong().color(MatteBlackTheme::OK_TEXT));
-                            ui.label(format!("Name: {}", preview.package_name));
-                            ui.label(format!("Pads: {}", preview.pads.len()));
-                            ui.label(format!("Silk lines: {}", preview.silkscreen_lines.len()));
-                            if ui.button("Place on Board").clicked() {
-                                let mut to_add = preview.clone();
-                                to_add.pos_x = 50.0;
-                                to_add.pos_y = 50.0;
-                                state.board.add_footprint(to_add);
-                                state.status_message = "Placed imported KiCad footprint".into();
-                            }
-                        });
+                if let Some(idx) = jump_to {
+                    state.active_sheet_idx = idx;
+                    if let Some(sheet) = state.multi_sheet.sheets.get(idx) {
+                        let refs: std::collections::HashSet<&str> = sheet
+                            .doc
+                            .components
+                            .iter()
+                            .map(|c| c.ref_des.as_str())
+                            .collect();
+                        state.selected_footprint_ids = state
+                            .board
+                            .footprints
+                            .iter()
+                            .filter(|fp| refs.contains(fp.ref_des.as_str()))
+                            .map(|fp| fp.id)
+                            .collect();
+                        state.selected_footprint_id = state.selected_footprint_ids.first().copied();
                     }
                 }
-                LeftPanelTab::SymbolLib => {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("KiCad Symbols").strong().color(MatteBlackTheme::TEXT_PRIMARY));
-                        ui.label(RichText::new("[CC-BY-SA 4.0]").size(10.0).color(MatteBlackTheme::ACCENT_TEXT));
-                    });
-                    ui.label(RichText::new("KiCad EDA Library Team & Contributors (CC-BY-SA 4.0)").size(10.0).color(MatteBlackTheme::TEXT_DISABLED));
-                    ui.add_space(MatteBlackTheme::SPACE_4);
+            });
 
-                    let symbols = SharedLibrary::kicad_symbols();
-                    for sym in &symbols {
-                        ui.group(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(&sym.name).strong().color(MatteBlackTheme::TEXT_PRIMARY).size(12.0));
-                                ui.label(RichText::new("[CC-BY-SA 4.0]").size(9.0).color(MatteBlackTheme::ACCENT_TEXT));
-                            });
-                            ui.label(RichText::new(format!("Ref: {} | Pins: {} | {}", sym.reference_prefix, sym.pins.len(), sym.description)).color(MatteBlackTheme::TEXT_SECONDARY).size(11.0));
-                            ui.label(RichText::new(format!("Default Footprint: {}", sym.default_footprint)).color(MatteBlackTheme::TEXT_DISABLED).size(10.0));
-                            if ui.button("+ Place Matching Footprint").clicked() {
-                                let id = state.board.next_id;
-                                let fp = match sym.name.as_str() {
-                                    "Device:R" => generate_resistor_0603(id, &format!("{}{}", sym.reference_prefix, id), "10k", 50.0, 50.0),
-                                    "Device:C" => generate_capacitor_0603(id, &format!("{}{}", sym.reference_prefix, id), "100n", 50.0, 50.0),
-                                    "Device:D" => generate_resistor_0603(id, &format!("{}{}", sym.reference_prefix, id), "1N4148", 50.0, 50.0),
-                                    "Amplifier_Operational:LM358" => generate_soic8(id, &format!("{}{}", sym.reference_prefix, id), "LM358", 50.0, 50.0),
-                                    _ => generate_mcu_footprint(id, &format!("{}{}", sym.reference_prefix, id), "U1", 50.0, 50.0, mcu_config),
-                                };
-                                state.board.add_footprint(fp);
-                                state.status_message = format!("Placed matching footprint for symbol {}", sym.name);
-                            }
-                        });
-                    }
+            ui.add_space(MatteBlackTheme::SPACE_4);
 
-                    ui.add_space(MatteBlackTheme::SPACE_8);
-
-                    ui.separator();
-                    ui.label(RichText::new("MCU Pin & Peripheral Registry").strong().color(MatteBlackTheme::TEXT_PRIMARY));
-                    ui.add_space(MatteBlackTheme::SPACE_4);
+            // 2. PCB
+            egui::CollapsingHeader::new(
+                RichText::new("PCB")
+                    .strong()
+                    .color(MatteBlackTheme::TEXT_PRIMARY),
+            )
+            .id_salt("pcb_design_group")
+            .default_open(true)
+            .show(ui, |ui| {
+                if let Some(pcb_doc) = &state.studio_project.source_documents.pcb_document {
                     ui.label(
-                        RichText::new(
-                            "Schematic symbols and pin configurations are synchronized from the Simulation module's unified device database registry.\n\nMicrocontroller pin roles (e.g. USART1_TX, SPI1_SCK, ADC1_IN0) map directly to physical package pad numbers with zero drift.",
-                        )
-                        .color(MatteBlackTheme::TEXT_SECONDARY),
+                        RichText::new(pcb_doc)
+                            .color(MatteBlackTheme::OK_TEXT)
+                            .size(11.0),
                     );
                 }
+                ui.horizontal(|ui| {
+                    if ui.small_button("+ New PCB").clicked() {
+                        state.board = PcbBoard::new(100.0, 80.0);
+                        state.needs_auto_fit = true;
+                        state.status_message = "Created new 100x80 mm PCB board".into();
+                    }
+                    if ui
+                        .small_button("View Nets")
+                        .on_hover_text("Open Nets in Right Panel")
+                        .clicked()
+                    {
+                        state.right_panel_tab = RightPanelTab::Nets;
+                    }
+                    if icon_button(
+                        ui,
+                        IconKind::ExportGerber,
+                        Some("Gerbers"),
+                        "Export RS-274X Gerber and Excellon drill files via KiCad CLI",
+                    )
+                    .clicked()
+                    {
+                        Self::trigger_gerber_export(state, schematic);
+                    }
+                });
+            });
 
-                LeftPanelTab::BoardStats => {
-                    ui.label(RichText::new("Board Specifications").strong().color(MatteBlackTheme::TEXT_PRIMARY));
-                    ui.add_space(MatteBlackTheme::SPACE_4);
-                    ui.label(format!("Outline: {:.1} x {:.1} mm", state.board.outline.width, state.board.outline.height));
-                    ui.label(format!("Stackup: {}", state.board.stackup.name));
-                    ui.label(format!("Thickness: {:.2} mm", state.board.stackup.total_thickness_mm));
-                    ui.label(format!("Copper Layers: {}", state.board.stackup.copper_layers));
-                    ui.label(format!("Footprints: {}", state.board.footprints.len()));
-                    ui.label(format!("Traces: {}", state.board.traces.len()));
-                    ui.label(format!("Vias: {}", state.board.vias.len()));
-                    ui.label(format!("Ratsnest Connections: {}", state.board.ratsnest.len()));
-                    ui.separator();
-                    ui.label(RichText::new("Layer Visibility:").strong().color(MatteBlackTheme::TEXT_PRIMARY));
-                    ui.checkbox(&mut state.board.layer_visibility.top_copper, "🔴 F.Cu (Top Copper)");
-                    ui.checkbox(&mut state.board.layer_visibility.inner_copper_1, "🟠 In1.Cu (GND Plane)");
-                    ui.checkbox(&mut state.board.layer_visibility.inner_copper_2, "🟣 In2.Cu (PWR Plane)");
-                    ui.checkbox(&mut state.board.layer_visibility.bottom_copper, "🔵 B.Cu (Bottom Copper)");
-                    ui.checkbox(&mut state.board.layer_visibility.top_silkscreen, "⚪ F.SilkS (Top Silkscreen)");
-                    ui.checkbox(&mut state.board.layer_visibility.edge_cuts, "🟡 Edge.Cuts (Board Outline)");
-                    ui.checkbox(&mut state.show_net_labels, "🏷 Show Net Labels on Pads");
+            ui.add_space(MatteBlackTheme::SPACE_4);
 
-                    ui.separator();
-                    ui.label(RichText::new("Net Classes & Rules").strong().color(MatteBlackTheme::TEXT_PRIMARY));
-                    let mut class_keys: Vec<String> = state.board.net_classes.keys().cloned().collect();
-                    class_keys.sort();
-                    for cname in &class_keys {
-                        if let Some(nc) = state.board.net_classes.get_mut(cname) {
-                            ui.group(|ui| {
-                                ui.label(RichText::new(&nc.name).strong().color(MatteBlackTheme::ACCENT_TEXT).size(11.0));
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new("Width:").size(10.0));
-                                    ui.add(egui::DragValue::new(&mut nc.trace_width).speed(0.01).range(0.1..=5.0).suffix(" mm"));
-                                    ui.label(RichText::new("Clr:").size(10.0));
-                                    ui.add(egui::DragValue::new(&mut nc.clearance).speed(0.01).range(0.1..=2.0).suffix(" mm"));
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new("Via Ø:").size(10.0));
-                                    ui.add(egui::DragValue::new(&mut nc.via_diameter).speed(0.01).range(0.3..=3.0).suffix(" mm"));
-                                    ui.label(RichText::new("Drill:").size(10.0));
-                                    ui.add(egui::DragValue::new(&mut nc.via_drill).speed(0.01).range(0.15..=2.0).suffix(" mm"));
-                                });
-                            });
+            // 3. Imported / Placed Components (values only, no extra clutter)
+            egui::CollapsingHeader::new(
+                RichText::new("Imported Components")
+                    .strong()
+                    .color(MatteBlackTheme::TEXT_PRIMARY),
+            )
+            .id_salt("pcb_components_group")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.small_button("+ Add (A)").clicked() {
+                        state.unified_catalog =
+                            core_pcb::unified_component::UnifiedComponentCatalog::build();
+                        state.show_pcb_quick_add = true;
+                        state.pcb_quick_add_query.clear();
+                        state.pcb_quick_add_selected_idx = 0;
+                    }
+                    if ui.small_button("Browse Libraries").clicked() {
+                        state.show_raw_libraries_subview = !state.show_raw_libraries_subview;
+                        if state.show_raw_libraries_subview {
+                            state.unified_catalog =
+                                core_pcb::unified_component::UnifiedComponentCatalog::build();
                         }
                     }
-
-                    // Active Net Assignments
-                    let mut unique_nets: Vec<String> = state
-                        .board
-                        .footprints
-                        .iter()
-                        .flat_map(|fp| fp.pads.iter().filter_map(|p| p.net.clone()))
-                        .collect();
-                    unique_nets.sort();
-                    unique_nets.dedup();
-                    if !unique_nets.is_empty() {
-                        ui.add_space(MatteBlackTheme::SPACE_4);
-                        ui.label(RichText::new("Net Labels & Class Assignment:").strong().color(MatteBlackTheme::TEXT_PRIMARY));
-                        for net in unique_nets.iter().take(16) {
-                            let cur_class = state
-                                .board
-                                .net_class_assignments
-                                .get(net)
-                                .cloned()
-                                .unwrap_or_else(|| state.board.get_net_class_for_net(net).name.clone());
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(net).size(10.0).color(MatteBlackTheme::TEXT_SECONDARY));
-                                egui::ComboBox::from_id_salt(format!("net_cls_{}", net))
-                                    .selected_text(&cur_class)
-                                    .width(85.0)
-                                    .show_ui(ui, |ui| {
-                                        for cn in &class_keys {
-                                            if ui.selectable_label(&cur_class == cn, cn).clicked() {
-                                                state.board.net_class_assignments.insert(net.clone(), cn.clone());
-                                            }
-                                        }
-                                    });
-                            });
+                });
+                for uc in state.unified_catalog.iter().filter(|u| {
+                    matches!(
+                        u.source,
+                        core_pcb::unified_component::ComponentSource::UserLocal
+                    )
+                }) {
+                    let is_uc_sel =
+                        state.selected_catalog_component.as_ref().map(|s| &s.id) == Some(&uc.id);
+                    if ui
+                        .selectable_label(
+                            is_uc_sel,
+                            RichText::new(format!("{} [Custom]", uc.name)).size(11.0),
+                        )
+                        .clicked()
+                    {
+                        state.selected_catalog_component = Some(uc.clone());
+                        state.selected_footprint_id = None;
+                        state.right_panel_tab = RightPanelTab::Selection;
+                    }
+                }
+                for fp in &state.board.footprints {
+                    let is_sel = state.selected_footprint_id == Some(fp.id);
+                    if ui
+                        .selectable_label(is_sel, format!("{}: {}", fp.ref_des, fp.value))
+                        .clicked()
+                    {
+                        state.selected_footprint_id = Some(fp.id);
+                        state.selected_catalog_component = None;
+                        state.right_panel_tab = RightPanelTab::Selection;
+                        state.move_to_x = fp.pos_x;
+                        state.move_to_y = fp.pos_y;
+                    }
+                }
+                if state.show_raw_libraries_subview {
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Combined Library:")
+                                .size(10.0)
+                                .color(MatteBlackTheme::TEXT_DISABLED),
+                        );
+                        if ui.small_button("Refresh").clicked() {
+                            state.unified_catalog =
+                                core_pcb::unified_component::UnifiedComponentCatalog::build();
+                        }
+                    });
+                    for uc in &state.unified_catalog {
+                        let is_uc_sel = state.selected_catalog_component.as_ref().map(|s| &s.id)
+                            == Some(&uc.id);
+                        let row =
+                            format!("{} — {} [{}]", uc.name, uc.description, uc.source.badge());
+                        if ui
+                            .selectable_label(is_uc_sel, RichText::new(row).size(10.5))
+                            .clicked()
+                        {
+                            state.selected_catalog_component = Some(uc.clone());
+                            state.selected_footprint_id = None;
+                            state.right_panel_tab = RightPanelTab::Selection;
                         }
                     }
                 }
-            }
+            });
         });
     }
 
     /// Render Layer Stackup Manager modal dialog
+    fn render_3d_import_modal(ui: &mut Ui, state: &mut PcbViewState) {
+        let mut open = state.show_3d_import_modal;
+        egui::Window::new("📦 Import 3D Model (.obj / .step)")
+            .open(&mut open)
+            .default_width(480.0)
+            .show(ui.ctx(), |ui| {
+                ui.label(
+                    RichText::new(
+                        "Import a Wavefront .obj mesh (full geometry) or ASCII ISO-10303-21 .step/.stp file (CARTESIAN_POINT hull).",
+                    )
+                    .size(11.0)
+                    .color(MatteBlackTheme::TEXT_SECONDARY),
+                );
+                ui.label(
+                    RichText::new(
+                        "Note: Full STEP NURBS/B-Rep tessellation requires OpenCascade; .obj is supported as the full-mesh fallback.",
+                    )
+                    .size(10.0)
+                    .color(Theme::text_disabled()),
+                );
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Target RefDes:");
+                    ui.text_edit_singleline(&mut state.import_3d_target_ref);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("3D File Path:");
+                    ui.text_edit_singleline(&mut state.import_3d_path_input);
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("📥 Load 3D Model").clicked() {
+                        let path = std::path::PathBuf::from(state.import_3d_path_input.trim());
+                        match core_pcb::model_3d::Imported3dModel::load_from_path(&path) {
+                            Ok(model) => {
+                                let ref_des = state.import_3d_target_ref.trim().to_string();
+                                let v_count = model.vertices.len();
+                                state.imported_3d_models.insert(ref_des.clone(), model);
+                                state.view_3d_mode = true;
+                                state.status_message = format!(
+                                    "Imported 3D model ({} vertices) for {}",
+                                    v_count, ref_des
+                                );
+                                state.show_3d_import_modal = false;
+                            }
+                            Err(e) => {
+                                state.status_message = format!("3D import failed: {}", e);
+                            }
+                        }
+                    }
+                    if ui.button("Clear Imported Models").clicked() {
+                        state.imported_3d_models.clear();
+                        state.status_message = "Cleared imported 3D models.".into();
+                    }
+                });
+            });
+        if !open {
+            state.show_3d_import_modal = false;
+        }
+    }
+
     fn render_stackup_dialog(ui: &mut Ui, state: &mut PcbViewState) {
         egui::Window::new("📚 Layer Stackup Manager")
             .collapsible(false)
@@ -1477,8 +2176,13 @@ impl PcbView {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let canvas_rect = response.rect;
 
-        // Auto-run Zoom to Fit on first open
-        if state.needs_auto_fit && canvas_rect.width() > 100.0 && canvas_rect.height() > 100.0 {
+        // Auto-run Zoom to Fit on first open or zoom to requested DRC violation
+        if let Some(v_idx) = state.pending_zoom_to_violation.take() {
+            state.zoom_to_violation(v_idx, canvas_rect);
+        } else if state.needs_auto_fit
+            && canvas_rect.width() > 100.0
+            && canvas_rect.height() > 100.0
+        {
             state.zoom_to_fit(canvas_rect);
         }
 
@@ -1529,6 +2233,35 @@ impl PcbView {
             )
         };
 
+        if let Some(mpos) = ui.ctx().pointer_latest_pos() {
+            if canvas_rect.contains(mpos) {
+                state.cursor_world_mm = (
+                    ((mpos.x - origin.x) / scale) as f64,
+                    ((mpos.y - origin.y) / scale) as f64,
+                );
+                if response.clicked() {
+                    state.last_click_world_mm = state.cursor_world_mm;
+                }
+                if state.full_crosshair {
+                    let ch_stroke = Stroke::new(0.6_f32, Theme::border_strong());
+                    painter.line_segment(
+                        [
+                            pos2(mpos.x, canvas_rect.min.y),
+                            pos2(mpos.x, canvas_rect.max.y),
+                        ],
+                        ch_stroke,
+                    );
+                    painter.line_segment(
+                        [
+                            pos2(canvas_rect.min.x, mpos.y),
+                            pos2(canvas_rect.max.x, mpos.y),
+                        ],
+                        ch_stroke,
+                    );
+                }
+            }
+        }
+
         let from_screen = |pos: Pos2| -> Point2D {
             Point2D::new(
                 ((pos.x - origin.x) / scale) as f64,
@@ -1551,23 +2284,24 @@ impl PcbView {
             state.pan_offset += response.drag_delta();
         }
 
-        // Draw Grid dots
-        if state.board.snap_to_grid && state.board.grid_step > 0.0 {
-            let step_px = state.board.grid_step as f32 * scale;
-            if step_px >= 6.0 {
-                let start_x = ((canvas_rect.min.x - origin.x) / step_px).floor() as i32;
-                let end_x = ((canvas_rect.max.x - origin.x) / step_px).ceil() as i32;
-                let start_y = ((canvas_rect.min.y - origin.y) / step_px).floor() as i32;
-                let end_y = ((canvas_rect.max.y - origin.y) / step_px).ceil() as i32;
+        // Draw Grid dots (KiCad-style visible grid)
+        if state.show_grid && state.board.grid_step > 0.0 {
+            let mut step_px = state.board.grid_step as f32 * scale;
+            while step_px < 10.0 {
+                step_px *= 2.0;
+            }
+            let start_x = ((canvas_rect.min.x - origin.x) / step_px).floor() as i32;
+            let end_x = ((canvas_rect.max.x - origin.x) / step_px).ceil() as i32;
+            let start_y = ((canvas_rect.min.y - origin.y) / step_px).floor() as i32;
+            let end_y = ((canvas_rect.max.y - origin.y) / step_px).ceil() as i32;
 
-                for gx in start_x..=end_x {
-                    for gy in start_y..=end_y {
-                        let dot_pos = pos2(
-                            origin.x + gx as f32 * step_px,
-                            origin.y + gy as f32 * step_px,
-                        );
-                        painter.circle_filled(dot_pos, 0.75, MatteBlackTheme::PCB_GRID);
-                    }
+            for gx in start_x..=end_x {
+                for gy in start_y..=end_y {
+                    let dot_pos = pos2(
+                        origin.x + gx as f32 * step_px,
+                        origin.y + gy as f32 * step_px,
+                    );
+                    painter.circle_filled(dot_pos, 1.0, MatteBlackTheme::PCB_GRID);
                 }
             }
         }
@@ -1610,12 +2344,17 @@ impl PcbView {
         // Draw Traces on all visible layers
         for trace in &state.board.traces {
             if state.board.layer_visibility.is_visible(trace.layer) {
-                let col = match trace.layer {
-                    PcbLayer::TopCopper => MatteBlackTheme::PCB_TOP_COPPER,
-                    PcbLayer::InnerCopper1 => MatteBlackTheme::PCB_INNER_COPPER_1,
-                    PcbLayer::InnerCopper2 => MatteBlackTheme::PCB_INNER_COPPER_2,
-                    PcbLayer::BottomCopper => MatteBlackTheme::PCB_BOTTOM_COPPER,
-                    _ => MatteBlackTheme::PCB_TOP_COPPER,
+                let is_net_hl = state.highlighted_net.as_deref() == Some(trace.net.as_str());
+                let col = if is_net_hl {
+                    MatteBlackTheme::PCB_SELECTION
+                } else {
+                    match trace.layer {
+                        PcbLayer::TopCopper => MatteBlackTheme::PCB_TOP_COPPER,
+                        PcbLayer::InnerCopper1 => MatteBlackTheme::PCB_INNER_COPPER_1,
+                        PcbLayer::InnerCopper2 => MatteBlackTheme::PCB_INNER_COPPER_2,
+                        PcbLayer::BottomCopper => MatteBlackTheme::PCB_BOTTOM_COPPER,
+                        _ => MatteBlackTheme::PCB_TOP_COPPER,
+                    }
                 };
                 let p1 = to_screen(trace.start);
                 let p2 = to_screen(trace.end);
@@ -1777,13 +2516,150 @@ impl PcbView {
             }
         }
 
-        // Draw Active Route preview line
+        // Draw DRC Violation Markers directly on the canvas
+        if state.drc_has_run && !state.drc_violations.is_empty() {
+            let mut clicked_marker_idx = None;
+            let hover_pos = response.hover_pos();
+
+            for (idx, v) in state.drc_violations.iter().enumerate() {
+                let v_pos = Point2D::new(v.location.0, v.location.1);
+                let screen_pos = to_screen(v_pos);
+
+                // Cull markers far outside the canvas viewport
+                if screen_pos.x < canvas_rect.min.x - 60.0
+                    || screen_pos.x > canvas_rect.max.x + 60.0
+                    || screen_pos.y < canvas_rect.min.y - 60.0
+                    || screen_pos.y > canvas_rect.max.y + 60.0
+                {
+                    continue;
+                }
+
+                let is_selected = state.selected_violation_idx == Some(idx);
+                let is_warning = v.severity == "warning";
+                let marker_color = if is_warning {
+                    MatteBlackTheme::WARN_TEXT
+                } else {
+                    MatteBlackTheme::ERR_TEXT
+                };
+
+                let marker_size = if is_selected { 10.0_f32 } else { 7.0_f32 };
+
+                if is_selected {
+                    // Highlight ring and crosshair for currently selected violation
+                    painter.circle_stroke(
+                        screen_pos,
+                        marker_size + 6.0,
+                        Stroke::new(1.8_f32, MatteBlackTheme::ACCENT_TEXT),
+                    );
+                    painter.line_segment(
+                        [
+                            screen_pos - vec2(marker_size + 10.0, 0.0),
+                            screen_pos + vec2(marker_size + 10.0, 0.0),
+                        ],
+                        Stroke::new(1.0_f32, MatteBlackTheme::ACCENT_TEXT),
+                    );
+                    painter.line_segment(
+                        [
+                            screen_pos - vec2(0.0, marker_size + 10.0),
+                            screen_pos + vec2(0.0, marker_size + 10.0),
+                        ],
+                        Stroke::new(1.0_f32, MatteBlackTheme::ACCENT_TEXT),
+                    );
+                }
+
+                // Severity-colored diamond shape
+                let d = marker_size;
+                let diamond_points = vec![
+                    screen_pos + vec2(0.0, -d),
+                    screen_pos + vec2(d, 0.0),
+                    screen_pos + vec2(0.0, d),
+                    screen_pos + vec2(-d, 0.0),
+                ];
+                painter.add(egui::Shape::convex_polygon(
+                    diamond_points,
+                    egui::Color32::from_black_alpha(200),
+                    Stroke::new(2.0_f32, marker_color),
+                ));
+
+                // Solid center dot
+                painter.circle_filled(screen_pos, 3.0_f32, marker_color);
+
+                // Hover tooltip showing parsed rule type, measured vs required values, and description
+                if let Some(mpos) = hover_pos {
+                    if mpos.distance(screen_pos) <= marker_size + 4.0 {
+                        if response.clicked() {
+                            clicked_marker_idx = Some(idx);
+                        }
+                        egui::show_tooltip(
+                            ui.ctx(),
+                            ui.layer_id(),
+                            response.id.with(("drc_viol_tt", idx)),
+                            |ui| {
+                                ui.horizontal(|ui| {
+                                    if is_warning {
+                                        ui.label(
+                                            RichText::new("⚡ Warning")
+                                                .color(MatteBlackTheme::WARN_TEXT)
+                                                .strong(),
+                                        );
+                                    } else {
+                                        ui.label(
+                                            RichText::new("⚠ Error")
+                                                .color(MatteBlackTheme::ERR_TEXT)
+                                                .strong(),
+                                        );
+                                    }
+                                    ui.label(
+                                        RichText::new(&v.rule_name)
+                                            .strong()
+                                            .color(MatteBlackTheme::TEXT_PRIMARY),
+                                    );
+                                });
+                                ui.label(
+                                    RichText::new(&v.description)
+                                        .color(MatteBlackTheme::TEXT_SECONDARY),
+                                );
+                                if v.actual_value > 0.0 || v.required_value > 0.0 {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Measured: {:.3} mm  |  Required: {:.3} mm",
+                                            v.actual_value, v.required_value
+                                        ))
+                                        .monospace()
+                                        .color(MatteBlackTheme::ACCENT_TEXT),
+                                    );
+                                }
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Location: ({:.3}, {:.3}) mm",
+                                        v.location.0, v.location.1
+                                    ))
+                                    .size(10.0)
+                                    .color(MatteBlackTheme::TEXT_DISABLED),
+                                );
+                            },
+                        );
+                    }
+                }
+            }
+
+            if let Some(clicked_idx) = clicked_marker_idx {
+                state.selected_violation_idx = Some(clicked_idx);
+                state.status_message = format!(
+                    "Selected DRC violation: {}",
+                    state.drc_violations[clicked_idx].rule_name
+                );
+            }
+        }
+
+        // Draw Active Route preview line (snapped to 45°/90° angle constraint; ratsnest remains diagonal)
         if state.routing_active {
             if let Some(start_pt) = state.route_start_point {
                 if let Some(mouse_screen) = response.hover_pos() {
                     let mouse_mm = state.board.snap(from_screen(mouse_screen));
+                    let end_mm = snap_route_point(start_pt, mouse_mm, state.route_angle_mode);
                     let p1 = to_screen(start_pt);
-                    let p2 = to_screen(mouse_mm);
+                    let p2 = to_screen(end_mm);
                     let route_color = match state.board.active_layer {
                         PcbLayer::TopCopper => MatteBlackTheme::PCB_TOP_COPPER,
                         PcbLayer::InnerCopper1 => MatteBlackTheme::PCB_INNER_COPPER_1,
@@ -1805,10 +2681,12 @@ impl PcbView {
                     PcbTool::Select => {
                         let shift = ui.input(|i| i.modifiers.shift);
                         let mut hit_fp = None;
-                        for fp in &state.board.footprints {
-                            if Point2D::new(fp.pos_x, fp.pos_y).distance_to(mouse_mm) <= 8.0 {
-                                hit_fp = Some(fp.id);
-                                break;
+                        if state.selection_filter.symbols_footprints {
+                            for fp in &state.board.footprints {
+                                if Point2D::new(fp.pos_x, fp.pos_y).distance_to(mouse_mm) <= 8.0 {
+                                    hit_fp = Some(fp.id);
+                                    break;
+                                }
                             }
                         }
                         if let Some(id) = hit_fp {
@@ -1860,26 +2738,51 @@ impl PcbView {
                                 state.board.active_layer.short_name()
                             );
                         } else if let Some(start) = state.route_start_point {
-                            let end = clicked_pad_pos.unwrap_or(snapped_mm);
+                            let raw_end = clicked_pad_pos.unwrap_or(snapped_mm);
+                            let snapped_end =
+                                snap_route_point(start, raw_end, state.route_angle_mode);
                             let net = state
                                 .route_current_net
                                 .clone()
                                 .unwrap_or_else(|| "Net_Signal".into());
-                            let class = state.board.get_net_class_for_net(&net);
-                            state.board.add_trace(
-                                &net,
-                                state.board.active_layer,
-                                start,
-                                end,
-                                class.trace_width,
-                            );
+                            let trace_width = state.board.get_net_class_for_net(&net).trace_width;
+                            if clicked_pad_pos.is_some()
+                                && snapped_end.distance_to(raw_end) > 0.05
+                                && state.route_angle_mode != RouteAngleMode::Free
+                            {
+                                state.board.add_trace(
+                                    &net,
+                                    state.board.active_layer,
+                                    start,
+                                    snapped_end,
+                                    trace_width,
+                                );
+                                state.board.add_trace(
+                                    &net,
+                                    state.board.active_layer,
+                                    snapped_end,
+                                    raw_end,
+                                    trace_width,
+                                );
+                            } else {
+                                state.board.add_trace(
+                                    &net,
+                                    state.board.active_layer,
+                                    start,
+                                    snapped_end,
+                                    trace_width,
+                                );
+                            }
 
                             if clicked_pad_pos.is_some() {
                                 state.routing_active = false;
                                 state.route_start_point = None;
-                                state.status_message = "Route segment completed".into();
+                                state.status_message = format!(
+                                    "Route segment completed ({})",
+                                    state.route_angle_mode.label()
+                                );
                             } else {
-                                state.route_start_point = Some(end);
+                                state.route_start_point = Some(snapped_end);
                             }
                         }
                     }
@@ -1959,6 +2862,179 @@ impl PcbView {
                 state.drag_start_mouse_pos = None;
                 state.drag_start_fp_pos = None;
             }
+        }
+
+        // Right-click Context Menu target detection & popup
+        if response.secondary_clicked() {
+            if let Some(mpos) = ui.ctx().pointer_latest_pos() {
+                let click_mm = from_screen(mpos);
+                let hit_fp = state
+                    .board
+                    .footprints
+                    .iter()
+                    .find(|fp| Point2D::new(fp.pos_x, fp.pos_y).distance_to(click_mm) <= 8.0)
+                    .map(|fp| fp.id);
+                if let Some(fp_id) = hit_fp {
+                    state.context_target = Some(PcbContextTarget::Footprint(fp_id));
+                } else {
+                    let hit_trace = state
+                        .board
+                        .traces
+                        .iter()
+                        .enumerate()
+                        .find(|(_, tr)| {
+                            let ab_x = tr.end.x - tr.start.x;
+                            let ab_y = tr.end.y - tr.start.y;
+                            let len_sq = ab_x * ab_x + ab_y * ab_y;
+                            let t = if len_sq > 0.0 {
+                                (((click_mm.x - tr.start.x) * ab_x
+                                    + (click_mm.y - tr.start.y) * ab_y)
+                                    / len_sq)
+                                    .clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            };
+                            let proj = Point2D::new(tr.start.x + ab_x * t, tr.start.y + ab_y * t);
+                            click_mm.distance_to(proj) <= 1.2
+                        })
+                        .map(|(idx, _)| idx);
+                    if let Some(t_idx) = hit_trace {
+                        state.context_target = Some(PcbContextTarget::Trace(t_idx));
+                    } else {
+                        state.context_target = Some(PcbContextTarget::Empty(click_mm));
+                    }
+                }
+            }
+        }
+
+        if let Some(ctx_target) = state.context_target.clone() {
+            response.context_menu(|ui| match ctx_target {
+                PcbContextTarget::Footprint(fp_id) => {
+                    if icon_menu_item(ui, IconKind::Select, "Edit Properties").clicked() {
+                        state.selected_footprint_id = Some(fp_id);
+                        state.selected_footprint_ids = vec![fp_id];
+                        state.right_panel_tab = RightPanelTab::Selection;
+                    }
+                    if icon_menu_item(ui, IconKind::Rotate, "Rotate 90° (R)").clicked() {
+                        if let Some(fp) = state.board.footprints.iter_mut().find(|f| f.id == fp_id)
+                        {
+                            fp.rotate_90();
+                        }
+                        state.board.update_ratsnest_connectivity();
+                    }
+                    if icon_menu_item(ui, IconKind::MirrorH, "Mirror Horizontal").clicked() {
+                        if let Some(fp) = state.board.footprints.iter_mut().find(|f| f.id == fp_id)
+                        {
+                            for pad in &mut fp.pads {
+                                pad.offset_x = -pad.offset_x;
+                            }
+                        }
+                        state.board.update_ratsnest_connectivity();
+                    }
+                    if icon_menu_item(ui, IconKind::MirrorV, "Mirror Vertical").clicked() {
+                        if let Some(fp) = state.board.footprints.iter_mut().find(|f| f.id == fp_id)
+                        {
+                            for pad in &mut fp.pads {
+                                pad.offset_y = -pad.offset_y;
+                            }
+                        }
+                        state.board.update_ratsnest_connectivity();
+                    }
+                    if icon_menu_item(ui, IconKind::Select, "Move").clicked() {
+                        state.active_tool = PcbTool::Select;
+                        state.selected_footprint_id = Some(fp_id);
+                        state.selected_footprint_ids = vec![fp_id];
+                        if let Some(fp) = state.board.footprints.iter().find(|f| f.id == fp_id) {
+                            state.clipboard_footprint = Some(fp.clone());
+                        }
+                    }
+                    if icon_menu_item(ui, IconKind::HighlightNet, "Highlight Net").clicked() {
+                        let net = state
+                            .board
+                            .footprints
+                            .iter()
+                            .find(|f| f.id == fp_id)
+                            .and_then(|f| f.pads.iter().find_map(|p| p.net.clone()));
+                        state.highlighted_net = net;
+                        state.right_panel_tab = RightPanelTab::Nets;
+                    }
+                    ui.separator();
+                    if icon_menu_item(ui, IconKind::Delete, "Delete (Del)").clicked() {
+                        state.board.footprints.retain(|f| f.id != fp_id);
+                        if state.selected_footprint_id == Some(fp_id) {
+                            state.selected_footprint_id = None;
+                        }
+                        state.selected_footprint_ids.retain(|&id| id != fp_id);
+                        state.board.update_ratsnest_connectivity();
+                    }
+                }
+                PcbContextTarget::Trace(t_idx) => {
+                    if let Some(tr) = state.board.traces.get(t_idx).cloned() {
+                        if icon_menu_item(ui, IconKind::Junction, "Add Junction (Via)").clicked() {
+                            let mid = Point2D::new(
+                                (tr.start.x + tr.end.x) * 0.5,
+                                (tr.start.y + tr.end.y) * 0.5,
+                            );
+                            let class = state.board.get_net_class_for_net(&tr.net);
+                            let via_d = class.via_diameter;
+                            let via_drill = class.via_drill;
+                            let start_l = state.board.active_layer;
+                            let end_l = if state.via_target_layer != start_l {
+                                state.via_target_layer
+                            } else {
+                                PcbLayer::BottomCopper
+                            };
+                            state
+                                .board
+                                .add_multilayer_via(&tr.net, mid, via_drill, via_d, start_l, end_l);
+                            state.board.update_ratsnest_connectivity();
+                        }
+                        if icon_menu_item(ui, IconKind::HighlightNet, "Highlight Net").clicked() {
+                            state.highlighted_net = Some(tr.net.clone());
+                            state.right_panel_tab = RightPanelTab::Nets;
+                        }
+                        ui.separator();
+                        if icon_menu_item(ui, IconKind::Delete, "Delete Segment").clicked() {
+                            if t_idx < state.board.traces.len() {
+                                state.board.traces.remove(t_idx);
+                                state.board.update_ratsnest_connectivity();
+                            }
+                        }
+                    }
+                }
+                PcbContextTarget::Empty(pt_mm) => {
+                    if icon_menu_item(ui, IconKind::Sync, "Place Component").clicked() {
+                        state.show_raw_libraries_subview = true;
+                        state.unified_catalog =
+                            core_pcb::unified_component::UnifiedComponentCatalog::build();
+                    }
+                    let paste_src = state.clipboard_footprint.clone().or_else(|| {
+                        state.selected_footprint_id.and_then(|id| {
+                            state.board.footprints.iter().find(|f| f.id == id).cloned()
+                        })
+                    });
+                    if ui
+                        .add_enabled(paste_src.is_some(), |ui: &mut Ui| {
+                            icon_menu_item(ui, IconKind::Save, "Paste")
+                        })
+                        .clicked()
+                    {
+                        if let Some(mut fp) = paste_src {
+                            let snapped = state.board.snap(pt_mm);
+                            fp.pos_x = snapped.x;
+                            fp.pos_y = snapped.y;
+                            fp.ref_des = format!("{}_COPY", fp.ref_des);
+                            let new_id = state.board.add_footprint(fp);
+                            state.selected_footprint_id = Some(new_id);
+                            state.selected_footprint_ids = vec![new_id];
+                            state.board.update_ratsnest_connectivity();
+                        }
+                    }
+                    if icon_menu_item(ui, IconKind::ZoomFit, "Zoom to Fit").clicked() {
+                        state.zoom_to_fit(canvas_rect);
+                    }
+                }
+            });
         }
 
         // --- 1. Persistent Floating Viewport Toolbar ---
@@ -2280,9 +3356,42 @@ impl PcbView {
             painter.circle_filled(top_pos, 2.0, MatteBlackTheme::PCB_PAD_THRU);
         }
 
-        // 2. Draw 3D Component Blocks (Extruded Courtyard Bodies)
+        // 2. Draw 3D Component Models (Imported STEP/OBJ or Extruded Courtyard Bodies)
         for fp in &state.board.footprints {
             let is_fitted = state.studio_project.is_component_fitted(&fp.ref_des);
+            if let Some(model) = state.imported_3d_models.get(&fp.ref_des) {
+                let z_base = thick;
+                let edge_color =
+                    if matches!(model.format, core_pcb::model_3d::Model3dFormat::ObjMesh) {
+                        MatteBlackTheme::OK_TEXT
+                    } else {
+                        MatteBlackTheme::WARN_TEXT
+                    };
+                for &(a, b) in &model.edges {
+                    if let (Some(va), Some(vb)) = (model.vertices.get(a), model.vertices.get(b)) {
+                        let pa = project(fp.pos_x + va[0], fp.pos_y + va[1], z_base + va[2]);
+                        let pb = project(fp.pos_x + vb[0], fp.pos_y + vb[1], z_base + vb[2]);
+                        painter.line_segment([pa, pb], Stroke::new(1.2_f32, edge_color));
+                    }
+                }
+                let fmt_tag = match model.format {
+                    core_pcb::model_3d::Model3dFormat::ObjMesh => "OBJ",
+                    core_pcb::model_3d::Model3dFormat::StepPoints => "STEP",
+                };
+                let label_pos = project(
+                    fp.pos_x,
+                    fp.pos_y,
+                    z_base + (model.bbox_max[2] - model.bbox_min[2]).max(1.0) + 0.5,
+                );
+                painter.text(
+                    label_pos,
+                    egui::Align2::CENTER_BOTTOM,
+                    format!("{} [{}]", fp.ref_des, fmt_tag),
+                    egui::FontId::proportional(10.0),
+                    edge_color,
+                );
+                continue;
+            }
             let height = CuratedLibrary::lookup_height_mm(&fp.package_name);
 
             let bbox = fp.bounding_box();
@@ -2688,9 +3797,28 @@ impl PcbView {
                                 }
                                 if ui.selectable_label(is_selected, &v.rule_name).clicked() {
                                     state.selected_violation_idx = Some(idx);
+                                    state.pending_zoom_to_violation = Some(idx);
+                                    state.status_message = format!(
+                                        "Centered canvas on DRC violation '{}' at ({:.2}, {:.2}) mm",
+                                        v.rule_name, v.location.0, v.location.1
+                                    );
                                 }
                                 ui.label(&v.net_name);
-                                ui.label(format!("({:.2}, {:.2}) mm", v.location.0, v.location.1));
+                                if ui
+                                    .selectable_label(
+                                        is_selected,
+                                        format!("({:.2}, {:.2}) mm", v.location.0, v.location.1),
+                                    )
+                                    .on_hover_text("Click to pan and zoom canvas to violation coordinates")
+                                    .clicked()
+                                {
+                                    state.selected_violation_idx = Some(idx);
+                                    state.pending_zoom_to_violation = Some(idx);
+                                    state.status_message = format!(
+                                        "Centered canvas on DRC violation at ({:.2}, {:.2}) mm",
+                                        v.location.0, v.location.1
+                                    );
+                                }
                                 ui.label(format!("{:.3} mm", v.actual_value));
                                 ui.label(format!("{:.3} mm", v.required_value));
                                 ui.label(&v.description);

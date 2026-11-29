@@ -153,8 +153,15 @@ impl SharedLibrary {
                                                 "Device:C" => {
                                                     "Capacitor_SMD:C_0603_1608Metric".into()
                                                 }
-                                                "Amplifier_Operational:LM358" => {
+                                                "Device:D" => "Diode_SMD:D_SOD-123".into(),
+                                                "Device:L" => "Inductor_SMD:L_1210_3225Metric".into(),
+                                                "Device:LED" => "LED_SMD:LED_0603_1608Metric".into(),
+                                                "Amplifier_Operational:LM358"
+                                                | "Amplifier_Operational:TL072" => {
                                                     "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm".into()
+                                                }
+                                                "Amplifier_Operational:LM324" => {
+                                                    "Package_SO:SOIC-14_3.9x8.7mm_P1.27mm".into()
                                                 }
                                                 _ => sym.default_footprint,
                                             };

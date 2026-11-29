@@ -1,0 +1,10 @@
+* Voltage Divider Validation Test
+Vin 1 0 DC 12.0
+R1 1 2 4.7k
+R2 2 0 10.0k
+.op
+.control
+run
+print v(2)
+.endc
+.end

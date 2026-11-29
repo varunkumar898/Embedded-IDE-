@@ -335,10 +335,60 @@ pub fn generate_soic8(
     fp
 }
 
+/// Generates a 3-pin SOT-23 footprint (0.95 mm pitch) for small regulators and MOSFETs.
+///
+/// The schematic model for `VoltageRegulator`/`Mosfet` exposes three logical pins; using a
+/// 2-pad 0603 fallback silently dropped the third net. SOT-23 keeps all three pads present.
+pub fn generate_sot23(
+    id: usize,
+    ref_des: &str,
+    value: &str,
+    pos_x: f64,
+    pos_y: f64,
+) -> PcbFootprint {
+    let mut fp = PcbFootprint::new(id, ref_des, value, "SOT95P280X145-3N", pos_x, pos_y);
+
+    // Pads 1 and 2 on the left edge, pad 3 centred on the right edge.
+    fp.pads.push(PcbPad::new_smd_rect(
+        "1",
+        -1.10,
+        -0.95,
+        1.00,
+        0.60,
+        PcbLayer::TopCopper,
+    ));
+    fp.pads.push(PcbPad::new_smd_rect(
+        "2",
+        -1.10,
+        0.95,
+        1.00,
+        0.60,
+        PcbLayer::TopCopper,
+    ));
+    fp.pads.push(PcbPad::new_smd_rect(
+        "3",
+        1.10,
+        0.0,
+        1.00,
+        0.60,
+        PcbLayer::TopCopper,
+    ));
+
+    fp.courtyard = vec![(-1.85, -1.55), (1.85, -1.55), (1.85, 1.55), (-1.85, 1.55)];
+    // Keep silkscreen 0.10 mm clear of every pad edge so KiCad does not flag
+    // silk_over_copper.
+    fp.silkscreen_lines = vec![
+        ((-0.50, -1.10), (0.50, -1.10)),
+        ((-0.50, 1.10), (0.50, 1.10)),
+        ((-0.50, -1.10), (-0.50, 1.10)),
+    ];
+
+    fp
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     pub fn test_ipc7351_resistor_0603_pad_geometry_matches_reference() {
         let dims = standard_resistor_0603_dims();

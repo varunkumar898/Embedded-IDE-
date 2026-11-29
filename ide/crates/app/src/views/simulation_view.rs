@@ -1,5 +1,6 @@
 //! Schematic capture canvas, interactive wiring, and SPICE simulation view.
 
+use crate::icons::{icon_button, icon_menu_item, icon_toggle, IconKind};
 use crate::keyboard::{KeyboardScheme, ShortcutHandler};
 use crate::theme::{MatteBlackTheme, Theme};
 use core_device_db::RadioCapabilities;
@@ -10,6 +11,13 @@ use core_simulation::validation::{CircuitValidator, ValidationCaseResult};
 use egui::{pos2, vec2, Align2, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SimContextTarget {
+    Component(usize),
+    Wire(usize),
+    Empty(Pos2),
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasTool {
@@ -25,6 +33,8 @@ pub struct SimulationUiConfig {
     pub scope_visible: bool,
     #[serde(default = "default_scope_height")]
     pub scope_height: f32,
+    #[serde(default = "default_right_panel_width")]
+    pub right_panel_width: f32,
 }
 
 fn default_scope_visible() -> bool {
@@ -35,11 +45,16 @@ fn default_scope_height() -> f32 {
     260.0
 }
 
+fn default_right_panel_width() -> f32 {
+    360.0
+}
+
 impl Default for SimulationUiConfig {
     fn default() -> Self {
         Self {
             scope_visible: true,
             scope_height: 260.0,
+            right_panel_width: 360.0,
         }
     }
 }
@@ -123,6 +138,7 @@ pub struct SimulationViewState {
     pub marquee_start: Option<Pos2>,
     pub marquee_current: Option<Pos2>,
     pub wiring_start_pin: Option<PinAddress>,
+    pub wiring_waypoints: Vec<Pos2>,
     pub active_tool: CanvasTool,
     pub pan_offset: Vec2,
     pub zoom: f32,
@@ -143,12 +159,53 @@ pub struct SimulationViewState {
     pub last_frame_instant: Option<std::time::Instant>,
     pub show_scope_panel: bool,
     pub scope_height: f32,
+    pub right_panel_width: f32,
     pub ui_config: SimulationUiConfig,
     pub show_clock_popover: bool,
     pub clock_popover_comp_id: Option<usize>,
     pub unit_parse_error: Option<String>,
     pub needs_auto_fit: bool,
     pub show_minimap: bool,
+    pub show_quick_add: bool,
+    pub quick_add_query: String,
+    pub quick_add_pos: Pos2,
+    pub quick_add_selected_idx: usize,
+    pub quick_add_just_opened: bool,
+    pub last_canvas_rect: Option<Rect>,
+    pub text_edit_focused: bool,
+    pub renode_status: core_simulation::renode::RenodeStatus,
+    pub renode_console_lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    pub renode_running: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub virtual_hw_pa5_high: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub virtual_hw_uart_text: std::sync::Arc<std::sync::Mutex<String>>,
+    pub renode_stdin: std::sync::Arc<std::sync::Mutex<Option<std::process::ChildStdin>>>,
+    pub show_renode_console: bool,
+    pub virtual_hw_elf_path: String,
+    pub show_behavioral_sensors: bool,
+    pub sensor_button_pressed: bool,
+    pub sensor_ultrasonic_cm: f32,
+    pub sensor_hand_proximity_pct: f32,
+    pub show_plugin_creator: bool,
+    pub plugin_draft_id: String,
+    pub plugin_draft_name: String,
+    pub plugin_draft_pins: String,
+    pub plugin_draft_spice: String,
+    pub plugin_draft_driver: String,
+    pub custom_plugins: Vec<core_simulation::plugin::CustomComponentPlugin>,
+    pub selection_filter: core_simulation::schematic::SelectionFilter,
+    pub show_selection_filter: bool,
+    pub cursor_world: (f32, f32),
+    pub last_click_world: (f32, f32),
+    pub display_units_mil: bool,
+    pub show_print_frame: bool,
+    pub unified_catalog: Vec<core_pcb::unified_component::UnifiedComponent>,
+    pub recently_used_ids: Vec<String>,
+    pub context_target: Option<SimContextTarget>,
+    pub clipboard_component: Option<SchematicComponent>,
+    pub highlighted_net: Option<String>,
+    pub place_repeated_copies: bool,
+    pub quick_add_footprint_override: Option<String>,
+    pub switch_to_pcb_requested: bool,
 }
 
 impl Default for SimulationViewState {
@@ -163,6 +220,7 @@ impl Default for SimulationViewState {
             marquee_start: None,
             marquee_current: None,
             wiring_start_pin: None,
+            wiring_waypoints: Vec::new(),
             active_tool: CanvasTool::Select,
             pan_offset: vec2(100.0, 100.0),
             zoom: 1.0,
@@ -185,12 +243,54 @@ impl Default for SimulationViewState {
             last_frame_instant: None,
             show_scope_panel: cfg.scope_visible,
             scope_height: cfg.scope_height,
+            right_panel_width: cfg.right_panel_width,
             ui_config: cfg,
             show_clock_popover: false,
             clock_popover_comp_id: None,
             unit_parse_error: None,
             needs_auto_fit: true,
             show_minimap: true,
+            show_quick_add: false,
+            quick_add_query: String::new(),
+            quick_add_pos: pos2(400.0, 300.0),
+            quick_add_selected_idx: 0,
+            quick_add_just_opened: false,
+            last_canvas_rect: None,
+            text_edit_focused: false,
+            renode_status: core_simulation::renode::RenodeStatus::detect(),
+            renode_console_lines: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            renode_running: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            virtual_hw_pa5_high: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            virtual_hw_uart_text: std::sync::Arc::new(std::sync::Mutex::new(String::new())),
+            renode_stdin: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            show_renode_console: false,
+            virtual_hw_elf_path: String::new(),
+            show_behavioral_sensors: false,
+            sensor_button_pressed: false,
+            sensor_ultrasonic_cm: 50.0,
+            sensor_hand_proximity_pct: 25.0,
+            selection_filter: core_simulation::schematic::SelectionFilter::default(),
+            show_selection_filter: true,
+            cursor_world: (0.0, 0.0),
+            last_click_world: (0.0, 0.0),
+            display_units_mil: false,
+            show_print_frame: true,
+            unified_catalog: core_pcb::unified_component::UnifiedComponentCatalog::build(),
+            recently_used_ids: Vec::new(),
+            context_target: None,
+            clipboard_component: None,
+            highlighted_net: None,
+            place_repeated_copies: false,
+            quick_add_footprint_override: None,
+            switch_to_pcb_requested: false,
+            show_plugin_creator: false,
+            plugin_draft_id: "custom_sensor".into(),
+            plugin_draft_name: "Custom Sensor".into(),
+            plugin_draft_pins: "VCC,GND,OUT".into(),
+            plugin_draft_spice: "* Behavioral / SPICE subckt".into(),
+            plugin_draft_driver: "// Optional C driver stub\nvoid custom_sensor_init(void) {}\n"
+                .into(),
+            custom_plugins: core_simulation::plugin::CustomComponentPlugin::load_all(),
         };
         state.load_default_voltage_divider_example();
         state
@@ -339,6 +439,168 @@ impl SimulationViewState {
             }
         }
         self.is_simulating = false;
+    }
+
+    pub fn trigger_virtual_hardware(&mut self) {
+        self.show_renode_console = true;
+        self.renode_status = core_simulation::renode::RenodeStatus::detect();
+
+        if let Ok(mut lines) = self.renode_console_lines.lock() {
+            lines.clear();
+            lines.push("[Virtual Hardware] Checking Renode installation...".into());
+        }
+
+        let renode_bin = match &self.renode_status {
+            core_simulation::renode::RenodeStatus::Available(p) => p.clone(),
+            core_simulation::renode::RenodeStatus::Missing { reason } => {
+                if let Ok(mut lines) = self.renode_console_lines.lock() {
+                    lines.push(format!("[ERROR] {}", reason));
+                }
+                self.status_message =
+                    Some("Renode not found. See Virtual Hardware Console.".into());
+                return;
+            }
+        };
+
+        // Locate built ARM ELF
+        let elf_path = if !self.virtual_hw_elf_path.trim().is_empty() {
+            std::path::PathBuf::from(self.virtual_hw_elf_path.trim())
+        } else {
+            let mut found = None;
+            if let Ok(entries) = std::fs::read_dir("projects") {
+                for entry in entries.flatten() {
+                    let build_dir = entry.path().join("build");
+                    if let Ok(files) = std::fs::read_dir(&build_dir) {
+                        for f in files.flatten() {
+                            if f.path().extension().and_then(|e| e.to_str()) == Some("elf") {
+                                found = Some(f.path());
+                                break;
+                            }
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+            }
+            match found {
+                Some(p) => {
+                    self.virtual_hw_elf_path = p.to_string_lossy().to_string();
+                    p
+                }
+                None => {
+                    if let Ok(mut lines) = self.renode_console_lines.lock() {
+                        lines.push("[ERROR] No built ARM ELF found under projects/*/build/*.elf. Build the STM32 project in Embedded IDE first.".into());
+                    }
+                    self.status_message = Some("No built ARM ELF found.".into());
+                    return;
+                }
+            }
+        };
+
+        let resc_content = core_simulation::renode::generate_stm32f401_resc(&elf_path);
+        let resc_path = std::env::temp_dir().join("embedded_studio_stm32f401.resc");
+        if let Err(e) = std::fs::write(&resc_path, &resc_content) {
+            if let Ok(mut lines) = self.renode_console_lines.lock() {
+                lines.push(format!("[ERROR] Failed to write .resc script: {}", e));
+            }
+            return;
+        }
+
+        if let Ok(mut lines) = self.renode_console_lines.lock() {
+            lines.push(format!(
+                "[Virtual Hardware] Renode: {}",
+                renode_bin.display()
+            ));
+            lines.push(format!("[Virtual Hardware] ELF: {}", elf_path.display()));
+            lines.push(format!(
+                "[Virtual Hardware] Script: {}",
+                resc_path.display()
+            ));
+        }
+
+        match core_simulation::renode::launch_renode_script(&renode_bin, &resc_path) {
+            Ok(mut child) => {
+                self.renode_running
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                self.status_message = Some("Renode Virtual Hardware started.".into());
+                let lines_arc = self.renode_console_lines.clone();
+                let running_arc = self.renode_running.clone();
+                let stdout = child.stdout.take();
+                let stderr = child.stderr.take();
+                if let Ok(mut sin) = self.renode_stdin.lock() {
+                    *sin = child.stdin.take();
+                }
+
+                if let Some(out) = stdout {
+                    let l_arc = lines_arc.clone();
+                    let pa5_arc = self.virtual_hw_pa5_high.clone();
+                    std::thread::spawn(move || {
+                        use std::io::BufRead;
+                        let reader = std::io::BufReader::new(out);
+                        for line in reader.lines().map_while(Result::ok) {
+                            if let Some(high) = core_simulation::renode::parse_pa5_gpio_state(&line)
+                            {
+                                pa5_arc.store(high, std::sync::atomic::Ordering::SeqCst);
+                            }
+                            if let Ok(mut l) = l_arc.lock() {
+                                l.push(line);
+                            }
+                        }
+                    });
+                }
+                if let Some(err) = stderr {
+                    let l_arc = lines_arc.clone();
+                    std::thread::spawn(move || {
+                        use std::io::BufRead;
+                        let reader = std::io::BufReader::new(err);
+                        for line in reader.lines().map_while(Result::ok) {
+                            if let Ok(mut l) = l_arc.lock() {
+                                l.push(format!("[stderr] {}", line));
+                            }
+                        }
+                    });
+                }
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                    running_arc.store(false, std::sync::atomic::Ordering::SeqCst);
+                });
+
+                // Connect to Renode's USART2 TCP terminal bridge on 127.0.0.1:3456
+                if let Ok(mut u) = self.virtual_hw_uart_text.lock() {
+                    u.clear();
+                }
+                let uart_arc = self.virtual_hw_uart_text.clone();
+                let uart_running = self.renode_running.clone();
+                std::thread::spawn(move || {
+                    use std::io::Read;
+                    for _ in 0..20 {
+                        if !uart_running.load(std::sync::atomic::Ordering::SeqCst) {
+                            return;
+                        }
+                        if let Ok(mut stream) = std::net::TcpStream::connect("127.0.0.1:3456") {
+                            let mut buf = [0u8; 512];
+                            while let Ok(n) = stream.read(&mut buf) {
+                                if n == 0 {
+                                    break;
+                                }
+                                let chunk = String::from_utf8_lossy(&buf[..n]);
+                                if let Ok(mut u) = uart_arc.lock() {
+                                    u.push_str(&chunk);
+                                }
+                            }
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                });
+            }
+            Err(e) => {
+                if let Ok(mut lines) = self.renode_console_lines.lock() {
+                    lines.push(format!("[ERROR] {}", e));
+                }
+            }
+        }
     }
 
     /// Retrieve live electrical current and net information for a specific wire
@@ -540,49 +802,104 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     (p - proj).length()
 }
 
+/// Build strictly horizontal/vertical polyline points from `p1` through `waypoints` to `p2`.
+fn orthogonal_wire_points(p1: Pos2, waypoints: &[Pos2], p2: Pos2) -> Vec<Pos2> {
+    let mut out = vec![p1];
+    let mut prev = p1;
+    for &wp in waypoints {
+        if (wp.x - prev.x).abs() > 0.5 && (wp.y - prev.y).abs() > 0.5 {
+            out.push(pos2(wp.x, prev.y));
+        }
+        out.push(wp);
+        prev = wp;
+    }
+    if (p2.x - prev.x).abs() > 0.5 && (p2.y - prev.y).abs() > 0.5 {
+        out.push(pos2(p2.x, prev.y));
+    }
+    out.push(p2);
+    out
+}
+
 pub struct SimulationView;
 
 impl SimulationView {
     pub fn render(ui: &mut Ui, state: &mut SimulationViewState) {
-        // Handle global keyboard shortcuts for schematic
+        // Track whether a TextEdit actually had focus in the previous frame
+        // (egui's wants_keyboard_input() is true for any focused button/canvas too).
+        let text_edit_active = state.text_edit_focused;
+        state.text_edit_focused = false;
+        let any_modal_open = state.show_quick_add
+            || state.show_plugin_creator
+            || state.show_clock_popover
+            || state.show_renode_console
+            || state.show_behavioral_sensors;
         ui.input(|input| {
-            if ShortcutHandler::is_run_simulation_pressed(input, state.keyboard_scheme) {
-                state.run_simulation();
-            }
-            if ShortcutHandler::is_cancel_pressed(input) {
-                state.active_tool = CanvasTool::Select;
-                state.wiring_start_pin = None;
-                state.marquee_start = None;
-                state.marquee_current = None;
-            }
-            if ShortcutHandler::is_add_wire_pressed(input, state.keyboard_scheme) {
-                state.active_tool = CanvasTool::Wire;
-            }
-            if ShortcutHandler::is_rotate_pressed(input, state.keyboard_scheme) {
-                if let Some(id) = state.selected_component_id {
-                    if let Some(comp) = state.schematic.components.iter_mut().find(|c| c.id == id) {
-                        comp.rotation_deg = (comp.rotation_deg + 90) % 360;
+            if !any_modal_open && !text_edit_active {
+                if ShortcutHandler::is_run_simulation_pressed(input, state.keyboard_scheme) {
+                    state.run_simulation();
+                }
+                if ShortcutHandler::is_cancel_pressed(input) {
+                    state.active_tool = CanvasTool::Select;
+                    state.wiring_start_pin = None;
+                    state.wiring_waypoints.clear();
+                    state.marquee_start = None;
+                    state.marquee_current = None;
+                }
+                if ShortcutHandler::is_add_wire_pressed(input, state.keyboard_scheme) {
+                    state.active_tool = CanvasTool::Wire;
+                }
+                if ShortcutHandler::is_rotate_pressed(input, state.keyboard_scheme) {
+                    if let Some(id) = state.selected_component_id {
+                        if let Some(comp) =
+                            state.schematic.components.iter_mut().find(|c| c.id == id)
+                        {
+                            comp.rotation_deg = (comp.rotation_deg + 90) % 360;
+                        }
                     }
                 }
-            }
-            if ShortcutHandler::is_delete_pressed(input, state.keyboard_scheme) {
-                let comps: Vec<usize> = state
-                    .selected_component_ids
-                    .iter()
-                    .copied()
-                    .chain(state.selected_component_id)
-                    .collect();
-                let wires: Vec<usize> = state
-                    .selected_wire_ids
-                    .iter()
-                    .copied()
-                    .chain(state.selected_wire_id)
-                    .collect();
-                state.schematic.remove_selection(&comps, &wires);
-                state.selected_component_id = None;
-                state.selected_wire_id = None;
-                state.selected_component_ids.clear();
-                state.selected_wire_ids.clear();
+                if input.key_pressed(egui::Key::A) && !input.modifiers.ctrl && !input.modifiers.alt
+                {
+                    state.unified_catalog =
+                        core_pcb::unified_component::UnifiedComponentCatalog::build();
+                    state.show_quick_add = true;
+                    state.quick_add_query.clear();
+                    state.quick_add_selected_idx = 0;
+                    state.quick_add_just_opened = true;
+                    let fallback = state
+                        .last_canvas_rect
+                        .map(|r| r.center())
+                        .unwrap_or_else(|| pos2(400.0, 300.0));
+                    state.quick_add_pos = match input.pointer.hover_pos() {
+                        Some(p)
+                            if state
+                                .last_canvas_rect
+                                .map(|r| r.contains(p))
+                                .unwrap_or(true) =>
+                        {
+                            p
+                        }
+                        _ => fallback,
+                    };
+                }
+                if ShortcutHandler::is_delete_pressed(input, state.keyboard_scheme) {
+                    let comps: Vec<usize> = state
+                        .selected_component_ids
+                        .iter()
+                        .copied()
+                        .chain(state.selected_component_id)
+                        .collect();
+                    let wires: Vec<usize> = state
+                        .selected_wire_ids
+                        .iter()
+                        .copied()
+                        .chain(state.selected_wire_id)
+                        .collect();
+                    state.schematic.remove_selection(&comps, &wires);
+                    state.selected_component_id = None;
+                    state.selected_wire_id = None;
+                    state.selected_component_ids.clear();
+                    state.selected_wire_ids.clear();
+                }
             }
         });
 
@@ -590,71 +907,351 @@ impl SimulationView {
             Self::render_top_toolbar(ui, state);
             ui.separator();
 
-            // Main split: Left Canvas + Scope | Right Inspection & Results
-            ui.horizontal(|ui| {
-                let avail_width = ui.available_width();
-                let canvas_width = (avail_width * 0.65).max(450.0);
+            let total_avail_h = ui.available_height().max(380.0);
+            let total_avail_w = ui.available_width();
 
-                ui.vertical(|ui| {
-                    ui.set_width(canvas_width);
-                    let avail_h = ui.available_height();
-                    let scope_h = if state.show_scope_panel {
-                        state
-                            .scope_height
-                            .clamp(220.0, (avail_h - 160.0).max(220.0))
-                    } else {
-                        0.0
-                    };
-                    let splitter_h = if state.show_scope_panel { 6.0 } else { 0.0 };
-                    let canvas_h = (avail_h - scope_h - splitter_h - 16.0).max(180.0);
+            // Main split: Left Vertical Tool Palette | Canvas + Scope | Resizable Splitter | Right Inspection & Results
+            ui.allocate_ui(vec2(total_avail_w, total_avail_h), |ui| {
+                ui.horizontal(|ui| {
+                    // Persistent Left-Side Vertical Drawing Tool Palette (Original SVG Icons)
+                    ui.vertical(|ui| {
+                        ui.set_width(36.0);
+                        ui.set_min_height(total_avail_h);
+                        if icon_toggle(
+                            ui,
+                            IconKind::Select,
+                            state.active_tool == CanvasTool::Select,
+                            None,
+                            "Select & Drag (Esc / S)",
+                        )
+                        .clicked()
+                        {
+                            state.active_tool = CanvasTool::Select;
+                            state.wiring_start_pin = None;
+                        }
+                        if icon_toggle(
+                            ui,
+                            IconKind::WireRoute,
+                            state.active_tool == CanvasTool::Wire,
+                            None,
+                            "Draw Wire (W)",
+                        )
+                        .clicked()
+                        {
+                            state.active_tool = CanvasTool::Wire;
+                            state.wiring_start_pin = None;
+                        }
+                        if icon_button(ui, IconKind::Rotate, None, "Rotate Selected 90° (R)")
+                            .clicked()
+                        {
+                            if let Some(id) = state.selected_component_id {
+                                if let Some(comp) =
+                                    state.schematic.components.iter_mut().find(|c| c.id == id)
+                                {
+                                    comp.rotation_deg = (comp.rotation_deg + 90) % 360;
+                                }
+                            }
+                        }
+                        if icon_button(ui, IconKind::Delete, None, "Delete Selected (Del)")
+                            .clicked()
+                        {
+                            let comps: Vec<usize> = state
+                                .selected_component_ids
+                                .iter()
+                                .copied()
+                                .chain(state.selected_component_id)
+                                .collect();
+                            let wires: Vec<usize> = state
+                                .selected_wire_ids
+                                .iter()
+                                .copied()
+                                .chain(state.selected_wire_id)
+                                .collect();
+                            state.schematic.remove_selection(&comps, &wires);
+                            state.selected_component_id = None;
+                            state.selected_wire_id = None;
+                            state.selected_component_ids.clear();
+                            state.selected_wire_ids.clear();
+                        }
+                        ui.separator();
+                        if icon_button(ui, IconKind::ZoomFit, None, "Zoom to Fit (F)").clicked() {
+                            state.needs_auto_fit = true;
+                        }
+                        if icon_button(ui, IconKind::ZoomIn, None, "Zoom In (+)").clicked() {
+                            state.zoom = (state.zoom * 1.15).clamp(0.15, 5.0);
+                        }
+                        if icon_button(ui, IconKind::ZoomOut, None, "Zoom Out (-)").clicked() {
+                            state.zoom = (state.zoom / 1.15).clamp(0.15, 5.0);
+                        }
+                    });
+                    ui.separator();
 
-                    ui.allocate_ui(vec2(canvas_width, canvas_h), |ui| {
-                        Self::render_canvas(ui, state);
+                    let right_w = state
+                        .right_panel_width
+                        .clamp(240.0, (total_avail_w - 420.0).max(240.0));
+                    let canvas_width = (total_avail_w - right_w - 52.0).max(320.0);
+
+                    ui.vertical(|ui| {
+                        ui.set_width(canvas_width);
+                        ui.set_min_height(total_avail_h);
+                        let scope_h = if state.show_scope_panel {
+                            state
+                                .scope_height
+                                .clamp(220.0, (total_avail_h - 160.0).max(220.0))
+                        } else {
+                            0.0
+                        };
+                        let splitter_h = if state.show_scope_panel { 6.0 } else { 0.0 };
+                        let canvas_h = if state.show_scope_panel {
+                            (total_avail_h - scope_h - splitter_h - 12.0).max(180.0)
+                        } else {
+                            total_avail_h.max(180.0)
+                        };
+
+                        ui.allocate_ui(vec2(canvas_width, canvas_h), |ui| {
+                            Self::render_canvas(ui, state);
+                        });
+
+                        if state.show_scope_panel {
+                            // Interactive resizable splitter between canvas and scope panel
+                            let (splitter_rect, splitter_resp) = ui
+                                .allocate_exact_size(vec2(canvas_width, splitter_h), Sense::drag());
+                            let is_hovered = splitter_resp.hovered() || splitter_resp.dragged();
+                            let splitter_color = if is_hovered {
+                                MatteBlackTheme::ACCENT
+                            } else {
+                                Theme::border()
+                            };
+                            ui.painter().rect_filled(
+                                splitter_rect,
+                                CornerRadius::same(1),
+                                splitter_color,
+                            );
+
+                            if is_hovered {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                            }
+                            if splitter_resp.dragged() {
+                                state.scope_height = (state.scope_height
+                                    - splitter_resp.drag_delta().y)
+                                    .clamp(220.0, (total_avail_h - 160.0).max(220.0));
+                                state.ui_config.scope_height = state.scope_height;
+                                let _ = state.ui_config.save();
+                            }
+
+                            ui.add_space(4.0);
+                            Self::render_scope_panel(ui, state, canvas_width, scope_h);
+                            ui.add_space(4.0);
+                        }
                     });
 
-                    if state.show_scope_panel {
-                        // Interactive resizable splitter between canvas and scope panel
-                        let (splitter_rect, splitter_resp) =
-                            ui.allocate_exact_size(vec2(canvas_width, splitter_h), Sense::drag());
-                        let is_hovered = splitter_resp.hovered() || splitter_resp.dragged();
-                        let splitter_color = if is_hovered {
-                            MatteBlackTheme::ACCENT
-                        } else {
-                            Theme::border()
-                        };
-                        ui.painter().rect_filled(
-                            splitter_rect,
-                            CornerRadius::same(1),
-                            splitter_color,
+                    // Step 5: Right-Side Vertical Drawing Tool Palette (Original SVG Icons)
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.set_width(36.0);
+                        ui.set_min_height(total_avail_h);
+                        if icon_toggle(
+                            ui,
+                            IconKind::Select,
+                            state.active_tool == CanvasTool::Select,
+                            None,
+                            "Select (Esc / S)",
+                        )
+                        .clicked()
+                        {
+                            state.active_tool = CanvasTool::Select;
+                            state.wiring_start_pin = None;
+                        }
+                        if icon_button(ui, IconKind::HighlightNet, None, "Highlight Net").clicked()
+                        {
+                            state.status_message =
+                                Some("Select a wire to inspect and highlight net.".into());
+                        }
+                        if icon_toggle(
+                            ui,
+                            IconKind::WireRoute,
+                            state.active_tool == CanvasTool::Wire,
+                            None,
+                            "Draw Wire (W)",
+                        )
+                        .clicked()
+                        {
+                            state.active_tool = CanvasTool::Wire;
+                            state.wiring_start_pin = None;
+                        }
+                        if icon_button(ui, IconKind::Bus, None, "Draw Bus").clicked() {
+                            state.active_tool = CanvasTool::Wire;
+                        }
+                        if icon_button(ui, IconKind::BusEntry, None, "Bus Entry").clicked() {
+                            state.active_tool = CanvasTool::Wire;
+                        }
+                        if icon_button(ui, IconKind::NoConnect, None, "Place No-Connect Flag")
+                            .clicked()
+                        {
+                            state.status_message = Some("No-Connect tool ready.".into());
+                        }
+                        if icon_button(ui, IconKind::Junction, None, "Place Junction").clicked() {
+                            state.active_tool = CanvasTool::Wire;
+                        }
+                        let gnd_resp = icon_button(
+                            ui,
+                            IconKind::Ground,
+                            None,
+                            "Place Power Symbol (+3.3V, +5V, +12V, GND, AGND, DGND)",
                         );
-
-                        if is_hovered {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                        gnd_resp.context_menu(|ui| {
+                            for (lbl, net) in [
+                                ("+3.3V", "+3.3V"),
+                                ("+5V", "+5V"),
+                                ("+12V", "+12V"),
+                                ("GND (0V)", "GND"),
+                                ("AGND", "AGND"),
+                                ("DGND", "DGND"),
+                            ] {
+                                if ui.button(lbl).clicked() {
+                                    let id = state.schematic.add_component(
+                                        ComponentKind::Ground,
+                                        260.0,
+                                        260.0,
+                                    );
+                                    if let Some(c) =
+                                        state.schematic.components.iter_mut().find(|c| c.id == id)
+                                    {
+                                        c.props.value_str = net.to_string();
+                                    }
+                                    state.selected_component_id = Some(id);
+                                    state.status_message =
+                                        Some(format!("Placed power symbol {}", net));
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                        if gnd_resp.clicked() {
+                            let id =
+                                state
+                                    .schematic
+                                    .add_component(ComponentKind::Ground, 260.0, 260.0);
+                            state.selected_component_id = Some(id);
+                            state.status_message = Some(
+                                "Placed GND (right-click icon for +3.3V/+5V/+12V/AGND/DGND)".into(),
+                            );
                         }
-                        if splitter_resp.dragged() {
-                            state.scope_height = (state.scope_height
-                                - splitter_resp.drag_delta().y)
-                                .clamp(220.0, (avail_h - 160.0).max(220.0));
-                            state.ui_config.scope_height = state.scope_height;
-                            let _ = state.ui_config.save();
+                        if icon_button(ui, IconKind::NetLabel, None, "Place Net Label").clicked() {
+                            let pos = state
+                                .selected_component_id
+                                .and_then(|id| {
+                                    state.schematic.components.iter().find(|c| c.id == id)
+                                })
+                                .map(|c| (c.pos_x + 30.0, c.pos_y - 20.0))
+                                .unwrap_or((220.0, 180.0));
+                            let idx = state.schematic.net_labels.len() + 1;
+                            state.schematic.add_net_label(
+                                &format!("NET_{}", idx),
+                                pos.0,
+                                pos.1,
+                                None,
+                            );
+                            state.status_message = Some(format!("Placed Net Label NET_{}", idx));
                         }
+                        if icon_button(ui, IconKind::Sync, None, "Choose Symbol (A)").clicked() {
+                            state.unified_catalog =
+                                core_pcb::unified_component::UnifiedComponentCatalog::build();
+                            state.show_quick_add = true;
+                            state.quick_add_query.clear();
+                            state.quick_add_selected_idx = 0;
+                            state.quick_add_just_opened = true;
+                        }
+                        if icon_button(ui, IconKind::Sheet, None, "Toggle Print Frame").clicked() {
+                            state.show_print_frame = !state.show_print_frame;
+                        }
+                        if icon_button(ui, IconKind::TextTool, None, "Place Text").clicked() {
+                            state.status_message = Some("Text annotation ready.".into());
+                        }
+                        if icon_button(ui, IconKind::RectShape, None, "Draw Rectangle").clicked() {
+                            state.status_message = Some("Graphic Rectangle tool.".into());
+                        }
+                        if icon_button(ui, IconKind::CircleShape, None, "Draw Circle").clicked() {
+                            state.status_message = Some("Graphic Circle tool.".into());
+                        }
+                        if icon_button(ui, IconKind::Rotate, None, "Rotate Selected 90° (R)")
+                            .clicked()
+                        {
+                            if let Some(id) = state.selected_component_id {
+                                if let Some(comp) =
+                                    state.schematic.components.iter_mut().find(|c| c.id == id)
+                                {
+                                    comp.rotation_deg = (comp.rotation_deg + 90) % 360;
+                                }
+                            }
+                        }
+                        if icon_button(ui, IconKind::Delete, None, "Delete Selected (Del)")
+                            .clicked()
+                        {
+                            let comps: Vec<usize> = state
+                                .selected_component_ids
+                                .iter()
+                                .copied()
+                                .chain(state.selected_component_id)
+                                .collect();
+                            let wires: Vec<usize> = state
+                                .selected_wire_ids
+                                .iter()
+                                .copied()
+                                .chain(state.selected_wire_id)
+                                .collect();
+                            state.schematic.remove_selection(&comps, &wires);
+                            state.selected_component_id = None;
+                            state.selected_wire_id = None;
+                            state.selected_component_ids.clear();
+                            state.selected_wire_ids.clear();
+                        }
+                    });
 
-                        ui.add_space(4.0);
-                        Self::render_scope_panel(ui, state, canvas_width, scope_h);
-                        ui.add_space(4.0);
+                    // Interactive horizontal-resize splitter between Canvas and Right Panel
+                    let (v_splitter_rect, v_splitter_resp) =
+                        ui.allocate_exact_size(vec2(6.0, total_avail_h), Sense::drag());
+                    let v_hovered = v_splitter_resp.hovered() || v_splitter_resp.dragged();
+                    let v_color = if v_hovered {
+                        MatteBlackTheme::ACCENT_TEXT
+                    } else {
+                        Theme::border()
+                    };
+                    ui.painter()
+                        .rect_filled(v_splitter_rect, CornerRadius::same(1), v_color);
+                    if v_hovered {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     }
-                });
+                    if v_splitter_resp.dragged() {
+                        state.right_panel_width = (state.right_panel_width
+                            - v_splitter_resp.drag_delta().x)
+                            .clamp(240.0, (total_avail_w - 380.0).max(240.0));
+                        state.ui_config.right_panel_width = state.right_panel_width;
+                        let _ = state.ui_config.save();
+                    }
 
-                ui.separator();
-
-                // Right Panel: Component Properties, Analysis Settings & Results Plot
-                ui.vertical(|ui| {
-                    Self::render_right_panel(ui, state);
+                    // Right Panel: Component Properties, Analysis Settings & Results Plot
+                    ui.vertical(|ui| {
+                        ui.set_width(right_w);
+                        ui.set_min_height(total_avail_h);
+                        Self::render_right_panel(ui, state);
+                    });
                 });
             });
         });
 
         // Popovers & Modals
+        if state.show_quick_add {
+            Self::render_quick_add_popup(ui, state);
+        }
+        if state.show_renode_console {
+            Self::render_renode_console_modal(ui, state);
+        }
+        if state.show_plugin_creator {
+            Self::render_plugin_creator_modal(ui, state);
+        }
+        if state.show_behavioral_sensors {
+            Self::render_behavioral_sensors_modal(ui, state);
+        }
         if state.show_clock_popover {
             Self::render_clock_popover(ui, state);
         }
@@ -670,7 +1267,7 @@ impl SimulationView {
     }
 
     fn render_top_toolbar(ui: &mut Ui, state: &mut SimulationViewState) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new("⚡ Circuit Simulation")
                     .strong()
@@ -680,35 +1277,98 @@ impl SimulationView {
 
             // Run Simulation Button
             let run_label = if state.is_simulating {
-                "⏳ Simulating..."
+                "Simulating..."
             } else {
-                "▶ Run Simulation"
+                "Run Simulation"
             };
-            let run_btn =
-                egui::Button::new(RichText::new(run_label).strong().color(MatteBlackTheme::OK));
-            if ui
-                .add(run_btn)
-                .on_hover_text("Execute SPICE netlist in ngspice (F8 / F5)")
-                .clicked()
+            if icon_toggle(
+                ui,
+                IconKind::Play,
+                state.is_simulating,
+                Some(run_label),
+                "Execute SPICE netlist in ngspice (F8 / F5)",
+            )
+            .clicked()
             {
                 state.run_simulation();
+            }
+
+            if icon_button(
+                ui,
+                IconKind::Sync,
+                Some("Run on Virtual Hardware"),
+                "Launch Renode with the built STM32 ARM ELF binary",
+            )
+            .clicked()
+            {
+                state.trigger_virtual_hardware();
+            }
+
+            if icon_button(
+                ui,
+                IconKind::Plugin,
+                Some("New Plugin"),
+                "Create an external/custom component plugin (JSON + SPICE + C driver stub)",
+            )
+            .clicked()
+            {
+                state.show_plugin_creator = true;
+            }
+
+            if icon_button(
+                ui,
+                IconKind::Scope,
+                Some("Behavioral Sensors"),
+                "Behavioral (Non-Electrical) Virtual Sensors bridged to Renode firmware",
+            )
+            .clicked()
+            {
+                state.show_behavioral_sensors = true;
+            }
+
+            if icon_toggle(
+                ui,
+                IconKind::Sheet,
+                state.show_print_frame,
+                Some("Print Frame"),
+                "Toggle A4 Drawing-Sheet Frame & Title Block (hidden by default)",
+            )
+            .clicked()
+            {
+                state.show_print_frame = !state.show_print_frame;
             }
 
             ui.separator();
 
             // Tool buttons: Select, Wire, Rotate, Delete
             let is_sel = state.active_tool == CanvasTool::Select;
-            if ui.selectable_label(is_sel, "↖ Select").clicked() {
+            if icon_toggle(ui, IconKind::Select, is_sel, Some("Select"), "Select (Esc)").clicked() {
                 state.active_tool = CanvasTool::Select;
                 state.wiring_start_pin = None;
+                state.wiring_waypoints.clear();
             }
 
             let is_wire = state.active_tool == CanvasTool::Wire;
-            if ui.selectable_label(is_wire, "〰 Wire (W)").clicked() {
+            if icon_toggle(
+                ui,
+                IconKind::WireRoute,
+                is_wire,
+                Some("Wire (W)"),
+                "Draw Orthogonal Wire (W)",
+            )
+            .clicked()
+            {
                 state.active_tool = CanvasTool::Wire;
             }
 
-            if ui.button("⟳ Rotate (R)").clicked() {
+            if icon_button(
+                ui,
+                IconKind::Rotate,
+                Some("Rotate (R)"),
+                "Rotate Selected 90° (R)",
+            )
+            .clicked()
+            {
                 if let Some(id) = state.selected_component_id {
                     if let Some(comp) = state.schematic.components.iter_mut().find(|c| c.id == id) {
                         comp.rotation_deg = (comp.rotation_deg + 90) % 360;
@@ -716,7 +1376,106 @@ impl SimulationView {
                 }
             }
 
-            if ui.button("🗑 Delete (Del)").clicked() {
+            if icon_button(ui, IconKind::Rotate, None, "Rotate Counterclockwise 90°").clicked() {
+                if let Some(id) = state.selected_component_id {
+                    if let Some(comp) = state.schematic.components.iter_mut().find(|c| c.id == id) {
+                        comp.rotation_deg = (comp.rotation_deg + 270) % 360;
+                    }
+                }
+            }
+
+            if icon_button(ui, IconKind::MirrorH, None, "Mirror Horizontally").clicked() {
+                if let Some(id) = state.selected_component_id {
+                    if let Some(comp) = state.schematic.components.iter_mut().find(|c| c.id == id) {
+                        comp.flipped_h = !comp.flipped_h;
+                    }
+                }
+            }
+
+            if icon_button(
+                ui,
+                IconKind::Stackup,
+                None,
+                "Schematic Setup (A4 Sheet / Grid)",
+            )
+            .clicked()
+            {
+                state.show_print_frame = !state.show_print_frame;
+            }
+
+            if icon_button(ui, IconKind::Drc, None, "Electrical Rules Check (ERC)").clicked() {
+                let has_gnd = state
+                    .schematic
+                    .components
+                    .iter()
+                    .any(|c| c.kind == ComponentKind::Ground);
+                state.status_message = Some(if has_gnd {
+                    format!(
+                        "ERC OK: {} components, {} wires, Ground reference present",
+                        state.schematic.components.len(),
+                        state.schematic.wires.len()
+                    )
+                } else {
+                    "ERC Warning: No Ground (0V) reference symbol on schematic".into()
+                });
+            }
+
+            if icon_button(
+                ui,
+                IconKind::Via,
+                None,
+                "Assign Footprints (Open Unified Library)",
+            )
+            .clicked()
+            {
+                state.unified_catalog =
+                    core_pcb::unified_component::UnifiedComponentCatalog::build();
+                state.show_quick_add = true;
+                state.quick_add_query.clear();
+                state.quick_add_selected_idx = 0;
+                state.quick_add_just_opened = true;
+            }
+
+            if icon_button(
+                ui,
+                IconKind::Sync,
+                Some("To PCB"),
+                "Validate footprints & switch to PCB Editor",
+            )
+            .clicked()
+            {
+                let missing: Vec<String> = state
+                    .schematic
+                    .components
+                    .iter()
+                    .filter(|c| {
+                        c.kind != ComponentKind::Ground
+                            && c.props
+                                .footprint_name
+                                .as_deref()
+                                .map(|s| s.trim().is_empty())
+                                .unwrap_or(false)
+                    })
+                    .map(|c| c.ref_des.clone())
+                    .collect();
+                if !missing.is_empty() {
+                    state.simulation_error = Some(format!(
+                        "Missing footprint assignment for: {}",
+                        missing.join(", ")
+                    ));
+                } else {
+                    state.switch_to_pcb_requested = true;
+                }
+            }
+
+            if icon_button(
+                ui,
+                IconKind::Delete,
+                Some("Delete (Del)"),
+                "Delete Selected (Del)",
+            )
+            .clicked()
+            {
                 let comps: Vec<usize> = state
                     .selected_component_ids
                     .iter()
@@ -740,10 +1499,14 @@ impl SimulationView {
 
             // Scope toggle button
             let scope_active = state.show_scope_panel;
-            if ui
-                .selectable_label(scope_active, "📈 Oscilloscope")
-                .on_hover_text("Toggle mixed-signal digital+analog scope")
-                .clicked()
+            if icon_toggle(
+                ui,
+                IconKind::Scope,
+                scope_active,
+                Some("Oscilloscope"),
+                "Toggle mixed-signal digital+analog scope",
+            )
+            .clicked()
             {
                 state.show_scope_panel = !state.show_scope_panel;
                 state.ui_config.scope_visible = state.show_scope_panel;
@@ -772,12 +1535,14 @@ impl SimulationView {
                     state.animate_current_flow = true;
                 }
             }
-            if ui
-                .selectable_label(state.animate_current_flow, "▶ Live Flow")
-                .on_hover_text(
-                    "Toggle live current-flow particle animation (paused by default to save CPU)",
-                )
-                .clicked()
+            if icon_toggle(
+                ui,
+                IconKind::Play,
+                state.animate_current_flow,
+                Some("Live Flow"),
+                "Toggle live current-flow particle animation (paused by default to save CPU)",
+            )
+            .clicked()
             {
                 state.animate_current_flow = !state.animate_current_flow;
             }
@@ -785,18 +1550,24 @@ impl SimulationView {
             ui.separator();
 
             // Netlist & Known-Answer Validation buttons
-            if ui
-                .button("📋 Netlist")
-                .on_hover_text("Inspect generated SPICE netlist")
-                .clicked()
+            if icon_button(
+                ui,
+                IconKind::Sheet,
+                Some("Netlist"),
+                "Inspect generated SPICE netlist",
+            )
+            .clicked()
             {
                 state.show_netlist_modal = true;
             }
 
-            if ui
-                .button("🔬 Known-Answer Tests")
-                .on_hover_text("Run textbook validation test cases")
-                .clicked()
+            if icon_button(
+                ui,
+                IconKind::Drc,
+                Some("Known-Answer Tests"),
+                "Run textbook validation test cases",
+            )
+            .clicked()
             {
                 state.validation_results = CircuitValidator::run_all()
                     .into_iter()
@@ -904,6 +1675,10 @@ impl SimulationView {
             vec2(ui.available_width(), ui.available_height().max(380.0)),
             Sense::click_and_drag(),
         );
+        state.last_canvas_rect = Some(canvas_rect);
+        if response.clicked() || response.drag_started() {
+            response.request_focus();
+        }
 
         // Auto-run Zoom to Fit on first open
         if state.needs_auto_fit && canvas_rect.width() > 100.0 && canvas_rect.height() > 100.0 {
@@ -944,9 +1719,12 @@ impl SimulationView {
             }
         }
 
-        // Panning: middle-drag, space+drag, or left-drag on background
+        // Panning: middle-drag, right-drag, space+drag, or left-drag on background
         let is_space = ui.input(|i| i.key_down(egui::Key::Space));
-        if response.dragged_by(egui::PointerButton::Middle) || (is_space && response.dragged()) {
+        if response.dragged_by(egui::PointerButton::Middle)
+            || response.dragged_by(egui::PointerButton::Secondary)
+            || (is_space && response.dragged())
+        {
             state.pan_offset += response.drag_delta();
         } else if response.dragged()
             && state.selected_component_id.is_none()
@@ -991,6 +1769,47 @@ impl SimulationView {
             y += grid_size;
         }
 
+        // KiCad-style Schematic Sheet Border & Bottom-Right Title Block (Hidden by default, toggleable via "Print Frame")
+        if state.show_print_frame {
+            let sheet_rect = canvas_rect.shrink(10.0);
+            if sheet_rect.width() > 260.0 && sheet_rect.height() > 160.0 {
+                let sheet_stroke = Stroke::new(1.0_f32, Theme::border_strong());
+                painter.rect_stroke(
+                    sheet_rect,
+                    CornerRadius::ZERO,
+                    sheet_stroke,
+                    egui::StrokeKind::Inside,
+                );
+                let tb_w = 210.0_f32;
+                let tb_h = 46.0_f32;
+                let tb_rect = Rect::from_min_size(
+                    pos2(sheet_rect.max.x - tb_w, sheet_rect.max.y - tb_h),
+                    vec2(tb_w, tb_h),
+                );
+                painter.rect_filled(tb_rect, CornerRadius::ZERO, Theme::panel_bg());
+                painter.rect_stroke(
+                    tb_rect,
+                    CornerRadius::ZERO,
+                    sheet_stroke,
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    pos2(tb_rect.min.x + 6.0, tb_rect.min.y + 12.0),
+                    Align2::LEFT_CENTER,
+                    format!("Title: {}  |  Size: A4", state.schematic.title),
+                    egui::FontId::proportional(9.5),
+                    Theme::text_primary(),
+                );
+                painter.text(
+                    pos2(tb_rect.min.x + 6.0, tb_rect.min.y + 30.0),
+                    Align2::LEFT_CENTER,
+                    "Embedded Studio | Date: 2026-11-29 | Rev: 1.0",
+                    egui::FontId::proportional(8.5),
+                    Theme::text_disabled(),
+                );
+            }
+        }
+
         let pan = state.pan_offset;
         let zoom = state.zoom;
         let to_screen = |pos: Pos2| -> Pos2 {
@@ -999,6 +1818,18 @@ impl SimulationView {
                 canvas_rect.min.y + pan.y + pos.y * zoom,
             )
         };
+
+        if let Some(mpos) = ui.ctx().pointer_latest_pos() {
+            if canvas_rect.contains(mpos) {
+                state.cursor_world = (
+                    (mpos.x - canvas_rect.min.x - pan.x) / zoom,
+                    (mpos.y - canvas_rect.min.y - pan.y) / zoom,
+                );
+                if response.clicked() {
+                    state.last_click_world = state.cursor_world;
+                }
+            }
+        }
 
         // Compute Pin Screen Coordinates
         let mut pin_screen_coords: HashMap<PinAddress, Pos2> = HashMap::new();
@@ -1051,42 +1882,53 @@ impl SimulationView {
             if let (Some(&p1), Some(&p2)) =
                 (pin_screen_coords.get(&w.from), pin_screen_coords.get(&w.to))
             {
-                // Orthogonal routing (L-bend)
-                let mid = pos2(p2.x, p1.y);
+                let wp_screen: Vec<Pos2> = w
+                    .waypoints
+                    .iter()
+                    .map(|&(wx, wy)| to_screen(pos2(wx, wy)))
+                    .collect();
+                let pts = orthogonal_wire_points(p1, &wp_screen, p2);
+                let mid = pts.get(1).copied().unwrap_or(pos2(p2.x, p1.y));
                 let is_wire_sel =
                     state.selected_wire_id == Some(w.id) || state.selected_wire_ids.contains(&w.id);
+                let is_net_hi = state.highlighted_net.as_ref().is_some_and(|hn| {
+                    state
+                        .schematic
+                        .resolve_nets()
+                        .get(&w.from)
+                        .is_some_and(|wn| wn == hn)
+                });
 
-                let stroke = if is_wire_sel {
-                    Stroke::new(3.0_f32, MatteBlackTheme::ACCENT)
+                let stroke = if is_wire_sel || is_net_hi {
+                    Stroke::new(3.0_f32, MatteBlackTheme::WARN)
                 } else {
                     wire_stroke
                 };
 
                 // Check hit testing for click selection on wire
                 if let Some(mpos) = mouse_pos {
-                    if response.clicked() {
-                        let d1 = dist_to_segment(mpos, p1, mid);
-                        let d2 = dist_to_segment(mpos, mid, p2);
-                        if d1 <= 6.0 || d2 <= 6.0 {
-                            clicked_wire_id = Some(w.id);
-                        }
+                    if response.clicked()
+                        && pts
+                            .windows(2)
+                            .any(|seg| dist_to_segment(mpos, seg[0], seg[1]) <= 6.0)
+                    {
+                        clicked_wire_id = Some(w.id);
                     }
                 }
 
-                // Draw wire lines
-                painter.line_segment([p1, mid], stroke);
-                painter.line_segment([mid, p2], stroke);
+                // Draw strictly horizontal/vertical wire segments
+                for seg in pts.windows(2) {
+                    painter.line_segment([seg[0], seg[1]], stroke);
+                }
 
                 if is_wire_sel {
                     // Selection halo
-                    painter.line_segment(
-                        [p1, mid],
-                        Stroke::new(6.0_f32, MatteBlackTheme::SELECTION_BG),
-                    );
-                    painter.line_segment(
-                        [mid, p2],
-                        Stroke::new(6.0_f32, MatteBlackTheme::SELECTION_BG),
-                    );
+                    for seg in pts.windows(2) {
+                        painter.line_segment(
+                            [seg[0], seg[1]],
+                            Stroke::new(6.0_f32, MatteBlackTheme::SELECTION_BG),
+                        );
+                    }
 
                     // Show inline readout badge on wire
                     if let Some(cur_info) = state.get_wire_current(w.id) {
@@ -1145,16 +1987,25 @@ impl SimulationView {
                 .request_repaint_after(std::time::Duration::from_millis(66));
         }
 
-        // Live wire from start pin to mouse position
+        // Live orthogonal H/V wire preview from start pin through placed corners to mouse
         if let Some(ref from_addr) = state.wiring_start_pin {
             if let Some(&p1) = pin_screen_coords.get(from_addr) {
                 if let Some(hover_pos) = ui.ctx().pointer_latest_pos() {
-                    let mid = pos2(hover_pos.x, p1.y);
-                    painter.line_segment([p1, mid], Stroke::new(1.5_f32, MatteBlackTheme::WARN));
-                    painter.line_segment(
-                        [mid, hover_pos],
-                        Stroke::new(1.5_f32, MatteBlackTheme::WARN),
-                    );
+                    let wp_screen: Vec<Pos2> = state
+                        .wiring_waypoints
+                        .iter()
+                        .map(|&w| to_screen(w))
+                        .collect();
+                    let pts = orthogonal_wire_points(p1, &wp_screen, hover_pos);
+                    for seg in pts.windows(2) {
+                        painter.line_segment(
+                            [seg[0], seg[1]],
+                            Stroke::new(1.5_f32, MatteBlackTheme::WARN),
+                        );
+                    }
+                    for &wp in &wp_screen {
+                        painter.circle_filled(wp, 3.0, MatteBlackTheme::WARN);
+                    }
                 }
             }
         }
@@ -1264,6 +2115,30 @@ impl SimulationView {
                     );
                 }
                 ComponentKind::Diode => {
+                    let is_led = matches!(
+                        c.props.diode_model,
+                        Some(DiodeModel::LedRed)
+                            | Some(DiodeModel::LedGreen)
+                            | Some(DiodeModel::LedBlue)
+                            | Some(DiodeModel::LedWhite)
+                            | Some(DiodeModel::LedIr)
+                    );
+                    let pa5_on = state
+                        .virtual_hw_pa5_high
+                        .load(std::sync::atomic::Ordering::SeqCst);
+                    let renode_active = state
+                        .renode_running
+                        .load(std::sync::atomic::Ordering::SeqCst);
+                    if renode_active {
+                        ui.ctx().request_repaint();
+                    }
+                    if is_led && pa5_on {
+                        painter.circle_filled(
+                            center_screen,
+                            18.0 * state.zoom,
+                            MatteBlackTheme::OK,
+                        );
+                    }
                     let p1 = pos2(
                         center_screen.x - 10.0 * state.zoom,
                         center_screen.y - 10.0 * state.zoom,
@@ -1277,6 +2152,20 @@ impl SimulationView {
                     painter.line_segment([p2, p3], body_stroke);
                     painter.line_segment([p3, p1], body_stroke);
                     painter.line_segment([pos2(p3.x, p1.y), pos2(p3.x, p2.y)], body_stroke);
+                    if is_led && renode_active {
+                        let state_lbl = if pa5_on { "PA5: ON" } else { "PA5: OFF" };
+                        painter.text(
+                            pos2(center_screen.x, center_screen.y + 20.0 * state.zoom),
+                            Align2::CENTER_TOP,
+                            state_lbl,
+                            egui::FontId::proportional(9.5),
+                            if pa5_on {
+                                MatteBlackTheme::OK_TEXT
+                            } else {
+                                Theme::text_disabled()
+                            },
+                        );
+                    }
                 }
                 ComponentKind::VoltageSource | ComponentKind::CurrentSource => {
                     let radius = 15.0 * state.zoom;
@@ -1333,11 +2222,12 @@ impl SimulationView {
                 }
                 ComponentKind::Microcontroller => {
                     let pins = c.pins();
-                    let left_pins: Vec<(usize, &str)> = pins[0..4]
+                    let mid = pins.len().div_ceil(2);
+                    let left_pins: Vec<(usize, &str)> = pins[..mid]
                         .iter()
                         .map(|p| (p.pin_id, p.name.as_str()))
                         .collect();
-                    let right_pins: Vec<(usize, &str)> = pins[4..8]
+                    let right_pins: Vec<(usize, &str)> = pins[mid..]
                         .iter()
                         .map(|p| (p.pin_id, p.name.as_str()))
                         .collect();
@@ -1558,7 +2448,9 @@ impl SimulationView {
                     if (max_x - min_x) > 6.0 || (max_y - min_y) > 6.0 {
                         let m_bbox =
                             core_simulation::layout::BoundingBox::new(min_x, min_y, max_x, max_y);
-                        let (comps, wires) = state.schematic.select_intersecting(&m_bbox);
+                        let (comps, wires) = state
+                            .schematic
+                            .select_intersecting_filtered(&m_bbox, &state.selection_filter);
                         state.selected_component_ids = comps.into_iter().collect();
                         state.selected_wire_ids = wires.into_iter().collect();
                         state.selected_component_id =
@@ -1589,33 +2481,281 @@ impl SimulationView {
             state.selected_wire_ids.clear();
             if let Some(start_pin) = state.wiring_start_pin.take() {
                 if start_pin != pin {
-                    state.schematic.add_wire(start_pin, pin);
-                    state.status_message = Some("Wire connected.".into());
+                    let wps: Vec<(f32, f32)> = state
+                        .wiring_waypoints
+                        .drain(..)
+                        .map(|p| (p.x, p.y))
+                        .collect();
+                    state.schematic.add_wire_with_waypoints(start_pin, pin, wps);
+                    state.status_message = Some("Orthogonal wire connected.".into());
+                } else {
+                    state.wiring_waypoints.clear();
                 }
             } else {
+                state.wiring_waypoints.clear();
                 state.wiring_start_pin = Some(pin);
-                state.status_message = Some("Click target pin to complete wire connection.".into());
+                state.status_message =
+                    Some("Click empty canvas to place H/V corner, or click target pin.".into());
             }
         } else if let Some(comp_id) = clicked_component_id {
-            state.selected_component_id = Some(comp_id);
-            state.selected_component_ids.clear();
-            state.selected_component_ids.insert(comp_id);
-            state.selected_wire_id = None;
-            state.selected_wire_ids.clear();
+            if state.selection_filter.symbols_footprints {
+                state.selected_component_id = Some(comp_id);
+                state.selected_component_ids.clear();
+                state.selected_component_ids.insert(comp_id);
+                state.selected_wire_id = None;
+                state.selected_wire_ids.clear();
+            }
             state.wiring_start_pin = None;
+            state.wiring_waypoints.clear();
         } else if let Some(wire_id) = clicked_wire_id {
-            state.selected_wire_id = Some(wire_id);
-            state.selected_wire_ids.clear();
-            state.selected_wire_ids.insert(wire_id);
-            state.selected_component_id = None;
-            state.selected_component_ids.clear();
+            if state.selection_filter.wires_traces {
+                state.selected_wire_id = Some(wire_id);
+                state.selected_wire_ids.clear();
+                state.selected_wire_ids.insert(wire_id);
+                state.selected_component_id = None;
+                state.selected_component_ids.clear();
+            }
             state.wiring_start_pin = None;
+            state.wiring_waypoints.clear();
         } else if response.clicked() {
-            state.selected_component_id = None;
-            state.selected_wire_id = None;
-            state.selected_component_ids.clear();
-            state.selected_wire_ids.clear();
-            state.wiring_start_pin = None;
+            if state.wiring_start_pin.is_some() {
+                if let Some(mpos) = ui.ctx().pointer_latest_pos() {
+                    let world_click = pos2(
+                        (mpos.x - canvas_rect.min.x - state.pan_offset.x) / state.zoom,
+                        (mpos.y - canvas_rect.min.y - state.pan_offset.y) / state.zoom,
+                    );
+                    let prev_world = state.wiring_waypoints.last().copied().or_else(|| {
+                        state.wiring_start_pin.as_ref().and_then(|addr| {
+                            pin_screen_coords.get(addr).map(|&sp| {
+                                pos2(
+                                    (sp.x - canvas_rect.min.x - state.pan_offset.x) / state.zoom,
+                                    (sp.y - canvas_rect.min.y - state.pan_offset.y) / state.zoom,
+                                )
+                            })
+                        })
+                    });
+                    if let Some(prev) = prev_world {
+                        let dx = (world_click.x - prev.x).abs();
+                        let dy = (world_click.y - prev.y).abs();
+                        let corner = if dx >= dy {
+                            pos2(world_click.x, prev.y)
+                        } else {
+                            pos2(prev.x, world_click.y)
+                        };
+                        state.wiring_waypoints.push(corner);
+                        state.status_message = Some(format!(
+                            "Placed H/V wire corner ({} corners) — click target pin or Esc to cancel.",
+                            state.wiring_waypoints.len()
+                        ));
+                    }
+                }
+            } else {
+                state.selected_component_id = None;
+                state.selected_wire_id = None;
+                state.selected_component_ids.clear();
+                state.selected_wire_ids.clear();
+            }
+        }
+
+        // Right-click Context Menu target detection & popup
+        if response.secondary_clicked() {
+            if let Some(mpos) = ui.ctx().pointer_latest_pos() {
+                let world_pt = pos2(
+                    (mpos.x - canvas_rect.min.x - state.pan_offset.x) / state.zoom,
+                    (mpos.y - canvas_rect.min.y - state.pan_offset.y) / state.zoom,
+                );
+                let hit_comp = state
+                    .schematic
+                    .components
+                    .iter()
+                    .find(|c| {
+                        let dx = (c.pos_x - world_pt.x).abs();
+                        let dy = (c.pos_y - world_pt.y).abs();
+                        dx <= 35.0 && dy <= 30.0
+                    })
+                    .map(|c| c.id);
+                if let Some(cid) = hit_comp {
+                    state.context_target = Some(SimContextTarget::Component(cid));
+                } else {
+                    let hit_wire = state
+                        .schematic
+                        .wires
+                        .iter()
+                        .find(|w| {
+                            if let (Some(&p1), Some(&p2)) =
+                                (pin_screen_coords.get(&w.from), pin_screen_coords.get(&w.to))
+                            {
+                                let wp_screen: Vec<Pos2> = w
+                                    .waypoints
+                                    .iter()
+                                    .map(|&(wx, wy)| to_screen(pos2(wx, wy)))
+                                    .collect();
+                                let pts = orthogonal_wire_points(p1, &wp_screen, p2);
+                                pts.windows(2)
+                                    .any(|seg| dist_to_segment(mpos, seg[0], seg[1]) <= 8.0)
+                            } else {
+                                false
+                            }
+                        })
+                        .map(|w| w.id);
+                    if let Some(wid) = hit_wire {
+                        state.context_target = Some(SimContextTarget::Wire(wid));
+                    } else {
+                        state.context_target = Some(SimContextTarget::Empty(world_pt));
+                    }
+                }
+            }
+        }
+
+        if let Some(ctx_target) = state.context_target.clone() {
+            response.context_menu(|ui| match ctx_target {
+                SimContextTarget::Component(cid) => {
+                    if icon_menu_item(ui, IconKind::Select, "Edit Properties").clicked() {
+                        state.selected_component_id = Some(cid);
+                        state.selected_component_ids.clear();
+                        state.selected_component_ids.insert(cid);
+                    }
+                    if icon_menu_item(ui, IconKind::Rotate, "Rotate 90° (R)").clicked() {
+                        if let Some(c) = state.schematic.components.iter_mut().find(|c| c.id == cid)
+                        {
+                            c.rotation_deg = (c.rotation_deg + 90) % 360;
+                        }
+                    }
+                    if icon_menu_item(ui, IconKind::MirrorH, "Mirror Horizontal").clicked() {
+                        if let Some(c) = state.schematic.components.iter_mut().find(|c| c.id == cid)
+                        {
+                            c.flipped_h = !c.flipped_h;
+                        }
+                    }
+                    if icon_menu_item(ui, IconKind::MirrorV, "Mirror Vertical").clicked() {
+                        if let Some(c) = state.schematic.components.iter_mut().find(|c| c.id == cid)
+                        {
+                            c.flipped_v = !c.flipped_v;
+                        }
+                    }
+                    if icon_menu_item(ui, IconKind::Select, "Move").clicked() {
+                        state.active_tool = CanvasTool::Select;
+                        state.selected_component_id = Some(cid);
+                        state.selected_component_ids.clear();
+                        state.selected_component_ids.insert(cid);
+                        if let Some(c) = state.schematic.components.iter().find(|c| c.id == cid) {
+                            state.clipboard_component = Some(c.clone());
+                        }
+                    }
+                    if icon_menu_item(ui, IconKind::HighlightNet, "Highlight Net").clicked() {
+                        let nets = state.schematic.resolve_nets();
+                        let net = nets
+                            .get(&PinAddress {
+                                component_id: cid,
+                                pin_id: 0,
+                            })
+                            .cloned();
+                        state.highlighted_net = net.clone();
+                        state.status_message = Some(format!(
+                            "Highlighted net: {}",
+                            net.as_deref().unwrap_or("None")
+                        ));
+                    }
+                    ui.separator();
+                    if icon_menu_item(ui, IconKind::Delete, "Delete (Del)").clicked() {
+                        state.schematic.remove_selection(&[cid], &[]);
+                        if state.selected_component_id == Some(cid) {
+                            state.selected_component_id = None;
+                        }
+                        state.selected_component_ids.remove(&cid);
+                    }
+                }
+                SimContextTarget::Wire(wid) => {
+                    if icon_menu_item(ui, IconKind::Junction, "Add Junction").clicked() {
+                        if let Some(w) = state.schematic.wires.iter().find(|w| w.id == wid).cloned()
+                        {
+                            let nets = state.schematic.resolve_nets();
+                            let net_name = nets
+                                .get(&w.from)
+                                .cloned()
+                                .unwrap_or_else(|| format!("NET_{}", wid));
+                            let pos = pin_screen_coords
+                                .get(&w.from)
+                                .map(|&p| {
+                                    (
+                                        (p.x - canvas_rect.min.x - state.pan_offset.x) / state.zoom,
+                                        (p.y - canvas_rect.min.y - state.pan_offset.y) / state.zoom,
+                                    )
+                                })
+                                .unwrap_or((100.0, 100.0));
+                            state
+                                .schematic
+                                .add_net_label(&net_name, pos.0, pos.1, Some(w.from));
+                            state.status_message =
+                                Some(format!("Added junction/label '{}' on wire", net_name));
+                        }
+                    }
+                    if icon_menu_item(ui, IconKind::HighlightNet, "Highlight Net").clicked() {
+                        if let Some(w) = state.schematic.wires.iter().find(|w| w.id == wid) {
+                            let net = state.schematic.resolve_nets().get(&w.from).cloned();
+                            state.highlighted_net = net.clone();
+                            state.status_message = Some(format!(
+                                "Highlighted net: {}",
+                                net.as_deref().unwrap_or("None")
+                            ));
+                        }
+                    }
+                    ui.separator();
+                    if icon_menu_item(ui, IconKind::Delete, "Delete Segment").clicked() {
+                        state.schematic.remove_selection(&[], &[wid]);
+                        if state.selected_wire_id == Some(wid) {
+                            state.selected_wire_id = None;
+                        }
+                        state.selected_wire_ids.remove(&wid);
+                    }
+                }
+                SimContextTarget::Empty(world_pt) => {
+                    if icon_menu_item(ui, IconKind::Sync, "Place Component (A)").clicked() {
+                        state.unified_catalog =
+                            core_pcb::unified_component::UnifiedComponentCatalog::build();
+                        state.show_quick_add = true;
+                        state.quick_add_query.clear();
+                        state.quick_add_selected_idx = 0;
+                        state.quick_add_just_opened = true;
+                        state.quick_add_pos = to_screen(world_pt);
+                    }
+                    let paste_src = state.clipboard_component.clone().or_else(|| {
+                        state.selected_component_id.and_then(|id| {
+                            state
+                                .schematic
+                                .components
+                                .iter()
+                                .find(|c| c.id == id)
+                                .cloned()
+                        })
+                    });
+                    if ui
+                        .add_enabled(paste_src.is_some(), |ui: &mut Ui| {
+                            icon_menu_item(ui, IconKind::Save, "Paste")
+                        })
+                        .clicked()
+                    {
+                        if let Some(src) = paste_src {
+                            let new_id = state
+                                .schematic
+                                .add_component(src.kind, world_pt.x, world_pt.y);
+                            if let Some(c) = state
+                                .schematic
+                                .components
+                                .iter_mut()
+                                .find(|c| c.id == new_id)
+                            {
+                                c.props = src.props;
+                                c.rotation_deg = src.rotation_deg;
+                            }
+                            state.selected_component_id = Some(new_id);
+                        }
+                    }
+                    if icon_menu_item(ui, IconKind::ZoomFit, "Zoom to Fit").clicked() {
+                        state.zoom_to_fit(canvas_rect);
+                    }
+                }
+            });
         }
 
         // --- 1. Persistent Floating Viewport Toolbar ---
@@ -1832,11 +2972,16 @@ impl SimulationView {
                         ui.group(|ui| {
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("Reference:").strong());
-                                ui.text_edit_singleline(&mut c.ref_des);
+                                if ui.text_edit_singleline(&mut c.ref_des).has_focus() {
+                                    state.text_edit_focused = true;
+                                }
                             });
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("Value / Parameter:").strong());
                                 let val_resp = ui.text_edit_singleline(&mut c.props.value_str);
+                                if val_resp.has_focus() {
+                                    state.text_edit_focused = true;
+                                }
                                 if val_resp.changed() {
                                     match core_simulation::units::parse_spice_unit(&c.props.value_str) {
                                         Ok(_) => {
@@ -1891,21 +3036,20 @@ impl SimulationView {
                                     ui.label("Physical SPICE Model:");
                                     let mut current_model = c.props.diode_model.clone().unwrap_or(DiodeModel::Switching1N4148);
                                     egui::ComboBox::from_id_salt("diode_model_picker")
-                                        .selected_text(current_model.model_name())
+                                        .selected_text(current_model.display_name())
                                         .show_ui(ui, |ui| {
-                                            let models = [
-                                                DiodeModel::Switching1N4148,
-                                                DiodeModel::Rectifier1N4007,
-                                                DiodeModel::LedRed,
-                                                DiodeModel::LedGreen,
-                                                DiodeModel::LedBlue,
-                                            ];
-                                            for m in models {
-                                                if ui.selectable_value(&mut current_model, m.clone(), m.model_name()).clicked() {
-                                                    c.props.diode_model = Some(m);
+                                            for m in DiodeModel::all() {
+                                                if ui.selectable_value(&mut current_model, m.clone(), m.display_name()).clicked() {
+                                                    c.props.value_str = m.model_name().into();
+                                                    c.props.diode_model = Some(m.clone());
                                                 }
                                             }
                                         });
+                                    ui.label(
+                                        RichText::new(format!("Typical Vf: {:.2} V", current_model.typical_forward_voltage()))
+                                            .size(10.0)
+                                            .color(Theme::text_disabled()),
+                                    );
                                 }
                                 ComponentKind::DcMotor => {
                                     ui.colored_label(MatteBlackTheme::WARN, "⚠ Simplified Approximation (2nd-order RLC+Back-EMF).");
@@ -1920,8 +3064,54 @@ impl SimulationView {
                     }
                 }
             } else {
-                ui.label(RichText::new("No component or wire selected. Click an element or marquee-select to inspect.").color(Theme::text_disabled()));
+                ui.label(RichText::new("No objects selected").color(Theme::text_secondary()));
+                ui.label(RichText::new("Click a component or wire, or drag to marquee-select.").size(10.5).color(Theme::text_disabled()));
             }
+
+            ui.add_space(6.0);
+            egui::CollapsingHeader::new(
+                RichText::new("Selection Filter")
+                    .strong()
+                    .color(Theme::text_primary()),
+            )
+            .id_salt("sim_selection_filter")
+            .default_open(false)
+            .show(ui, |ui| {
+                Self::render_selection_filter_ui(ui, &mut state.selection_filter);
+            });
+
+            ui.add_space(6.0);
+            egui::CollapsingHeader::new(
+                RichText::new(format!("Components ({})", state.schematic.components.len()))
+                    .strong()
+                    .color(Theme::text_primary()),
+            )
+            .id_salt("sim_components_list")
+            .default_open(true)
+            .show(ui, |ui| {
+                let mut select_comp: Option<usize> = None;
+                for c in &state.schematic.components {
+                    let is_sel = state.selected_component_id == Some(c.id);
+                    let fp_hint = c
+                        .props
+                        .footprint_name
+                        .as_deref()
+                        .unwrap_or("Default");
+                    let label = format!("{} — {} [{}]", c.ref_des, c.props.value_str, fp_hint);
+                    if ui
+                        .selectable_label(is_sel, RichText::new(label).size(11.0))
+                        .clicked()
+                    {
+                        select_comp = Some(c.id);
+                    }
+                }
+                if let Some(cid) = select_comp {
+                    state.selected_component_id = Some(cid);
+                    state.selected_component_ids.clear();
+                    state.selected_wire_id = None;
+                    state.selected_wire_ids.clear();
+                }
+            });
 
             ui.add_space(10.0);
             ui.separator();
@@ -1962,11 +3152,15 @@ impl SimulationView {
                 AnalysisCommand::Transient { step, stop, uic, .. } => {
                     ui.horizontal(|ui| {
                         ui.label("Time Step:");
-                        ui.text_edit_singleline(step);
+                        if ui.text_edit_singleline(step).has_focus() {
+                            state.text_edit_focused = true;
+                        }
                     });
                     ui.horizontal(|ui| {
                         ui.label("Stop Time:");
-                        ui.text_edit_singleline(stop);
+                        if ui.text_edit_singleline(stop).has_focus() {
+                            state.text_edit_focused = true;
+                        }
                     });
                     ui.checkbox(uic, "Use Initial Conditions (UIC)");
                 }
@@ -1977,11 +3171,15 @@ impl SimulationView {
                     });
                     ui.horizontal(|ui| {
                         ui.label("Start Freq (Hz):");
-                        ui.text_edit_singleline(start_freq);
+                        if ui.text_edit_singleline(start_freq).has_focus() {
+                            state.text_edit_focused = true;
+                        }
                     });
                     ui.horizontal(|ui| {
                         ui.label("Stop Freq (Hz):");
-                        ui.text_edit_singleline(stop_freq);
+                        if ui.text_edit_singleline(stop_freq).has_focus() {
+                            state.text_edit_focused = true;
+                        }
                     });
                 }
             }
@@ -2913,7 +4111,7 @@ impl SimulationView {
         );
     }
 
-    pub fn render_status_bar(ui: &mut Ui, state: &SimulationViewState) {
+    pub fn render_status_bar(ui: &mut Ui, state: &mut SimulationViewState) {
         ui.horizontal_centered(|ui| {
             // SPICE Engine badge
             let badge = state.ngspice_status.display_badge();
@@ -2923,6 +4121,42 @@ impl SimulationView {
                 MatteBlackTheme::WARN
             };
             ui.colored_label(color, format!("● SPICE: {}", badge));
+
+            ui.separator();
+            let (cx, cy) = state.cursor_world;
+            let (lx, ly) = state.last_click_world;
+            let dx = cx - lx;
+            let dy = cy - ly;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let scale = if state.display_units_mil {
+                5.0_f32
+            } else {
+                0.127_f32
+            };
+            let grid_sz = 20.0 * scale;
+            let coord_lbl = format!(
+                "Z {:.2} | X {:.1} Y {:.1} | dx {:.1} dy {:.1} dist {:.1} | grid {:.1}",
+                state.zoom,
+                cx * scale,
+                cy * scale,
+                dx * scale,
+                dy * scale,
+                dist * scale,
+                grid_sz
+            );
+            ui.colored_label(MatteBlackTheme::TEXT_1, coord_lbl);
+            let unit_btn = if state.display_units_mil {
+                "mils"
+            } else {
+                "mm"
+            };
+            if ui
+                .small_button(unit_btn)
+                .on_hover_text("Toggle Units (mm / mils)")
+                .clicked()
+            {
+                state.display_units_mil = !state.display_units_mil;
+            }
 
             ui.separator();
             ui.colored_label(
@@ -3222,6 +4456,708 @@ impl SimulationView {
                 cur_x = next_x;
                 is_high = !is_high;
             }
+        }
+    }
+
+    fn render_quick_add_popup(ui: &mut Ui, state: &mut SimulationViewState) {
+        let q = state.quick_add_query.trim().to_lowercase();
+        let filtered: Vec<&core_pcb::unified_component::UnifiedComponent> = state
+            .unified_catalog
+            .iter()
+            .filter(|item| {
+                q.is_empty()
+                    || item.name.to_lowercase().contains(&q)
+                    || item.description.to_lowercase().contains(&q)
+                    || item.category.to_lowercase().contains(&q)
+            })
+            .collect();
+
+        if !filtered.is_empty() && state.quick_add_selected_idx >= filtered.len() {
+            state.quick_add_selected_idx = filtered.len() - 1;
+        }
+
+        let mut open = state.show_quick_add;
+        let mut place_item: Option<core_pcb::unified_component::UnifiedComponent> = None;
+
+        egui::Window::new("Choose Symbol (Hotkey: A)")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size(vec2(640.0, 420.0))
+            .show(ui.ctx(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Filter:");
+                    let search_resp = ui.add(
+                        egui::TextEdit::singleline(&mut state.quick_add_query)
+                            .hint_text(
+                                "Search unified components (e.g. STM32, Zener, 10k, LM358)...",
+                            )
+                            .desired_width(320.0),
+                    );
+                    if state.quick_add_just_opened {
+                        search_resp.request_focus();
+                        state.quick_add_just_opened = false;
+                    }
+                    ui.checkbox(&mut state.place_repeated_copies, "Place repeated copies");
+                });
+
+                ui.input(|i| {
+                    if i.key_pressed(egui::Key::Escape) {
+                        state.show_quick_add = false;
+                    } else if i.key_pressed(egui::Key::ArrowDown) && !filtered.is_empty() {
+                        state.quick_add_selected_idx =
+                            (state.quick_add_selected_idx + 1) % filtered.len();
+                    } else if i.key_pressed(egui::Key::ArrowUp) && !filtered.is_empty() {
+                        state.quick_add_selected_idx = if state.quick_add_selected_idx == 0 {
+                            filtered.len() - 1
+                        } else {
+                            state.quick_add_selected_idx - 1
+                        };
+                    } else if i.key_pressed(egui::Key::Enter) && !filtered.is_empty() {
+                        if let Some(it) = filtered.get(state.quick_add_selected_idx) {
+                            place_item = Some((*it).clone());
+                        }
+                    }
+                });
+
+                ui.separator();
+
+                ui.horizontal(|ui| {
+                    // Left Pane: Recently Used, Already Placed, and Filtered Unified Component List
+                    ui.vertical(|ui| {
+                        ui.set_width(340.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("choose_symbol_list")
+                            .max_height(310.0)
+                            .show(ui, |ui| {
+                                if q.is_empty() && !state.recently_used_ids.is_empty() {
+                                    ui.label(
+                                        RichText::new("RECENTLY USED")
+                                            .strong()
+                                            .size(10.0)
+                                            .color(Theme::text_disabled()),
+                                    );
+                                    for rid in &state.recently_used_ids {
+                                        if let Some(rc) =
+                                            state.unified_catalog.iter().find(|c| &c.id == rid)
+                                        {
+                                            if ui
+                                                .selectable_label(
+                                                    false,
+                                                    format!("{} — {}", rc.name, rc.description),
+                                                )
+                                                .double_clicked()
+                                            {
+                                                place_item = Some(rc.clone());
+                                            }
+                                        }
+                                    }
+                                    ui.separator();
+                                }
+
+                                if q.is_empty() && !state.schematic.components.is_empty() {
+                                    ui.label(
+                                        RichText::new("ALREADY PLACED")
+                                            .strong()
+                                            .size(10.0)
+                                            .color(Theme::text_disabled()),
+                                    );
+                                    let mut seen = std::collections::HashSet::new();
+                                    for comp in &state.schematic.components {
+                                        if seen.insert(comp.props.value_str.clone()) {
+                                            if let Some(ac) =
+                                                state.unified_catalog.iter().find(|c| {
+                                                    c.default_value == comp.props.value_str
+                                                        || c.name == comp.props.value_str
+                                                })
+                                            {
+                                                if ui
+                                                    .selectable_label(
+                                                        false,
+                                                        format!("{} — {}", ac.name, ac.description),
+                                                    )
+                                                    .double_clicked()
+                                                {
+                                                    place_item = Some(ac.clone());
+                                                }
+                                            }
+                                        }
+                                    }
+                                    ui.separator();
+                                }
+
+                                ui.label(
+                                    RichText::new("ALL COMPONENTS")
+                                        .strong()
+                                        .size(10.0)
+                                        .color(Theme::text_disabled()),
+                                );
+                                if filtered.is_empty() {
+                                    ui.label(
+                                        RichText::new("No matching components.")
+                                            .color(Theme::text_disabled()),
+                                    );
+                                } else {
+                                    for (idx, item) in filtered.iter().enumerate() {
+                                        let is_sel = idx == state.quick_add_selected_idx;
+                                        let row_txt =
+                                            format!("{}  —  {}", item.name, item.description);
+                                        let resp = ui.selectable_label(is_sel, row_txt);
+                                        if resp.clicked() {
+                                            state.quick_add_selected_idx = idx;
+                                        }
+                                        if resp.double_clicked() {
+                                            place_item = Some((*item).clone());
+                                        }
+                                    }
+                                }
+                            });
+                    });
+
+                    ui.separator();
+
+                    // Right Pane: Symbol Graphic Preview, Linked Footprint Pad Preview & Metadata
+                    ui.vertical(|ui| {
+                        ui.set_min_width(250.0);
+                        if let Some(sel) = filtered.get(state.quick_add_selected_idx) {
+                            ui.label(
+                                RichText::new(&sel.name)
+                                    .strong()
+                                    .color(Theme::text_primary()),
+                            );
+                            ui.label(
+                                RichText::new(&sel.description)
+                                    .size(10.5)
+                                    .color(Theme::text_secondary()),
+                            );
+                            ui.add_space(4.0);
+
+                            // Symbol & Footprint Preview Canvas
+                            let (prev_rect, _) =
+                                ui.allocate_exact_size(vec2(240.0, 120.0), Sense::hover());
+                            let p = ui.painter_at(prev_rect);
+                            p.rect_filled(prev_rect, CornerRadius::same(3), Theme::window_bg());
+                            p.rect_stroke(
+                                prev_rect,
+                                CornerRadius::same(3),
+                                Stroke::new(1.0_f32, Theme::border()),
+                                egui::StrokeKind::Inside,
+                            );
+
+                            // Left half: Symbol preview
+                            let sym_c = pos2(prev_rect.min.x + 60.0, prev_rect.center().y);
+                            let sym_stroke = Stroke::new(1.5_f32, Theme::text_primary());
+                            p.rect_stroke(
+                                Rect::from_center_size(sym_c, vec2(44.0, 26.0)),
+                                CornerRadius::same(2),
+                                sym_stroke,
+                                egui::StrokeKind::Inside,
+                            );
+                            p.line_segment(
+                                [pos2(sym_c.x - 34.0, sym_c.y), pos2(sym_c.x - 22.0, sym_c.y)],
+                                sym_stroke,
+                            );
+                            p.line_segment(
+                                [pos2(sym_c.x + 22.0, sym_c.y), pos2(sym_c.x + 34.0, sym_c.y)],
+                                sym_stroke,
+                            );
+                            p.text(
+                                sym_c,
+                                Align2::CENTER_CENTER,
+                                &sel.ref_prefix,
+                                egui::FontId::proportional(11.0),
+                                Theme::accent_text(),
+                            );
+                            p.text(
+                                pos2(sym_c.x, prev_rect.min.y + 10.0),
+                                Align2::CENTER_TOP,
+                                "Symbol",
+                                egui::FontId::proportional(9.0),
+                                Theme::text_disabled(),
+                            );
+
+                            // Right half: Linked Footprint pad preview
+                            let fp_c = pos2(prev_rect.min.x + 180.0, prev_rect.center().y);
+                            p.text(
+                                pos2(fp_c.x, prev_rect.min.y + 10.0),
+                                Align2::CENTER_TOP,
+                                "Linked Footprint",
+                                egui::FontId::proportional(9.0),
+                                Theme::text_disabled(),
+                            );
+                            let pad_col = MatteBlackTheme::WARN;
+                            if sel.pin_count <= 2 {
+                                p.rect_filled(
+                                    Rect::from_center_size(
+                                        pos2(fp_c.x - 16.0, fp_c.y),
+                                        vec2(12.0, 16.0),
+                                    ),
+                                    CornerRadius::same(1),
+                                    pad_col,
+                                );
+                                p.rect_filled(
+                                    Rect::from_center_size(
+                                        pos2(fp_c.x + 16.0, fp_c.y),
+                                        vec2(12.0, 16.0),
+                                    ),
+                                    CornerRadius::same(1),
+                                    pad_col,
+                                );
+                            } else {
+                                p.rect_stroke(
+                                    Rect::from_center_size(fp_c, vec2(40.0, 40.0)),
+                                    CornerRadius::same(2),
+                                    Stroke::new(1.0_f32, Theme::border_strong()),
+                                    egui::StrokeKind::Inside,
+                                );
+                                for k in 0..4 {
+                                    let off = -12.0 + k as f32 * 8.0;
+                                    p.rect_filled(
+                                        Rect::from_center_size(
+                                            pos2(fp_c.x - 22.0, fp_c.y + off),
+                                            vec2(6.0, 3.0),
+                                        ),
+                                        CornerRadius::ZERO,
+                                        pad_col,
+                                    );
+                                    p.rect_filled(
+                                        Rect::from_center_size(
+                                            pos2(fp_c.x + 22.0, fp_c.y + off),
+                                            vec2(6.0, 3.0),
+                                        ),
+                                        CornerRadius::ZERO,
+                                        pad_col,
+                                    );
+                                }
+                            }
+
+                            ui.add_space(4.0);
+                            ui.label(format!("Ref Prefix: {}", sel.ref_prefix));
+                            let active_fp = state
+                                .quick_add_footprint_override
+                                .clone()
+                                .unwrap_or_else(|| sel.default_footprint.clone());
+                            ui.horizontal(|ui| {
+                                ui.label("Footprint:");
+                                egui::ComboBox::from_id_salt("quick_add_fp_picker")
+                                    .selected_text(format!("[Default] {}", active_fp))
+                                    .width(210.0)
+                                    .show_ui(ui, |ui| {
+                                        if ui
+                                            .selectable_label(
+                                                state.quick_add_footprint_override.is_none(),
+                                                format!("[Default] {}", sel.default_footprint),
+                                            )
+                                            .clicked()
+                                        {
+                                            state.quick_add_footprint_override = None;
+                                        }
+                                        for fp_opt in [
+                                            "R_0603_1608Metric",
+                                            "C_0603_1608Metric",
+                                            "LED_0603_1608Metric",
+                                            "IND_1210_3225Metric",
+                                            "DO-41_P10.16mm",
+                                            "SOT-23",
+                                            "SOIC-8_3.9x4.9mm_P1.27mm",
+                                            "SOIC-14_3.9x8.7mm_P1.27mm",
+                                            "LQFP-64_10x10mm_P0.5mm",
+                                            "PinHeader_1x04_P2.54mm",
+                                        ] {
+                                            let is_sel =
+                                                state.quick_add_footprint_override.as_deref()
+                                                    == Some(fp_opt);
+                                            if ui.selectable_label(is_sel, fp_opt).clicked() {
+                                                state.quick_add_footprint_override =
+                                                    Some(fp_opt.to_string());
+                                            }
+                                        }
+                                    });
+                            });
+                            ui.label(format!(
+                                "Package: {} ({:.2} mm)",
+                                sel.package, sel.package_height_mm
+                            ));
+                            ui.label(format!("Mfg / MPN: {} / {}", sel.manufacturer, sel.mpn));
+                            ui.label(format!("Source: {}", sel.source.badge()));
+                            if !sel.datasheet_url.is_empty() {
+                                ui.hyperlink_to("📄 Open Datasheet", &sel.datasheet_url);
+                            }
+
+                            ui.add_space(6.0);
+                            if ui.button("✓ Place Symbol").clicked() {
+                                place_item = Some((*sel).clone());
+                            }
+                        }
+                    });
+                });
+            });
+
+        if !open {
+            state.show_quick_add = false;
+        }
+
+        if let Some(item) = place_item {
+            let offset = if state.place_repeated_copies {
+                (state.schematic.components.len() as f32 % 5.0) * 24.0
+            } else {
+                0.0
+            };
+            let canvas_min = state
+                .last_canvas_rect
+                .map(|r| r.min)
+                .unwrap_or_else(|| pos2(0.0, 0.0));
+            let world_x =
+                ((state.quick_add_pos.x - canvas_min.x - state.pan_offset.x) / state.zoom) + offset;
+            let world_y =
+                ((state.quick_add_pos.y - canvas_min.y - state.pan_offset.y) / state.zoom) + offset;
+
+            let kind = if let Some(pid) = item.sim_kind_tag.strip_prefix("Custom:") {
+                ComponentKind::Custom(pid.to_string())
+            } else {
+                match item.sim_kind_tag.as_str() {
+                    "Resistor" => ComponentKind::Resistor,
+                    "Capacitor" => ComponentKind::Capacitor,
+                    "Inductor" => ComponentKind::Inductor,
+                    "Diode" => ComponentKind::Diode,
+                    "VoltageSource" => ComponentKind::VoltageSource,
+                    "CurrentSource" => ComponentKind::CurrentSource,
+                    "CurrentProbe" => ComponentKind::CurrentProbe,
+                    "OpAmp" => ComponentKind::OpAmp,
+                    "VoltageRegulator" => ComponentKind::VoltageRegulator,
+                    "Bjt" => ComponentKind::Bjt,
+                    "Mosfet" => ComponentKind::Mosfet,
+                    "DcMotor" => ComponentKind::DcMotor,
+                    "Ground" => ComponentKind::Ground,
+                    "Microcontroller" => ComponentKind::Microcontroller,
+                    _ => ComponentKind::Resistor,
+                }
+            };
+
+            let new_id = state.schematic.add_component(kind, world_x, world_y);
+            if let Some(comp) = state
+                .schematic
+                .components
+                .iter_mut()
+                .find(|c| c.id == new_id)
+            {
+                comp.props.value_str = item.default_value.clone();
+                let chosen_fp = state
+                    .quick_add_footprint_override
+                    .clone()
+                    .unwrap_or_else(|| item.default_footprint.clone());
+                comp.props.footprint_name = Some(chosen_fp);
+                comp.props.unified_id = Some(item.id.clone());
+                if let Some(ref sp) = item.spice_model {
+                    comp.props.diode_model = match sp.as_str() {
+                        "D1N4148" => Some(DiodeModel::Switching1N4148),
+                        "D1N4007" => Some(DiodeModel::Rectifier1N4007),
+                        "DZ5V1" => Some(DiodeModel::Zener5V1),
+                        "D1N5819" => Some(DiodeModel::Schottky1N5819),
+                        "LED_RED" => Some(DiodeModel::LedRed),
+                        "LED_GREEN" => Some(DiodeModel::LedGreen),
+                        "LED_BLUE" => Some(DiodeModel::LedBlue),
+                        "LED_WHITE" => Some(DiodeModel::LedWhite),
+                        "LED_IR" => Some(DiodeModel::LedIr),
+                        _ => None,
+                    };
+                }
+            }
+            if !state.recently_used_ids.contains(&item.id) {
+                state.recently_used_ids.insert(0, item.id.clone());
+                state.recently_used_ids.truncate(5);
+            }
+            state.selected_component_id = Some(new_id);
+            state.selected_component_ids.clear();
+            state.selected_component_ids.insert(new_id);
+            state.selected_wire_id = None;
+            state.selected_wire_ids.clear();
+            state.status_message = Some(format!(
+                "Placed symbol '{}' (linked footprint: {})",
+                item.name, item.default_footprint
+            ));
+            if !state.place_repeated_copies {
+                state.show_quick_add = false;
+            }
+        }
+    }
+
+    fn render_renode_console_modal(ui: &mut Ui, state: &mut SimulationViewState) {
+        let mut open = state.show_renode_console;
+        egui::Window::new("🖥 Renode Virtual Hardware Console (STM32F401RE)")
+            .open(&mut open)
+            .default_width(640.0)
+            .default_height(380.0)
+            .show(ui.ctx(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("ELF Path:");
+                    ui.text_edit_singleline(&mut state.virtual_hw_elf_path);
+                    if ui.button("▶ Launch").clicked() {
+                        state.trigger_virtual_hardware();
+                    }
+                });
+                ui.separator();
+                let is_running = state
+                    .renode_running
+                    .load(std::sync::atomic::Ordering::SeqCst);
+                if is_running {
+                    ui.colored_label(MatteBlackTheme::OK, "● Renode running...");
+                } else {
+                    ui.colored_label(Theme::text_disabled(), "● Renode idle");
+                }
+                ui.separator();
+                let log_text = state
+                    .renode_console_lines
+                    .lock()
+                    .map(|l| l.join("\n"))
+                    .unwrap_or_default();
+                egui::ScrollArea::vertical()
+                    .id_salt("renode_console_scroll")
+                    .stick_to_bottom(true)
+                    .max_height(160.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut log_text.as_str())
+                                .font(egui::TextStyle::Monospace)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+
+                ui.separator();
+                ui.label(
+                    RichText::new("📡 Virtual UART Monitor (USART2 @ 127.0.0.1:3456)")
+                        .strong()
+                        .color(Theme::text_primary()),
+                );
+                let uart_text = state
+                    .virtual_hw_uart_text
+                    .lock()
+                    .map(|u| u.clone())
+                    .unwrap_or_default();
+                let uart_display = if uart_text.is_empty() {
+                    "(Waiting for firmware UART output on USART2...)".to_string()
+                } else {
+                    uart_text
+                };
+                egui::ScrollArea::vertical()
+                    .id_salt("renode_uart_scroll")
+                    .stick_to_bottom(true)
+                    .max_height(140.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut uart_display.as_str())
+                                .font(egui::TextStyle::Monospace)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+            });
+        state.show_renode_console = open;
+    }
+
+    pub fn render_selection_filter_ui(
+        ui: &mut Ui,
+        filter: &mut core_simulation::schematic::SelectionFilter,
+    ) {
+        let mut all = filter.all_items;
+        if ui.checkbox(&mut all, "All items").changed() {
+            filter.set_all(all);
+        }
+        ui.columns(2, |cols| {
+            let mut changed = false;
+            changed |= cols[0]
+                .checkbox(&mut filter.symbols_footprints, "Symbols / FP")
+                .changed();
+            changed |= cols[0]
+                .checkbox(&mut filter.wires_traces, "Wires / Traces")
+                .changed();
+            changed |= cols[0].checkbox(&mut filter.graphics, "Graphics").changed();
+            changed |= cols[0].checkbox(&mut filter.text, "Text").changed();
+
+            changed |= cols[1].checkbox(&mut filter.labels, "Labels").changed();
+            changed |= cols[1].checkbox(&mut filter.images, "Images").changed();
+            changed |= cols[1]
+                .checkbox(&mut filter.other_items, "Other items")
+                .changed();
+            if changed {
+                filter.sync_all_flag();
+            }
+        });
+    }
+
+    fn render_behavioral_sensors_modal(ui: &mut Ui, state: &mut SimulationViewState) {
+        let mut open = state.show_behavioral_sensors;
+        egui::Window::new("🧪 Behavioral Sensors (Non-Electrical)")
+            .open(&mut open)
+            .default_width(460.0)
+            .show(ui.ctx(), |ui| {
+                ui.colored_label(
+                    MatteBlackTheme::WARN_TEXT,
+                    "Subsystem: Behavioral Sensor (Non-Electrical — NOT a SPICE circuit model)",
+                );
+                ui.label(
+                    RichText::new(
+                        "Drives real running firmware in Renode over peripheral interfaces (GPIO / I2C / SPI / ADC).",
+                    )
+                    .size(11.0)
+                    .color(Theme::text_disabled()),
+                );
+                ui.separator();
+
+                let send_cmd = |cmd: String| {
+                    if let Ok(mut guard) = state.renode_stdin.lock() {
+                        if let Some(ref mut stdin) = *guard {
+                            let _ = core_simulation::renode::send_renode_command(stdin, &cmd);
+                        }
+                    }
+                    if let Ok(mut lines) = state.renode_console_lines.lock() {
+                        lines.push(format!("[Behavioral Sensor -> Renode] {}", cmd));
+                    }
+                };
+
+                // 1. Virtual Push-Button (GPIO PC13)
+                ui.group(|ui| {
+                    ui.label(RichText::new("1. Virtual Push-Button (GPIO PC13)").strong());
+                    let btn_lbl = if state.sensor_button_pressed {
+                        "🔴 Button PRESSED (PC13 = LOW) — Click to Release"
+                    } else {
+                        "⚪ Button RELEASED (PC13 = HIGH) — Click to Press"
+                    };
+                    if ui.button(btn_lbl).clicked() {
+                        state.sensor_button_pressed = !state.sensor_button_pressed;
+                        let pin_state = if state.sensor_button_pressed { "false" } else { "true" };
+                        send_cmd(format!("sysbus.gpioPortC OnPinChange 13 {}", pin_state));
+                    }
+                });
+
+                ui.add_space(6.0);
+
+                // 2. Virtual Ultrasonic Distance Sensor
+                ui.group(|ui| {
+                    ui.label(RichText::new("2. Virtual Ultrasonic / Distance Sensor (Behavioral)").strong());
+                    let resp = ui.add(
+                        egui::Slider::new(&mut state.sensor_ultrasonic_cm, 2.0..=400.0)
+                            .suffix(" cm")
+                            .text("Distance"),
+                    );
+                    if resp.changed() {
+                        let raw_mm = (state.sensor_ultrasonic_cm * 10.0) as u32;
+                        send_cmd(format!("log \"[Behavioral] Ultrasonic distance={}mm\"", raw_mm));
+                    }
+                    if state.sensor_ultrasonic_cm < 20.0 {
+                        ui.colored_label(MatteBlackTheme::ERR_TEXT, "⚠ Proximity Alert: < 20 cm threshold");
+                    } else {
+                        ui.colored_label(MatteBlackTheme::OK_TEXT, "✓ Clear range");
+                    }
+                });
+
+                ui.add_space(6.0);
+
+                // 3. Virtual Hand / Gesture Proximity Sensor (Functional Stand-In)
+                ui.group(|ui| {
+                    ui.label(RichText::new("3. Hand / Gesture Proximity Sensor (Functional Stand-In)").strong());
+                    let resp = ui.add(
+                        egui::Slider::new(&mut state.sensor_hand_proximity_pct, 0.0..=100.0)
+                            .suffix(" %")
+                            .text("Proximity"),
+                    );
+                    if resp.changed() {
+                        let val = state.sensor_hand_proximity_pct as u32;
+                        send_cmd(format!("log \"[Behavioral] HandProximity={}%\"", val));
+                    }
+                });
+            });
+        if !open {
+            state.show_behavioral_sensors = false;
+        }
+    }
+
+    fn render_plugin_creator_modal(ui: &mut Ui, state: &mut SimulationViewState) {
+        let mut open = state.show_plugin_creator;
+        egui::Window::new("🧩 Create Custom Component Plugin")
+            .open(&mut open)
+            .default_width(480.0)
+            .show(ui.ctx(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Plugin ID:");
+                    ui.text_edit_singleline(&mut state.plugin_draft_id);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Display Name:");
+                    ui.text_edit_singleline(&mut state.plugin_draft_name);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Pins (comma-sep):");
+                    ui.text_edit_singleline(&mut state.plugin_draft_pins);
+                });
+                ui.label("SPICE / Behavioral Model:");
+                ui.add(
+                    egui::TextEdit::multiline(&mut state.plugin_draft_spice)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.label("Optional Firmware Driver Stub (C/C++):");
+                ui.add(
+                    egui::TextEdit::multiline(&mut state.plugin_draft_driver)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.separator();
+                if ui.button("💾 Save & Place on Canvas").clicked() {
+                    let pin_names: Vec<String> = state
+                        .plugin_draft_pins
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    let mid = pin_names.len().div_ceil(2);
+                    let pins = pin_names
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, name)| core_simulation::plugin::PluginPinDef {
+                            name,
+                            side: if i < mid {
+                                core_simulation::plugin::PinSide::Left
+                            } else {
+                                core_simulation::plugin::PinSide::Right
+                            },
+                        })
+                        .collect();
+                    let plugin = core_simulation::plugin::CustomComponentPlugin {
+                        id: state.plugin_draft_id.trim().to_string(),
+                        name: state.plugin_draft_name.trim().to_string(),
+                        category: "Custom Plugins".into(),
+                        ref_prefix: "X".into(),
+                        symbol_width: 110.0,
+                        symbol_height: 70.0,
+                        pins,
+                        spice_model: state.plugin_draft_spice.clone(),
+                        firmware_driver_stub: if state.plugin_draft_driver.trim().is_empty() {
+                            None
+                        } else {
+                            Some(state.plugin_draft_driver.clone())
+                        },
+                    };
+                    if let Ok(path) = plugin.save() {
+                        state.custom_plugins =
+                            core_simulation::plugin::CustomComponentPlugin::load_all();
+                        state.unified_catalog =
+                            core_pcb::unified_component::UnifiedComponentCatalog::build();
+                        let new_id = state.schematic.add_component(
+                            ComponentKind::Custom(plugin.id.clone()),
+                            300.0,
+                            220.0,
+                        );
+                        state.selected_component_id = Some(new_id);
+                        state.status_message =
+                            Some(format!("Saved & placed plugin: {}", path.display()));
+                        state.show_plugin_creator = false;
+                    }
+                }
+            });
+        if !open {
+            state.show_plugin_creator = false;
         }
     }
 

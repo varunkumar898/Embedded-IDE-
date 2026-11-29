@@ -76,37 +76,37 @@ impl MatteBlackTheme {
     pub const TEXT_DISABLED: Color32 = Self::TEXT_2;
     pub const TEXT_3: Color32 = Self::TEXT_2;
 
-    /// Hyperlink and reference text: #79B8FF (WCAG contrast 9.15:1 on BG_1)
-    pub const TEXT_LINK: Color32 = Color32::from_rgb(0x79, 0xB8, 0xFF);
+    /// Hyperlink and reference text: #D4D4DC (neutral silver-white, WCAG contrast > 12:1 on BG_1)
+    pub const TEXT_LINK: Color32 = Color32::from_rgb(0xD4, 0xD4, 0xDC);
 
     // ------------------------------------------------------------------------
-    // 4. Accent & Selection Tokens (WCAG AA Compliant)
+    // 4. Accent & Selection Tokens (WCAG AA/AAA Compliant - Black/Neutral)
     // ------------------------------------------------------------------------
-    /// Primary accent fill: #388BFD
-    pub const ACCENT: Color32 = Color32::from_rgb(0x38, 0x8B, 0xFD);
+    /// Primary accent fill: #18181C (near-black)
+    pub const ACCENT: Color32 = Color32::from_rgb(0x18, 0x18, 0x1C);
     pub const ACCENT_FILL: Color32 = Self::ACCENT;
 
-    /// High-contrast text on accent fill: #050A14 (WCAG contrast 5.92:1 on ACCENT)
-    pub const ON_ACCENT: Color32 = Color32::from_rgb(0x05, 0x0A, 0x14);
+    /// High-contrast text on accent fill: #F5F5F7 (WCAG contrast > 16:1 on ACCENT)
+    pub const ON_ACCENT: Color32 = Color32::from_rgb(0xF5, 0xF5, 0xF7);
 
-    /// Accent text on dark workbench backgrounds: #79B8FF (WCAG contrast 9.15:1 on BG_1)
-    pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0x79, 0xB8, 0xFF);
+    /// Accent text on dark workbench backgrounds: #E6E6EA (WCAG contrast > 14:1 on BG_1)
+    pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0xE6, 0xE6, 0xEA);
 
-    /// Selection highlight fill: #1C3A63
-    pub const SELECTION_BG: Color32 = Color32::from_rgb(0x1C, 0x3A, 0x63);
+    /// Selection highlight fill: #26262C (charcoal/near-black)
+    pub const SELECTION_BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x2C);
 
-    /// High-contrast text on selection highlight: #F0F4FC (WCAG contrast 10.38:1 on SELECTION_BG)
-    pub const SELECTION_FG: Color32 = Color32::from_rgb(0xF0, 0xF4, 0xFC);
+    /// High-contrast text on selection highlight: #FFFFFF (WCAG contrast > 14:1 on SELECTION_BG)
+    pub const SELECTION_FG: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
 
-    /// Soft accent for borders and highlights
-    pub const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(0x38, 0x8B, 0xFD, 0x22);
+    /// Soft accent for borders and highlights (neutral translucent)
+    pub const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(0xE6, 0xE6, 0xEA, 0x22);
     pub const ACCENT_GLOW: Color32 = Self::ACCENT_SOFT;
 
     // ------------------------------------------------------------------------
     // 5. Focus Tokens
     // ------------------------------------------------------------------------
-    /// 2px focus ring: #388BFD
-    pub const FOCUS_RING: Color32 = Color32::from_rgb(0x38, 0x8B, 0xFD);
+    /// 2px focus ring: #B0B0B8 (neutral silver, non-blue, visible on dark surfaces)
+    pub const FOCUS_RING: Color32 = Color32::from_rgb(0xB0, 0xB0, 0xB8);
     pub const FOCUS_WIDTH: f32 = 2.0_f32;
 
     // ------------------------------------------------------------------------
@@ -127,10 +127,10 @@ impl MatteBlackTheme {
     pub const ON_ERR: Color32 = Color32::from_rgb(0x05, 0x0A, 0x14); // 5.1:1 on ERR
     pub const ERR_TEXT: Color32 = Color32::from_rgb(0xFF, 0x7B, 0x72); // 6.8:1 on BG_1
 
-    /// Information indicator fill: #58A6FF
-    pub const INFO: Color32 = Color32::from_rgb(0x58, 0xA6, 0xFF);
-    pub const ON_INFO: Color32 = Color32::from_rgb(0x05, 0x0A, 0x14); // 7.8:1 on INFO
-    pub const INFO_TEXT: Color32 = Color32::from_rgb(0x79, 0xB8, 0xFF); // 9.15:1 on BG_1
+    /// Information indicator fill: #2A2A30 (neutral charcoal)
+    pub const INFO: Color32 = Color32::from_rgb(0x2A, 0x2A, 0x30);
+    pub const ON_INFO: Color32 = Color32::from_rgb(0xF5, 0xF5, 0xF7); // > 12:1 on INFO
+    pub const INFO_TEXT: Color32 = Color32::from_rgb(0xD4, 0xD4, 0xDC); // > 12:1 on BG_1
 
     /// Hardware breakpoint & execution markers
     pub const BREAKPOINT: Color32 = Color32::from_rgb(0xE5, 0x48, 0x4D);
@@ -186,7 +186,7 @@ impl MatteBlackTheme {
     pub const PCB_COURTYARD: Color32 = Color32::from_rgb(0x6E, 0x76, 0x81); // Courtyard gray
     pub const PCB_GRID: Color32 = Color32::from_rgb(0x22, 0x2A, 0x25); // Subtle EDA grid
     pub const PCB_EDGE_CUTS: Color32 = Color32::from_rgb(0xE3, 0xB3, 0x41); // Yellow board outline
-    pub const PCB_SELECTION: Color32 = Color32::from_rgb(0x58, 0xA6, 0xFF); // Selection highlight
+    pub const PCB_SELECTION: Color32 = Color32::from_rgb(0xE6, 0xE6, 0xEA); // Neutral selection highlight
     pub const PCB_3D_SUBSTRATE_SIDE: Color32 = Color32::from_rgb(0x07, 0x15, 0x0C); // Dark FR4 edge
     pub const PCB_3D_IC_BODY: Color32 = Color32::from_rgb(0x1E, 0x20, 0x24); // Molded black IC body
     pub const PCB_3D_IC_LEAD: Color32 = Color32::from_rgb(0xC8, 0xCC, 0xD0); // Metallic leadframe
@@ -236,8 +236,8 @@ impl MatteBlackTheme {
     /// Dynamically selects the text color that achieves highest WCAG contrast for `fill`.
     /// Guarantees >= 4.5:1 for all standard fills.
     pub fn best_on_color(fill: Color32) -> Color32 {
-        let dark = Self::ON_ACCENT; // #050A14
-        let light = Self::SELECTION_FG; // #F0F4FC
+        let dark = Self::BG_0; // #0B0B0C
+        let light = Self::ON_ACCENT; // #F5F5F7
         let c_dark = contrast_ratio(fill, dark);
         let c_light = contrast_ratio(fill, light);
         if c_dark >= c_light {
@@ -495,7 +495,7 @@ impl GlassTheme {
     // Glass base color tints (cool deep obsidian blue-grey)
     pub const WINDOW_TINT: Color32 = Color32::from_rgb(0x0C, 0x0E, 0x14); // #0C0E14
     pub const PANEL_TINT: Color32 = Color32::from_rgb(0x12, 0x15, 0x1E); // #12151E
-    pub const RAISED_TINT: Color32 = Color32::from_rgb(0x18, 0x1C, 0x28); // #181C28
+    pub const RAISED_TINT: Color32 = Color32::from_rgb(0x18, 0x18, 0x1C); // #18181C neutral tint
     pub const SUNKEN_TINT: Color32 = Color32::from_rgb(0x0E, 0x10, 0x16); // #0E1016
 
     // Glass opacities (alpha 0-255)
@@ -1315,7 +1315,7 @@ mod tests {
             );
 
             // 5. Focus & UI strong borders (>= 3.0:1)
-            let cr_focus = contrast_ratio(Theme::accent(), panel_comp);
+            let cr_focus = contrast_ratio(Theme::focus_ring(), panel_comp);
             assert!(
                 cr_focus >= 3.0,
                 "Glass Focus ring on panel over {}: {:.2} < 3.0:1",

@@ -49,3 +49,8 @@ THIRD-PARTY COMPONENT AUDIT & REDISTRIBUTION INVENTORY
   Attribution is prominently displayed in the Embedded Studio Component Library browser and documentation.
 
 
+
+## Original Application Icon Set (`resources/icons/*.svg`)
+- **Author:** Embedded Studio (Project Original Artwork)
+- **License:** Project-owned (same license as Embedded Studio)
+- **Provenance:** Original artwork, no third-party asset used. Minimalist 24x24 vector line-art glyphs representing standard EDA conventions.

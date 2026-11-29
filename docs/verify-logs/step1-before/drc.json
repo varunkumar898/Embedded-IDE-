@@ -1,0 +1,604 @@
+{
+    "$schema": "https://schemas.kicad.org/drc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-11-26T10:27:13",
+    "ignored_checks": [
+        {
+            "description": "Footprint has no courtyard defined",
+            "key": "missing_courtyard"
+        },
+        {
+            "description": "Track endpoint not centered on via",
+            "key": "track_not_centered_on_via"
+        },
+        {
+            "description": "Tuning profile track geometries",
+            "key": "tuning_profile_track_geometries"
+        },
+        {
+            "description": "Footprint doesn't match symbol's footprint filters",
+            "key": "footprint_filters_mismatch"
+        },
+        {
+            "description": "Footprint component type doesn't match footprint pads",
+            "key": "footprint_type_mismatch"
+        }
+    ],
+    "included_severities": [
+        "error",
+        "warning",
+        "exclusion"
+    ],
+    "kicad_version": "10.0.8",
+    "schematic_parity": [],
+    "source": "board.kicad_pcb",
+    "unconnected_items": [
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Pad 1 [VCC_3V3] of R1 on F.Cu",
+                    "pos": {
+                        "x": 24.2,
+                        "y": 42.0
+                    },
+                    "uuid": "bede303b-08bd-4a39-b999-c0b6117698a9"
+                },
+                {
+                    "description": "Pad 1 [VCC_3V3] of U1 on F.Cu",
+                    "pos": {
+                        "x": 51.25,
+                        "y": 47.7
+                    },
+                    "uuid": "88d5ddae-6f0d-423b-8625-c5377a08b389"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Pad 1 [VCC_3V3] of C2 on F.Cu",
+                    "pos": {
+                        "x": 29.2,
+                        "y": 30.0
+                    },
+                    "uuid": "2cb84bfa-a991-4353-97d9-2374fc5865d1"
+                },
+                {
+                    "description": "Pad 1 [VCC_3V3] of R1 on F.Cu",
+                    "pos": {
+                        "x": 24.2,
+                        "y": 42.0
+                    },
+                    "uuid": "bede303b-08bd-4a39-b999-c0b6117698a9"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Pad 3 [USART1_TX] of U1 on F.Cu",
+                    "pos": {
+                        "x": 52.25,
+                        "y": 47.7
+                    },
+                    "uuid": "8fb694b3-2dd8-4611-9026-37d25897120a"
+                },
+                {
+                    "description": "Track [USART1_TX] on B.Cu, length 7.6158 mm",
+                    "pos": {
+                        "x": 48.0,
+                        "y": 42.0
+                    },
+                    "uuid": "f39a248b-5939-4cf1-bb9f-fe0d2f9f21d7"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Pad 1 [VBUS_5V] of C1 on F.Cu",
+                    "pos": {
+                        "x": 14.2,
+                        "y": 30.0
+                    },
+                    "uuid": "65862072-b58c-4270-a9e9-734ce7334233"
+                },
+                {
+                    "description": "Pad 1 [VBUS_5V] of U3 on F.Cu",
+                    "pos": {
+                        "x": 21.2,
+                        "y": 22.0
+                    },
+                    "uuid": "9bbc964a-2ec3-40c8-8561-2eca9c719a3c"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Pad 1 [VBUS_5V] of U3 on F.Cu",
+                    "pos": {
+                        "x": 21.2,
+                        "y": 22.0
+                    },
+                    "uuid": "9bbc964a-2ec3-40c8-8561-2eca9c719a3c"
+                },
+                {
+                    "description": "Pad 1 [VBUS_5V] of V_USB on F.Cu",
+                    "pos": {
+                        "x": 19.2,
+                        "y": 20.0
+                    },
+                    "uuid": "6b488923-9886-4ee5-8cb7-5b00eaf1754c"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Pad 2 [0] of V_USB on F.Cu",
+                    "pos": {
+                        "x": 20.8,
+                        "y": 20.0
+                    },
+                    "uuid": "86993cfb-df9b-429e-8826-0d7f66e42908"
+                },
+                {
+                    "description": "Track [0] on F.Cu, length 23.0000 mm",
+                    "pos": {
+                        "x": 22.0,
+                        "y": 22.0
+                    },
+                    "uuid": "79bda172-f7d9-4323-b85a-8348499f9d7d"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Track [0] on F.Cu, length 23.0000 mm",
+                    "pos": {
+                        "x": 22.0,
+                        "y": 22.0
+                    },
+                    "uuid": "79bda172-f7d9-4323-b85a-8348499f9d7d"
+                },
+                {
+                    "description": "Pad 2 [0] of C1 on F.Cu",
+                    "pos": {
+                        "x": 15.8,
+                        "y": 30.0
+                    },
+                    "uuid": "65c7d3d6-a0eb-48b1-a1c1-9ae261d86c3b"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Pad 2 [0] of R2 on F.Cu",
+                    "pos": {
+                        "x": 25.8,
+                        "y": 56.0
+                    },
+                    "uuid": "f86a9177-5cf7-4dbe-bb54-ce7ba9fa6332"
+                },
+                {
+                    "description": "Pad 2 [0] of C2 on F.Cu",
+                    "pos": {
+                        "x": 30.8,
+                        "y": 30.0
+                    },
+                    "uuid": "78259dae-45b4-46f1-93ad-283c5b56beb9"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Pad 2 [0] of C2 on F.Cu",
+                    "pos": {
+                        "x": 30.8,
+                        "y": 30.0
+                    },
+                    "uuid": "78259dae-45b4-46f1-93ad-283c5b56beb9"
+                },
+                {
+                    "description": "Pad 2 [0] of U3 on F.Cu",
+                    "pos": {
+                        "x": 22.8,
+                        "y": 22.0
+                    },
+                    "uuid": "3baf2f3d-f615-43ae-8350-325cf0402777"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Pad 1 [12] of D1 on F.Cu",
+                    "pos": {
+                        "x": 24.2,
+                        "y": 66.0
+                    },
+                    "uuid": "59cb1b61-9448-4480-bc4f-31cc0ee87453"
+                },
+                {
+                    "description": "Pad 6 [12] of U1 on F.Cu",
+                    "pos": {
+                        "x": 53.75,
+                        "y": 47.7
+                    },
+                    "uuid": "1db35f37-63ea-4ac6-965b-92179b4faf18"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Pad 1 [15] of R2 on F.Cu",
+                    "pos": {
+                        "x": 24.2,
+                        "y": 56.0
+                    },
+                    "uuid": "a608a0b6-262a-4311-ac36-ec75710d4ace"
+                },
+                {
+                    "description": "Pad 2 [15] of D1 on F.Cu",
+                    "pos": {
+                        "x": 25.8,
+                        "y": 66.0
+                    },
+                    "uuid": "a96d1baa-219a-4793-9a80-1202eeb7281b"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        }
+    ],
+    "violations": [
+        {
+            "description": "Items shorting two nets (nets VBUS_5V and Net_B)",
+            "items": [
+                {
+                    "description": "Pad 1 [VBUS_5V] of V_USB on F.Cu",
+                    "pos": {
+                        "x": 19.2,
+                        "y": 20.0
+                    },
+                    "uuid": "6b488923-9886-4ee5-8cb7-5b00eaf1754c"
+                },
+                {
+                    "description": "Track [Net_B] on F.Cu, length 20.0000 mm",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 20.3
+                    },
+                    "uuid": "e35453cb-2995-4b04-a29d-dac7ac6d0dca"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Items shorting two nets (nets VBUS_5V and Net_A)",
+            "items": [
+                {
+                    "description": "Pad 1 [VBUS_5V] of V_USB on F.Cu",
+                    "pos": {
+                        "x": 19.2,
+                        "y": 20.0
+                    },
+                    "uuid": "6b488923-9886-4ee5-8cb7-5b00eaf1754c"
+                },
+                {
+                    "description": "Track [Net_A] on F.Cu, length 20.0000 mm",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 20.0
+                    },
+                    "uuid": "9e3ee798-9e5e-4f8d-b758-1444eff5370d"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Clearance violation ( clearance 0.2000 mm; actual 0.1000 mm)",
+            "items": [
+                {
+                    "description": "Track [0] on F.Cu, length 23.0000 mm",
+                    "pos": {
+                        "x": 22.0,
+                        "y": 22.0
+                    },
+                    "uuid": "79bda172-f7d9-4323-b85a-8348499f9d7d"
+                },
+                {
+                    "description": "Pad 1 [VBUS_5V] of U3 on F.Cu",
+                    "pos": {
+                        "x": 21.2,
+                        "y": 22.0
+                    },
+                    "uuid": "9bbc964a-2ec3-40c8-8561-2eca9c719a3c"
+                }
+            ],
+            "severity": "error",
+            "type": "clearance"
+        },
+        {
+            "description": "Front solder mask aperture bridges items with different nets",
+            "items": [
+                {
+                    "description": "Track [Net_A] on F.Cu, length 20.0000 mm",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 20.0
+                    },
+                    "uuid": "9e3ee798-9e5e-4f8d-b758-1444eff5370d"
+                },
+                {
+                    "description": "Pad 1 [VBUS_5V] of V_USB on F.Cu",
+                    "pos": {
+                        "x": 19.2,
+                        "y": 20.0
+                    },
+                    "uuid": "6b488923-9886-4ee5-8cb7-5b00eaf1754c"
+                }
+            ],
+            "severity": "error",
+            "type": "solder_mask_bridge"
+        },
+        {
+            "description": "Front solder mask aperture bridges items with different nets",
+            "items": [
+                {
+                    "description": "Track [Net_A] on F.Cu, length 20.0000 mm",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 20.0
+                    },
+                    "uuid": "9e3ee798-9e5e-4f8d-b758-1444eff5370d"
+                },
+                {
+                    "description": "Pad 2 [0] of V_USB on F.Cu",
+                    "pos": {
+                        "x": 20.8,
+                        "y": 20.0
+                    },
+                    "uuid": "86993cfb-df9b-429e-8826-0d7f66e42908"
+                }
+            ],
+            "severity": "error",
+            "type": "solder_mask_bridge"
+        },
+        {
+            "description": "Front solder mask aperture bridges items with different nets",
+            "items": [
+                {
+                    "description": "Track [Net_B] on F.Cu, length 20.0000 mm",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 20.3
+                    },
+                    "uuid": "e35453cb-2995-4b04-a29d-dac7ac6d0dca"
+                },
+                {
+                    "description": "Pad 1 [VBUS_5V] of V_USB on F.Cu",
+                    "pos": {
+                        "x": 19.2,
+                        "y": 20.0
+                    },
+                    "uuid": "6b488923-9886-4ee5-8cb7-5b00eaf1754c"
+                }
+            ],
+            "severity": "error",
+            "type": "solder_mask_bridge"
+        },
+        {
+            "description": "Front solder mask aperture bridges items with different nets",
+            "items": [
+                {
+                    "description": "Track [Net_B] on F.Cu, length 20.0000 mm",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 20.3
+                    },
+                    "uuid": "e35453cb-2995-4b04-a29d-dac7ac6d0dca"
+                },
+                {
+                    "description": "Pad 2 [0] of V_USB on F.Cu",
+                    "pos": {
+                        "x": 20.8,
+                        "y": 20.0
+                    },
+                    "uuid": "86993cfb-df9b-429e-8826-0d7f66e42908"
+                }
+            ],
+            "severity": "error",
+            "type": "solder_mask_bridge"
+        },
+        {
+            "description": "Track has unconnected end",
+            "items": [
+                {
+                    "description": "Track [0] on F.Cu, length 23.0000 mm",
+                    "pos": {
+                        "x": 22.0,
+                        "y": 22.0
+                    },
+                    "uuid": "79bda172-f7d9-4323-b85a-8348499f9d7d"
+                }
+            ],
+            "severity": "warning",
+            "type": "track_dangling"
+        },
+        {
+            "description": "Track has unconnected end",
+            "items": [
+                {
+                    "description": "Track [0] on F.Cu, length 13.9284 mm",
+                    "pos": {
+                        "x": 45.0,
+                        "y": 22.0
+                    },
+                    "uuid": "f9de6ce4-09f2-4c19-806f-ed7a875d5fb6"
+                }
+            ],
+            "severity": "warning",
+            "type": "track_dangling"
+        },
+        {
+            "description": "Track has unconnected end",
+            "items": [
+                {
+                    "description": "Track [USART1_TX] on F.Cu, length 23.0000 mm",
+                    "pos": {
+                        "x": 25.0,
+                        "y": 42.0
+                    },
+                    "uuid": "9947d51e-2750-436e-b14c-04c26f2b7bb8"
+                }
+            ],
+            "severity": "warning",
+            "type": "track_dangling"
+        },
+        {
+            "description": "Track has unconnected end",
+            "items": [
+                {
+                    "description": "Track [USART1_TX] on B.Cu, length 7.6158 mm",
+                    "pos": {
+                        "x": 48.0,
+                        "y": 42.0
+                    },
+                    "uuid": "f39a248b-5939-4cf1-bb9f-fe0d2f9f21d7"
+                }
+            ],
+            "severity": "warning",
+            "type": "track_dangling"
+        },
+        {
+            "description": "Track has unconnected end",
+            "items": [
+                {
+                    "description": "Track [Net_A] on F.Cu, length 20.0000 mm",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 20.0
+                    },
+                    "uuid": "9e3ee798-9e5e-4f8d-b758-1444eff5370d"
+                }
+            ],
+            "severity": "warning",
+            "type": "track_dangling"
+        },
+        {
+            "description": "Track has unconnected end",
+            "items": [
+                {
+                    "description": "Track [Net_B] on F.Cu, length 20.0000 mm",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 20.3
+                    },
+                    "uuid": "e35453cb-2995-4b04-a29d-dac7ac6d0dca"
+                }
+            ],
+            "severity": "warning",
+            "type": "track_dangling"
+        },
+        {
+            "description": "Via is not connected or connected on only one layer",
+            "items": [
+                {
+                    "description": "Via [0] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 45.0,
+                        "y": 22.0
+                    },
+                    "uuid": "5c6df1ab-006b-4e2a-946b-9ec2f7e61629"
+                }
+            ],
+            "severity": "warning",
+            "type": "via_dangling"
+        },
+        {
+            "description": "Silkscreen clearance",
+            "items": [
+                {
+                    "description": "Segment of V_USB on F.Silkscreen",
+                    "pos": {
+                        "x": 18.75,
+                        "y": 20.625
+                    },
+                    "uuid": "4e629df3-2526-48a2-bc7a-347455dff97c"
+                },
+                {
+                    "description": "Reference field of U3",
+                    "pos": {
+                        "x": 22.0,
+                        "y": 20.5
+                    },
+                    "uuid": "6412badf-6f72-4849-a560-fabc2d6984aa"
+                }
+            ],
+            "severity": "warning",
+            "type": "silk_overlap"
+        },
+        {
+            "description": "Silkscreen clipped by solder mask",
+            "items": [
+                {
+                    "description": "Reference field of U3",
+                    "pos": {
+                        "x": 22.0,
+                        "y": 20.5
+                    },
+                    "uuid": "6412badf-6f72-4849-a560-fabc2d6984aa"
+                },
+                {
+                    "description": "Pad 2 [0] of V_USB on F.Cu",
+                    "pos": {
+                        "x": 20.8,
+                        "y": 20.0
+                    },
+                    "uuid": "86993cfb-df9b-429e-8826-0d7f66e42908"
+                }
+            ],
+            "severity": "warning",
+            "type": "silk_over_copper"
+        }
+    ]
+}

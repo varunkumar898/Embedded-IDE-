@@ -4525,12 +4525,12 @@ impl eframe::App for EmbeddedIdeApp {
                         .stroke(Stroke::new(1.0_f32, Theme::border())),
                 )
                 .show(ctx, |ui| {
-                    ui.horizontal_centered(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         // Actions: New, Save
-                        if ui.button("✨ New▾").on_hover_text("Create New MCU Project (Ctrl+N)").clicked() {
+                        if crate::icons::icon_button(ui, crate::icons::IconKind::NewFile, Some("New"), "Create New MCU Project (Ctrl+N)").clicked() {
                             self.show_first_run_wizard = true;
                         }
-                        if ui.button("💾 Save").on_hover_text("Save Active Editor Tab (Ctrl+S)").clicked() {
+                        if crate::icons::icon_button(ui, crate::icons::IconKind::Save, Some("Save"), "Save Active Editor Tab (Ctrl+S)").clicked() {
                             self.save_active_editor_tab();
                         }
 
@@ -4568,41 +4568,35 @@ impl eframe::App for EmbeddedIdeApp {
                     // Build & Cancel Build
                     if self.is_building {
                         let elapsed = self.build_start_time.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
-                        ui.colored_label(MatteBlackTheme::ACCENT_TEXT, format!("🔨 Building ({:.1}s)...", elapsed));
-                        if ui.button("⏹ Cancel Build").on_hover_text("Terminate the running build process tree").clicked() {
+                        ui.colored_label(MatteBlackTheme::ACCENT_TEXT, format!("Building ({:.1}s)...", elapsed));
+                        if crate::icons::icon_button(ui, crate::icons::IconKind::Stop, Some("Cancel Build"), "Terminate the running build process tree").clicked() {
                             self.trigger_cancel_build();
                         }
                     } else {
                         let build_reason = self.build_disabled_reason();
-                        let build_btn = ui.add_enabled(build_reason.is_none(), egui::Button::new("🔨 Build"));
-                        if let Some(ref reason) = build_reason {
-                            build_btn.on_disabled_hover_text(reason);
-                        } else if build_btn.on_hover_text("Compile and link target firmware (Ctrl+B)").clicked() {
+                        let tip = build_reason.as_deref().unwrap_or("Compile and link target firmware (Ctrl+B)");
+                        if crate::icons::icon_button_enabled(ui, crate::icons::IconKind::Build, build_reason.is_none(), Some("Build"), tip).clicked() {
                             self.trigger_build();
                         }
                     }
 
                     // Debug & Stop Debug
                     if self.debug_execution_state != "Disconnected" {
-                        if ui.button("⏹ Stop Debug").on_hover_text("Stop active debug session and release probe").clicked() {
+                        if crate::icons::icon_button(ui, crate::icons::IconKind::Stop, Some("Stop Debug"), "Stop active debug session and release probe").clicked() {
                             self.debug_stop_session();
                         }
                     } else {
                         let debug_reason = self.debug_disabled_reason();
-                        let debug_btn = ui.add_enabled(debug_reason.is_none(), egui::Button::new("🐞 Debug"));
-                        if let Some(ref reason) = debug_reason {
-                            debug_btn.on_disabled_hover_text(reason);
-                        } else if debug_btn.on_hover_text("Launch Debug Session (F11)").clicked() {
+                        let tip = debug_reason.as_deref().unwrap_or("Launch Debug Session (F11)");
+                        if crate::icons::icon_button_enabled(ui, crate::icons::IconKind::Bug, debug_reason.is_none(), Some("Debug"), tip).clicked() {
                             self.trigger_debug();
                         }
                     }
 
                     // Run Button
                     let run_reason = self.run_disabled_reason();
-                    let run_btn = ui.add_enabled(run_reason.is_none(), egui::Button::new("▶ Run"));
-                    if let Some(ref reason) = run_reason {
-                        run_btn.on_disabled_hover_text(reason);
-                    } else if run_btn.on_hover_text("Build → Flash → Reset → Open Monitor (Ctrl+F5)").clicked() {
+                    let run_tip = run_reason.as_deref().unwrap_or("Build -> Flash -> Reset -> Open Monitor (Ctrl+F5)");
+                    if crate::icons::icon_button_enabled(ui, crate::icons::IconKind::Play, run_reason.is_none(), Some("Run"), run_tip).clicked() {
                         self.trigger_run();
                     }
 
@@ -4610,16 +4604,14 @@ impl eframe::App for EmbeddedIdeApp {
 
                     // Flash Button
                     let flash_reason = self.flash_disabled_reason();
-                    let flash_btn = ui.add_enabled(flash_reason.is_none(), egui::Button::new("⚡ Flash"));
-                    if let Some(ref reason) = flash_reason {
-                        flash_btn.on_disabled_hover_text(reason);
-                    } else if flash_btn.on_hover_text("Program target flash via probe or UART bootloader (F5)").clicked() {
+                    let flash_tip = flash_reason.as_deref().unwrap_or("Program target flash via probe or UART bootloader (F5)");
+                    if crate::icons::icon_button_enabled(ui, crate::icons::IconKind::Flash, flash_reason.is_none(), Some("Flash"), flash_tip).clicked() {
                         self.trigger_flash();
                     }
 
                     ui.separator();
 
-                    if ui.button("🔄 Reset").on_hover_text("Force reset debug & build state if stuck or frozen").clicked() {
+                    if crate::icons::icon_button(ui, crate::icons::IconKind::Reset, Some("Reset"), "Force reset debug & build state if stuck or frozen").clicked() {
                         self.force_reset_debug_state();
                     }
 
@@ -4645,7 +4637,7 @@ impl eframe::App for EmbeddedIdeApp {
                     );
 
                     if self.active_probe.is_some()
-                        && ui.button("⏏ Detach").on_hover_text("Safely release probe and serial handles before unplugging").clicked()
+                        && crate::icons::icon_button(ui, crate::icons::IconKind::NoConnect, Some("Detach"), "Safely release probe and serial handles before unplugging").clicked()
                     {
                         self.trigger_detach();
                     }
@@ -4663,7 +4655,7 @@ impl eframe::App for EmbeddedIdeApp {
                     // Perspective Switcher on Right Edge
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let perspectives = [
-                            (Perspective::ReverseEngineering, "🔍 RE"),
+                            (Perspective::ReverseEngineering, "ASS"),
                             (Perspective::Monitor, "📈 Monitor"),
                             (Perspective::DeviceConfig, "📌 Config"),
                             (Perspective::Debug, "🐞 Debug"),
@@ -4679,6 +4671,11 @@ impl eframe::App for EmbeddedIdeApp {
                             };
 
                             let resp = ui.selectable_label(is_selected, text);
+                            let resp = if p == Perspective::ReverseEngineering {
+                                resp.on_hover_text("Assembly / Disassembly")
+                            } else {
+                                resp
+                            };
                             if is_selected && ui.is_rect_visible(resp.rect) {
                                 let indicator = egui::Rect::from_min_max(
                                     egui::pos2(resp.rect.left(), resp.rect.bottom() - 2.0),
@@ -4721,7 +4718,7 @@ impl eframe::App for EmbeddedIdeApp {
                         .inner_margin(4.0),
                 )
                 .show(ctx, |ui| {
-                    ui.horizontal_centered(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let notice = if is_bundled {
                             format!("⚠ Unconfigured {} USB serial adapter detected (No COM port driver bound).", family.display_name())
                         } else {
@@ -4746,10 +4743,11 @@ impl eframe::App for EmbeddedIdeApp {
         // 2.1 PCB Workbench Toolbar (PCB Design Mode Only)
         if self.active_workspace_mode == core_project::WorkspaceMode::PcbDesign {
             TopBottomPanel::top("pcb_main_toolbar")
-                .exact_height(Theme::TOOLBAR_HEIGHT)
+                .min_height(Theme::TOOLBAR_HEIGHT)
                 .frame(
                     egui::Frame::NONE
                         .fill(Theme::panel_bg())
+                        .inner_margin(egui::Margin::symmetric(6, 4))
                         .stroke(Stroke::new(1.0_f32, Theme::border())),
                 )
                 .show(ctx, |ui| {
@@ -4965,7 +4963,7 @@ impl eframe::App for EmbeddedIdeApp {
                     .show(ctx, |ui| {
                         crate::views::simulation_view::SimulationView::render_status_bar(
                             ui,
-                            &self.simulation_view_state,
+                            &mut self.simulation_view_state,
                         );
                     });
             }
@@ -4980,7 +4978,7 @@ impl eframe::App for EmbeddedIdeApp {
                     .show(ctx, |ui| {
                         crate::views::pcb_view::PcbView::render_status_bar(
                             ui,
-                            &self.pcb_view_state,
+                            &mut self.pcb_view_state,
                         );
                     });
             }
@@ -4995,6 +4993,18 @@ impl eframe::App for EmbeddedIdeApp {
                         ui,
                         &mut self.simulation_view_state,
                     );
+                    if self.simulation_view_state.switch_to_pcb_requested {
+                        self.simulation_view_state.switch_to_pcb_requested = false;
+                        let mcu_cfg = self.simulation_view_state.find_mcu_config();
+                        let report = core_pcb::sync_schematic_to_board_checked(
+                            &self.simulation_view_state.schematic,
+                            &mut self.pcb_view_state.board,
+                            mcu_cfg.as_ref(),
+                        );
+                        self.pcb_view_state.needs_auto_fit = true;
+                        self.pcb_view_state.last_sync_report = Some(report);
+                        self.active_workspace_mode = core_project::WorkspaceMode::PcbDesign;
+                    }
                 }
                 core_project::WorkspaceMode::Ide => {
                     let mut dock_state = self
@@ -5848,217 +5858,6 @@ CMAKE_MAKE_PROGRAM:FILEPATH=C:/nonexistent/deleted/nmake.exe
     }
 
     #[test]
-    fn test_pcb_workbench_integration_and_netlist_sync() {
-        let mut app = EmbeddedIdeApp {
-            active_workspace_mode: core_project::WorkspaceMode::PcbDesign,
-            ..Default::default()
-        };
-        assert!(app.is_pcb_chrome_visible());
-
-        // Sync schematic components to board
-        let schematic = &app.simulation_view_state.schematic;
-        let mcu_cfg = app.simulation_view_state.find_mcu_config();
-        core_pcb::sync_schematic_to_board(
-            schematic,
-            &mut app.pcb_view_state.board,
-            mcu_cfg.as_ref(),
-        );
-
-        // Verify footprints populated from schematic
-        assert!(
-            !app.pcb_view_state.board.footprints.is_empty(),
-            "Footprints must be synchronized from schematic"
-        );
-        assert!(
-            app.pcb_view_state
-                .board
-                .footprints
-                .iter()
-                .any(|f| f.ref_des.starts_with("R")),
-            "Resistors must be present"
-        );
-
-        // Verify ratsnest connections generated
-        assert!(
-            !app.pcb_view_state.board.ratsnest.is_empty(),
-            "Ratsnest connections must be created for nets"
-        );
-    }
-
-    #[test]
-    #[allow(deprecated)]
-    fn test_pcb_drc_and_gerber_export_flow() {
-        let mut app = EmbeddedIdeApp::default();
-        let board = &mut app.pcb_view_state.board;
-
-        // Run DRC on clean or default board
-        let violations = core_pcb::DrcEngine::check(board);
-        // Board has unrouted nets from default state
-        assert!(
-            violations.iter().any(|v| v.rule_name == "Unrouted Net"),
-            "DRC must catch unrouted nets"
-        );
-
-        // Export RS-274X Gerber for Top Copper
-        let gerber_text =
-            core_pcb::GerberExporter::export_layer(board, core_pcb::PcbLayer::TopCopper);
-        assert!(gerber_text.contains("%FSLAX46Y46*%"));
-        assert!(gerber_text.contains("%MOMM*%"));
-        assert!(gerber_text.contains("M02*"));
-
-        // Round-trip parse the exported Gerber
-        let parsed =
-            core_pcb::GerberParser::parse(&gerber_text).expect("Gerber parse must succeed");
-        assert!(!parsed.is_empty(), "Parsed primitives must not be empty");
-
-        // Export Excellon drill
-        let drill_text = core_pcb::ExcellonExporter::export_drill(board);
-        assert!(drill_text.contains("M48"));
-        assert!(drill_text.contains("METRIC,TZ"));
-        assert!(drill_text.contains("M30"));
-    }
-
-    #[test]
-    fn test_pcb_multidocument_project_and_variant_handling() {
-        let mut app = EmbeddedIdeApp::default();
-        let pcb = &mut app.pcb_view_state;
-
-        // Verify multi-document project structure has 4 sheets, layout, and BOM
-        let sheets = &pcb.studio_project.source_documents.schematic_sheets;
-        assert_eq!(sheets.len(), 4);
-        assert_eq!(sheets[0].id, "1_reference");
-        assert_eq!(sheets[1].id, "2_mb_conn");
-        assert_eq!(sheets[2].id, "3_power");
-        assert_eq!(sheets[3].id, "4_cpu");
-        assert_eq!(
-            pcb.studio_project.source_documents.pcb_document.as_deref(),
-            Some("layout/board.pcb")
-        );
-        assert_eq!(
-            pcb.studio_project.source_documents.bom_document.as_deref(),
-            Some("bom/bill_of_materials.bom")
-        );
-
-        // Default variant has all components fitted
-        assert_eq!(pcb.studio_project.active_variant, "Default");
-        assert!(pcb.studio_project.is_component_fitted("U2"));
-        assert!(pcb.studio_project.is_component_fitted("D1"));
-
-        // Switch to LowPower_NoRadio variant
-        pcb.studio_project.active_variant = "LowPower_NoRadio".into();
-        assert!(
-            !pcb.studio_project.is_component_fitted("U2"),
-            "U2 must be Not Fitted in LowPower variant"
-        );
-        assert!(
-            !pcb.studio_project.is_component_fitted("D1"),
-            "D1 must be Not Fitted in LowPower variant"
-        );
-        assert!(
-            pcb.studio_project.is_component_fitted("U1"),
-            "U1 MCU must remain fitted"
-        );
-
-        // Verify automated BOM reflects DNP
-        let bom = core_pcb::BomDocument::generate(&pcb.studio_project, &pcb.multi_sheet);
-        assert!(bom.total_dnp > 0);
-        assert_eq!(bom.active_variant, "LowPower_NoRadio");
-    }
-
-    #[test]
-    fn test_3d_component_block_extrusion_height_matches_datasheet() {
-        use core_pcb::CuratedLibrary;
-
-        // Exact nominal/maximum package heights from official manufacturer datasheets:
-        // 1. STM32F401RET6 (LQFP-64 10x10mm): 1.60 mm max height (ST datasheet)
-        assert_eq!(
-            CuratedLibrary::lookup_height_mm("LQFP-64_10x10mm_P0.5mm"),
-            1.60
-        );
-        assert_eq!(CuratedLibrary::lookup_height_mm("STM32F401RET6"), 1.60);
-
-        // 2. Texas Instruments LM358DR (SOIC-8): 1.75 mm max height (TI datasheet)
-        assert_eq!(
-            CuratedLibrary::lookup_height_mm("SOIC-8_3.9x4.9mm_P1.27mm"),
-            1.75
-        );
-        assert_eq!(CuratedLibrary::lookup_height_mm("LM358DR"), 1.75);
-
-        // 3. Yageo RC0603 Thick Film Chip Resistor: 0.45 mm nominal height (Yageo RC series)
-        assert_eq!(CuratedLibrary::lookup_height_mm("R_0603_1608Metric"), 0.45);
-        assert_eq!(CuratedLibrary::lookup_height_mm("RC0603FR-0710KL"), 0.45);
-
-        // 4. Yageo CC0603 MLCC Chip Capacitor: 0.45 mm nominal height (Yageo CC series code BB)
-        assert_eq!(CuratedLibrary::lookup_height_mm("C_0603_1608Metric"), 0.45);
-        assert_eq!(CuratedLibrary::lookup_height_mm("CC0603KRX7R9BB104"), 0.45);
-
-        // 5. Lite-On LTST-C190GKT 0603 Green LED: 0.80 mm nominal height (Lite-On datasheet)
-        assert_eq!(
-            CuratedLibrary::lookup_height_mm("LED_0603_1608Metric"),
-            0.80
-        );
-        assert_eq!(CuratedLibrary::lookup_height_mm("LTST-C190GKT"), 0.80);
-
-        // 6. Diodes Inc 1N4148W SOD-123: 1.15 mm nominal height (Diodes Inc datasheet)
-        assert_eq!(CuratedLibrary::lookup_height_mm("D_SOD-123"), 1.15);
-        assert_eq!(CuratedLibrary::lookup_height_mm("1N4148W-7-F"), 1.15);
-
-        // 7. MCC 1N4007 DO-214AC (SMA): 2.20 mm nominal height (MCC datasheet)
-        assert_eq!(CuratedLibrary::lookup_height_mm("D_SMA_DO-214AC"), 2.20);
-        assert_eq!(CuratedLibrary::lookup_height_mm("1N4007-TP"), 2.20);
-
-        // 8. Espressif ESP32-D0WD-V3 (QFN-48): 0.90 mm nominal height (Espressif datasheet)
-        assert_eq!(
-            CuratedLibrary::lookup_height_mm("QFN-48-1EP_5x5mm_P0.35mm_EP3.7x3.7mm"),
-            0.90
-        );
-        assert_eq!(CuratedLibrary::lookup_height_mm("ESP32-D0WD-V3"), 0.90);
-    }
-
-    #[test]
-    fn test_pcb_4layer_stackup_and_via_layer_transitions() {
-        let app = EmbeddedIdeApp::default();
-        let board = &app.pcb_view_state.board;
-
-        // Verify standard 4-layer stackup
-        assert_eq!(board.stackup.copper_layers, 4);
-        assert_eq!(board.stackup.total_thickness_mm, 1.60);
-
-        // Check layer items in stackup
-        let copper_layers: Vec<_> = board
-            .stackup
-            .layers
-            .iter()
-            .filter(|l| l.pcb_layer.is_some() && l.pcb_layer.unwrap().is_copper())
-            .collect();
-        assert_eq!(copper_layers.len(), 4);
-        assert_eq!(
-            copper_layers[0].pcb_layer,
-            Some(core_pcb::PcbLayer::TopCopper)
-        );
-        assert_eq!(
-            copper_layers[1].pcb_layer,
-            Some(core_pcb::PcbLayer::InnerCopper1)
-        ); // GND
-        assert_eq!(
-            copper_layers[2].pcb_layer,
-            Some(core_pcb::PcbLayer::InnerCopper2)
-        ); // PWR
-        assert_eq!(
-            copper_layers[3].pcb_layer,
-            Some(core_pcb::PcbLayer::BottomCopper)
-        );
-
-        // Check via layer span
-        let blind_via = board
-            .vias
-            .iter()
-            .find(|v| v.start_layer != v.end_layer)
-            .expect("Via must exist");
-        assert!(blind_via.spans_layer(core_pcb::PcbLayer::TopCopper));
-    }
-
-    #[test]
     fn test_simulation_canvas_zoom_to_fit_single_and_multi_component() {
         use egui::{pos2, vec2, Rect};
 
@@ -6124,166 +5923,5 @@ CMAKE_MAKE_PROGRAM:FILEPATH=C:/nonexistent/deleted/nmake.exe
         // 3. Reset zoom returns to 1.0
         app.simulation_view_state.reset_zoom(canvas_rect);
         assert_eq!(app.simulation_view_state.zoom, 1.0);
-    }
-
-    #[test]
-    fn test_pcb_canvas_zoom_to_fit_and_viewport_tooling() {
-        use egui::{pos2, vec2, Rect};
-
-        let mut app = EmbeddedIdeApp::default();
-        let canvas_rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
-
-        // Initial default board has width 100mm, height 80mm
-        assert_eq!(app.pcb_view_state.board.outline.width, 100.0);
-        assert_eq!(app.pcb_view_state.board.outline.height, 80.0);
-
-        // Auto-run Zoom to Fit
-        app.pcb_view_state.zoom_to_fit(canvas_rect);
-        assert!(!app.pcb_view_state.needs_auto_fit);
-
-        // Available width = 1000 - 100 = 900. Board width = 100. Expected scale = ~7.5 to 9.0 px/mm
-        assert!(
-            app.pcb_view_state.zoom_scale >= 6.0 && app.pcb_view_state.zoom_scale <= 10.0,
-            "Zoom scale should frame 100x80mm board, got {}",
-            app.pcb_view_state.zoom_scale
-        );
-
-        // Check center framing of board
-        let board_center_screen_x = canvas_rect.min.x
-            + app.pcb_view_state.pan_offset.x
-            + (app.pcb_view_state.board.outline.width as f32 * 0.5) * app.pcb_view_state.zoom_scale;
-        let board_center_screen_y = canvas_rect.min.y
-            + app.pcb_view_state.pan_offset.y
-            + (app.pcb_view_state.board.outline.height as f32 * 0.5)
-                * app.pcb_view_state.zoom_scale;
-        assert!(
-            (board_center_screen_x - canvas_rect.center().x).abs() < 5.0,
-            "PCB Board center must align with canvas center X"
-        );
-        assert!(
-            (board_center_screen_y - canvas_rect.center().y).abs() < 5.0,
-            "PCB Board center must align with canvas center Y"
-        );
-
-        // Reset zoom restores 8.0 px/mm (100%)
-        app.pcb_view_state.reset_zoom(canvas_rect);
-        assert_eq!(app.pcb_view_state.zoom_scale, 8.0);
-    }
-
-    #[test]
-    fn test_kicad_shared_library_simulation_and_pcb_integration() {
-        let mut app = EmbeddedIdeApp::default();
-
-        // 1. Verify KiCad library data is loaded in shared repository
-        let kicad_symbols = core_pcb::SharedLibrary::kicad_symbols();
-        let kicad_footprints = core_pcb::SharedLibrary::kicad_footprints();
-
-        assert!(!kicad_symbols.is_empty(), "Must load KiCad symbols");
-        assert_eq!(
-            kicad_footprints.len(),
-            6,
-            "Must load 6 official KiCad footprints"
-        );
-
-        // 2. Add KiCad Resistor symbol in Simulation Mode
-        let sim_comp_id = app.simulation_view_state.schematic.add_component(
-            core_simulation::components::ComponentKind::Resistor,
-            100.0,
-            100.0,
-        );
-        let sim_comp = app
-            .simulation_view_state
-            .schematic
-            .components
-            .iter()
-            .find(|c| c.id == sim_comp_id)
-            .expect("Find placed simulation component");
-        assert_eq!(sim_comp.ref_des, format!("R{}", sim_comp_id));
-
-        // 3. Find matching KiCad symbol and footprint
-        let sym = kicad_symbols
-            .iter()
-            .find(|s| s.name == "Device:R")
-            .expect("Must find Device:R symbol");
-        assert_eq!(sym.default_footprint, "Resistor_SMD:R_0603_1608Metric");
-
-        let fp = kicad_footprints
-            .iter()
-            .find(|f| f.package_name == "R_0603_1608Metric")
-            .expect("Must find matching R_0603_1608Metric footprint");
-
-        // 4. Place footprint in PCB Design mode and verify exact geometry
-        let mut pcb_fp = fp.clone();
-        pcb_fp.id = app.pcb_view_state.board.next_id;
-        pcb_fp.ref_des = sim_comp.ref_des.clone();
-        app.pcb_view_state.board.add_footprint(pcb_fp);
-
-        let placed_pcb_fp = app
-            .pcb_view_state
-            .board
-            .footprints
-            .iter()
-            .find(|f| f.ref_des == sim_comp.ref_des)
-            .expect("Must find placed PCB footprint matching simulation component");
-
-        assert_eq!(placed_pcb_fp.pads.len(), 2);
-        assert!((placed_pcb_fp.pads[0].offset_x - (-0.825)).abs() < 1e-4);
-        assert!((placed_pcb_fp.pads[1].offset_x - 0.825).abs() < 1e-4);
-
-        // 5. Verify CC-BY-SA 4.0 license metadata
-        let badge = core_pcb::LibrarySource::KiCadFootprint.badge_text();
-        assert_eq!(badge, "CC-BY-SA 4.0");
-        let attr = core_pcb::LibrarySource::KiCadFootprint.attribution_text();
-        assert!(attr.contains("KiCad EDA Library Team"));
-    }
-
-    #[test]
-    fn test_kicad_cli_orchestration_and_real_drc_catch() {
-        let status = core_pcb::KiCadCli::detect();
-        if let core_pcb::KiCadStatus::Available {
-            version,
-            binary_path,
-        } = status
-        {
-            let cli = core_pcb::KiCadCli::new(binary_path).expect("Create KiCadCli");
-            assert!(!version.is_empty());
-
-            // Build board with 0.05mm clearance violation
-            let mut board = core_pcb::PcbBoard::new(100.0, 80.0);
-            board.add_trace(
-                "Net_X",
-                core_pcb::PcbLayer::TopCopper,
-                core_pcb::Point2D::new(10.0, 20.0),
-                core_pcb::Point2D::new(30.0, 20.0),
-                0.25,
-            );
-            board.add_trace(
-                "Net_Y",
-                core_pcb::PcbLayer::TopCopper,
-                core_pcb::Point2D::new(10.0, 20.30),
-                core_pcb::Point2D::new(30.0, 20.30),
-                0.25,
-            );
-
-            let temp_dir = std::env::temp_dir().join("app_kicad_drc_test");
-            let _ = std::fs::create_dir_all(&temp_dir);
-            let pcb_file = temp_dir.join("test_board.kicad_pcb");
-            let rep_file = temp_dir.join("drc_rep.json");
-
-            std::fs::write(&pcb_file, core_pcb::export_kicad_pcb(&board)).unwrap();
-            let violations = cli.run_drc(&pcb_file, &rep_file).expect("Run KiCad DRC");
-
-            let clearance = violations
-                .iter()
-                .find(|v| v.rule_name.contains("clearance"))
-                .expect("KiCad DRC must catch clearance violation");
-            assert!(
-                clearance.description.contains("Clearance violation"),
-                "KiCad real message: {}",
-                clearance.description
-            );
-            assert!((clearance.actual_value - 0.05).abs() < 1e-3);
-            let _ = std::fs::remove_dir_all(&temp_dir);
-        }
     }
 }

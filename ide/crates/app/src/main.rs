@@ -23,6 +23,7 @@
 mod app;
 pub mod dock;
 pub mod glass;
+pub mod icons;
 pub mod keyboard;
 pub mod license;
 pub mod theme;
@@ -356,16 +357,8 @@ fn main() {
     let mut sim_marquee_demo_arg = false;
     let mut sim_marquee_delete_demo_arg = false;
     let mut pcb_mode_arg = false;
-    let mut pcb_tab_arg: Option<String> = None;
-    let mut pcb_drc_arg = false;
-    let mut pcb_drc_violation_arg = false;
-    let mut pcb_export_arg = false;
-    let mut pcb_stackup_arg = false;
-    let mut pcb_3d_arg = false;
-    let mut pcb_variant_arg: Option<String> = None;
     let mut sim_single_mcu_arg = false;
     let mut sim_multi_comp_arg = false;
-    let mut pcb_multi_comp_arg = false;
     let mut width = 1100.0_f32;
     let mut height = 680.0_f32;
 
@@ -387,36 +380,6 @@ fn main() {
             }
             "--pcb" | "--pcb-mode" => {
                 pcb_mode_arg = true;
-            }
-            "--pcb-tab" if i + 1 < args.len() => {
-                pcb_tab_arg = Some(args[i + 1].clone());
-                pcb_mode_arg = true;
-                i += 1;
-            }
-            "--pcb-drc" => {
-                pcb_drc_arg = true;
-                pcb_mode_arg = true;
-            }
-            "--pcb-drc-violation" => {
-                pcb_drc_violation_arg = true;
-                pcb_mode_arg = true;
-            }
-            "--pcb-export" => {
-                pcb_export_arg = true;
-                pcb_mode_arg = true;
-            }
-            "--pcb-stackup" => {
-                pcb_stackup_arg = true;
-                pcb_mode_arg = true;
-            }
-            "--pcb-3d" | "--pcb-3d-view" => {
-                pcb_3d_arg = true;
-                pcb_mode_arg = true;
-            }
-            "--pcb-variant" if i + 1 < args.len() => {
-                pcb_variant_arg = Some(args[i + 1].clone());
-                pcb_mode_arg = true;
-                i += 1;
             }
             "--keyboard-scheme" if i + 1 < args.len() => {
                 keyboard_scheme_arg = match args[i + 1].to_lowercase().as_str() {
@@ -557,10 +520,6 @@ fn main() {
             "--sim-multi-comp" => {
                 sim_multi_comp_arg = true;
                 simulation_mode_arg = true;
-            }
-            "--pcb-multi-comp" => {
-                pcb_multi_comp_arg = true;
-                pcb_mode_arg = true;
             }
             _ => {}
         }
@@ -1009,151 +968,8 @@ fn main() {
                 );
                 app.simulation_view_state.needs_auto_fit = true;
             }
-            if pcb_multi_comp_arg {
-                app.pcb_view_state.needs_auto_fit = true;
-            }
-
             if pcb_mode_arg {
                 app.active_workspace_mode = core_project::WorkspaceMode::PcbDesign;
-            }
-            if let Some(ref tab_str) = pcb_tab_arg {
-                app.pcb_view_state.left_panel_tab = match tab_str.to_lowercase().as_str() {
-                    "projects" | "project" | "tree" => views::pcb_view::LeftPanelTab::Projects,
-                    "footprints" | "footprintlib" => views::pcb_view::LeftPanelTab::FootprintLib,
-                    "symbols" | "symbollib" => views::pcb_view::LeftPanelTab::SymbolLib,
-                    "board" | "stats" => views::pcb_view::LeftPanelTab::BoardStats,
-                    _ => views::pcb_view::LeftPanelTab::Projects,
-                };
-            }
-            if let Some(ref var_name) = pcb_variant_arg {
-                app.pcb_view_state.studio_project.active_variant = var_name.clone();
-                app.pcb_view_state.bom_doc = Some(core_pcb::BomDocument::generate(
-                    &app.pcb_view_state.studio_project,
-                    &app.pcb_view_state.multi_sheet,
-                ));
-            }
-            if pcb_stackup_arg {
-                app.pcb_view_state.show_stackup_dialog = true;
-            }
-            if pcb_3d_arg {
-                app.pcb_view_state.view_3d_mode = true;
-            }
-            if pcb_drc_violation_arg {
-                // Intentionally route two traces closer than clearance (0.05 mm spacing vs 0.20 mm clearance)
-                app.pcb_view_state.board.add_trace(
-                    "Net_A",
-                    core_pcb::PcbLayer::TopCopper,
-                    core_pcb::Point2D::new(10.0, 20.0),
-                    core_pcb::Point2D::new(30.0, 20.0),
-                    0.25,
-                );
-                app.pcb_view_state.board.add_trace(
-                    "Net_B",
-                    core_pcb::PcbLayer::TopCopper,
-                    core_pcb::Point2D::new(10.0, 20.30),
-                    core_pcb::Point2D::new(30.0, 20.30),
-                    0.25,
-                );
-                let status = core_pcb::KiCadCli::detect();
-                app.pcb_view_state.kicad_status = status.clone();
-                if let core_pcb::KiCadStatus::Available { binary_path, .. } = status {
-                    if let Ok(cli) = core_pcb::KiCadCli::new(binary_path) {
-                        let temp_dir = std::env::temp_dir().join("app_pcb_drc");
-                        let _ = std::fs::create_dir_all(&temp_dir);
-                        let pcb_path = temp_dir.join("board.kicad_pcb");
-                        let rep_path = temp_dir.join("drc.json");
-                        let _ = std::fs::write(
-                            &pcb_path,
-                            core_pcb::export_kicad_pcb(&app.pcb_view_state.board),
-                        );
-                        if let Ok(viols) = cli.run_drc(&pcb_path, &rep_path) {
-                            app.pcb_view_state.drc_violations = viols;
-                        }
-                    }
-                }
-                app.pcb_view_state.drc_has_run = true;
-                if !app.pcb_view_state.drc_violations.is_empty() {
-                    app.pcb_view_state.selected_violation_idx = Some(0);
-                }
-            } else if pcb_drc_arg {
-                let status = core_pcb::KiCadCli::detect();
-                app.pcb_view_state.kicad_status = status.clone();
-                if let core_pcb::KiCadStatus::Available { binary_path, .. } = status {
-                    if let Ok(cli) = core_pcb::KiCadCli::new(binary_path) {
-                        let temp_dir = std::env::temp_dir().join("app_pcb_drc");
-                        let _ = std::fs::create_dir_all(&temp_dir);
-                        let pcb_path = temp_dir.join("board.kicad_pcb");
-                        let rep_path = temp_dir.join("drc.json");
-                        let _ = std::fs::write(
-                            &pcb_path,
-                            core_pcb::export_kicad_pcb(&app.pcb_view_state.board),
-                        );
-                        if let Ok(viols) = cli.run_drc(&pcb_path, &rep_path) {
-                            app.pcb_view_state.drc_violations = viols;
-                        }
-                    }
-                }
-                app.pcb_view_state.drc_has_run = true;
-            }
-            if pcb_export_arg {
-                app.pcb_view_state.exported_gerber_files.clear();
-                app.pcb_view_state.exported_file_paths.clear();
-                let status = core_pcb::KiCadCli::detect();
-                app.pcb_view_state.kicad_status = status.clone();
-                if let core_pcb::KiCadStatus::Available { binary_path, .. } = status {
-                    if let Ok(cli) = core_pcb::KiCadCli::new(binary_path) {
-                        let temp_dir = std::env::temp_dir().join("app_pcb_export");
-                        let _ = std::fs::create_dir_all(&temp_dir);
-                        let pcb_path = temp_dir.join("board.kicad_pcb");
-                        let _ = std::fs::write(
-                            &pcb_path,
-                            core_pcb::export_kicad_pcb(&app.pcb_view_state.board),
-                        );
-                        let g_dir = temp_dir.join("gerbers");
-                        let d_dir = temp_dir.join("drill");
-                        if let Ok(files) = cli.export_gerbers(&pcb_path, &g_dir) {
-                            for f in files {
-                                if let Ok(s) = std::fs::read_to_string(&f) {
-                                    let name = f
-                                        .file_name()
-                                        .and_then(|n| n.to_str())
-                                        .unwrap_or("layer.gbr");
-                                    app.pcb_view_state
-                                        .exported_gerber_files
-                                        .insert(name.to_string(), s);
-                                    app.pcb_view_state.exported_file_paths.push(f);
-                                }
-                            }
-                        }
-                        if let Ok(files) = cli.export_drill(&pcb_path, &d_dir) {
-                            for f in files {
-                                if let Ok(s) = std::fs::read_to_string(&f) {
-                                    let name = f
-                                        .file_name()
-                                        .and_then(|n| n.to_str())
-                                        .unwrap_or("board.drl");
-                                    app.pcb_view_state
-                                        .exported_gerber_files
-                                        .insert(name.to_string(), s);
-                                    app.pcb_view_state.exported_file_paths.push(f);
-                                }
-                            }
-                        }
-                    }
-                }
-                app.pcb_view_state.show_gerber_dialog = true;
-
-                let (verified_layers, total_prims) =
-                    views::pcb_view::PcbView::verify_exported_gerbers(
-                        &app.pcb_view_state.exported_gerber_files,
-                    );
-                if verified_layers > 0 {
-                    app.pcb_view_state.gerber_verify_success = true;
-                    app.pcb_view_state.gerber_verify_message = Some(format!(
-                        "✓ RS-274X Verification Passed: Parsed {} primitive(s) across {} KiCad Gerber layer(s)",
-                        total_prims, verified_layers
-                    ));
-                }
             }
 
             Ok(Box::new(app))

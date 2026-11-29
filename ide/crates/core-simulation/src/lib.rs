@@ -8,6 +8,8 @@
 pub mod components;
 pub mod engine;
 pub mod layout;
+pub mod plugin;
+pub mod renode;
 pub mod schematic;
 pub mod units;
 pub mod validation;

@@ -1,6 +1,14 @@
 /target/
+/target_run*/
+/toolchains/
+/logs/
+ide/crates/app/logs/
+projects/*/build/
+*.log
 **/*.rs.bk
 *.pdb
 *.orig
 .idea/
 .vscode/
+app_final.png
+app_verified.png

@@ -1,0 +1,16 @@
+* Test Real SPICE Models in Ngspice
+.model D1N4148 D(Is=2.52n Rs=0.568 N=1.752 Cjo=4p M=0.4 tt=20n Bv=100 Ibv=100u)
+.model LED_RED D(Is=1e-19 Rs=2.0 N=1.8 Cjo=15p Bv=5 Ibv=10u)
+.model 2N2222 NPN(Is=14.34f Xti=3 Eg=1.11 Vaf=74.03 Bf=255.9 Ne=1.307 Ise=14.34f Ikf=.2847 Xtb=1.5 Br=6.092 Nc=2 Isc=0 Ikr=0 Rc=1 Cjc=7.306p Mjc=.3416 Vjc=.75 Fc=.5 Cje=22.01p Mje=.377 Vje=.75 Tr=46.91n Tf=411.1p Itf=.6 Vtf=1.7 Xtf=3 Rb=10)
+
+* Circuit: DC 5V supply through 220 ohm to RED LED
+Vcc 1 0 DC 5.0
+R1 1 2 220
+Dled 2 0 LED_RED
+
+.op
+.control
+run
+print v(1) v(2) i(vcc)
+.endc
+.end

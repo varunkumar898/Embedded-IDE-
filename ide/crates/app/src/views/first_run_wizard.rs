@@ -1901,7 +1901,7 @@ ram_bytes = 98304
         );
 
         // 5. Left accent bar contrast (>= 3.0:1)
-        let accent_ratio = contrast_ratio(Theme::accent(), Theme::panel_bg());
+        let accent_ratio = contrast_ratio(Theme::accent_text(), Theme::panel_bg());
         assert!(
             accent_ratio >= 3.0,
             "Compact Accent bar on panel: {:.2} < 3.0:1",

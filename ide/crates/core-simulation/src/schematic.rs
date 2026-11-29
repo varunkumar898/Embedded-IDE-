@@ -219,105 +219,126 @@ impl SchematicComponent {
                 },
             ],
             ComponentKind::Microcontroller => {
-                let mut pins = vec![
-                    SchematicPin {
-                        pin_id: 0,
-                        name: "VDD".into(),
-                        offset_x: -110.0,
-                        offset_y: -40.0,
-                    },
-                    SchematicPin {
-                        pin_id: 1,
-                        name: "NRST".into(),
-                        offset_x: -110.0,
-                        offset_y: -15.0,
-                    },
-                    SchematicPin {
-                        pin_id: 2,
-                        name: "PA2/TX".into(),
-                        offset_x: -110.0,
-                        offset_y: 15.0,
-                    },
-                    SchematicPin {
-                        pin_id: 3,
-                        name: "PA3/RX".into(),
-                        offset_x: -110.0,
-                        offset_y: 40.0,
-                    },
-                    SchematicPin {
-                        pin_id: 4,
-                        name: "GND".into(),
-                        offset_x: 110.0,
-                        offset_y: -40.0,
-                    },
-                    SchematicPin {
-                        pin_id: 5,
-                        name: "PA5/LED".into(),
-                        offset_x: 110.0,
-                        offset_y: -15.0,
-                    },
-                    SchematicPin {
-                        pin_id: 6,
-                        name: "PA6/SCK".into(),
-                        offset_x: 110.0,
-                        offset_y: 15.0,
-                    },
-                    SchematicPin {
-                        pin_id: 7,
-                        name: "PA7/MOSI".into(),
-                        offset_x: 110.0,
-                        offset_y: 40.0,
-                    },
-                ];
-                if let Some(ref mcu) = self.props.mcu_config {
-                    // Update pin names from pin_assignments or pin_roles
-                    for pin in &mut pins {
-                        let prefix = match pin.pin_id {
-                            0 => "VDD",
-                            1 => "NRST",
-                            2 => "PA2",
-                            3 => "PA3",
-                            4 => "GND",
-                            5 => "PA5",
-                            6 => "PA6",
-                            7 => "PA7",
-                            _ => "PIN",
-                        };
-                        if let Some(func) = mcu.pin_assignments.get(prefix) {
-                            if func != "Default" {
-                                pin.name = format!("{}/{}", prefix, func);
-                            }
-                        } else if let Some(role) = mcu.pin_roles.get(&pin.pin_id) {
-                            pin.name = format!("{}/{}", prefix, role.short_name());
-                        }
-                    }
+                let mcu_cfg = self.props.mcu_config.clone().unwrap_or_default();
+                let reg = core_device_db::ChipFamilyRegistry::default();
+                let db_pins = reg.get_pins(&mcu_cfg.family_name, &mcu_cfg.part_number);
 
-                    // Dynamically calculate symbol width and place pins at the outer edges
-                    let left_pin_names: Vec<(usize, &str)> = pins[0..4]
-                        .iter()
-                        .map(|p| (p.pin_id, p.name.as_str()))
-                        .collect();
-                    let right_pin_names: Vec<(usize, &str)> = pins[4..8]
-                        .iter()
-                        .map(|p| (p.pin_id, p.name.as_str()))
-                        .collect();
-                    let layout = crate::layout::SymbolLayoutEngine::layout_mcu(
-                        &mcu.part_number,
-                        mcu.sysclk_mhz(),
-                        "Protocol Output Active",
-                        &left_pin_names,
-                        &right_pin_names,
-                    );
-                    let half_w = layout.symbol_width * 0.5;
-                    for pin in &mut pins {
-                        if pin.offset_x < 0.0 {
-                            pin.offset_x = -half_w;
-                        } else {
-                            pin.offset_x = half_w;
+                let mut pin_names: Vec<String> = if db_pins.is_empty() {
+                    vec![
+                        "VDD".into(),
+                        "NRST".into(),
+                        "PA2".into(),
+                        "PA3".into(),
+                        "GND".into(),
+                        "PA5".into(),
+                        "PA6".into(),
+                        "PA7".into(),
+                    ]
+                } else {
+                    db_pins.into_iter().map(|p| p.pin_name).collect()
+                };
+
+                for name in &mut pin_names {
+                    if let Some(func) = mcu_cfg.pin_assignments.get(name.as_str()) {
+                        if func != "Default" {
+                            *name = format!("{}/{}", name, func);
                         }
                     }
                 }
+
+                let total = pin_names.len();
+                let mid = total.div_ceil(2);
+                let left_slice: Vec<(usize, &str)> = pin_names[..mid]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| (i, s.as_str()))
+                    .collect();
+                let right_slice: Vec<(usize, &str)> = pin_names[mid..]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| (mid + i, s.as_str()))
+                    .collect();
+
+                let layout = crate::layout::SymbolLayoutEngine::layout_mcu(
+                    &mcu_cfg.part_number,
+                    mcu_cfg.sysclk_mhz(),
+                    "Protocol Output Active",
+                    &left_slice,
+                    &right_slice,
+                );
+
+                let half_w = layout.symbol_width * 0.5;
+                let row_step = 24.0_f32;
+                let mut pins = Vec::with_capacity(total);
+
+                let left_start_y = -((mid.saturating_sub(1)) as f32 * row_step) * 0.5;
+                for (i, name) in pin_names[..mid].iter().enumerate() {
+                    pins.push(SchematicPin {
+                        pin_id: i,
+                        name: name.clone(),
+                        offset_x: -half_w,
+                        offset_y: left_start_y + i as f32 * row_step,
+                    });
+                }
+
+                let right_count = total - mid;
+                let right_start_y = -((right_count.saturating_sub(1)) as f32 * row_step) * 0.5;
+                for (i, name) in pin_names[mid..].iter().enumerate() {
+                    pins.push(SchematicPin {
+                        pin_id: mid + i,
+                        name: name.clone(),
+                        offset_x: half_w,
+                        offset_y: right_start_y + i as f32 * row_step,
+                    });
+                }
                 pins
+            }
+            ComponentKind::Custom(ref plugin_id) => {
+                let plugins = crate::plugin::CustomComponentPlugin::load_all();
+                if let Some(p) = plugins.iter().find(|pl| &pl.id == plugin_id) {
+                    let half_w = p.symbol_width * 0.5;
+                    let mut left_idx = 0usize;
+                    let mut right_idx = 0usize;
+                    let mut out = Vec::with_capacity(p.pins.len());
+                    for (idx, pin) in p.pins.iter().enumerate() {
+                        match pin.side {
+                            crate::plugin::PinSide::Left => {
+                                out.push(SchematicPin {
+                                    pin_id: idx,
+                                    name: pin.name.clone(),
+                                    offset_x: -half_w,
+                                    offset_y: -20.0 + left_idx as f32 * 22.0,
+                                });
+                                left_idx += 1;
+                            }
+                            crate::plugin::PinSide::Right => {
+                                out.push(SchematicPin {
+                                    pin_id: idx,
+                                    name: pin.name.clone(),
+                                    offset_x: half_w,
+                                    offset_y: -20.0 + right_idx as f32 * 22.0,
+                                });
+                                right_idx += 1;
+                            }
+                        }
+                    }
+                    out
+                } else {
+                    vec![
+                        SchematicPin {
+                            pin_id: 0,
+                            name: "1".into(),
+                            offset_x: -30.0,
+                            offset_y: 0.0,
+                        },
+                        SchematicPin {
+                            pin_id: 1,
+                            name: "2".into(),
+                            offset_x: 30.0,
+                            offset_y: 0.0,
+                        },
+                    ]
+                }
             }
         }
     }
@@ -334,6 +355,8 @@ pub struct SchematicWire {
     pub id: usize,
     pub from: PinAddress,
     pub to: PinAddress,
+    #[serde(default)]
+    pub waypoints: Vec<(f32, f32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -384,6 +407,57 @@ pub struct HierarchicalPort {
     pub attached_pin: Option<PinAddress>,
 }
 
+/// Category filter controlling which items can be selected via click or marquee.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelectionFilter {
+    pub all_items: bool,
+    pub symbols_footprints: bool,
+    pub wires_traces: bool,
+    pub labels: bool,
+    pub graphics: bool,
+    pub images: bool,
+    pub text: bool,
+    pub other_items: bool,
+}
+
+impl Default for SelectionFilter {
+    fn default() -> Self {
+        Self {
+            all_items: true,
+            symbols_footprints: true,
+            wires_traces: true,
+            labels: true,
+            graphics: true,
+            images: true,
+            text: true,
+            other_items: true,
+        }
+    }
+}
+
+impl SelectionFilter {
+    pub fn set_all(&mut self, val: bool) {
+        self.all_items = val;
+        self.symbols_footprints = val;
+        self.wires_traces = val;
+        self.labels = val;
+        self.graphics = val;
+        self.images = val;
+        self.text = val;
+        self.other_items = val;
+    }
+
+    pub fn sync_all_flag(&mut self) {
+        self.all_items = self.symbols_footprints
+            && self.wires_traces
+            && self.labels
+            && self.graphics
+            && self.images
+            && self.text
+            && self.other_items;
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct SchematicDocument {
     pub title: String,
@@ -419,9 +493,23 @@ impl SchematicDocument {
     }
 
     pub fn add_wire(&mut self, from: PinAddress, to: PinAddress) -> usize {
+        self.add_wire_with_waypoints(from, to, Vec::new())
+    }
+
+    pub fn add_wire_with_waypoints(
+        &mut self,
+        from: PinAddress,
+        to: PinAddress,
+        waypoints: Vec<(f32, f32)>,
+    ) -> usize {
         let id = self.next_id;
         self.next_id += 1;
-        self.wires.push(SchematicWire { id, from, to });
+        self.wires.push(SchematicWire {
+            id,
+            from,
+            to,
+            waypoints,
+        });
         id
     }
 
@@ -519,17 +607,31 @@ impl SchematicDocument {
         &self,
         marquee: &crate::layout::BoundingBox,
     ) -> (Vec<usize>, Vec<usize>) {
+        self.select_intersecting_filtered(marquee, &SelectionFilter::default())
+    }
+
+    /// Select components and wires intersecting a marquee rectangle, respecting `SelectionFilter`.
+    pub fn select_intersecting_filtered(
+        &self,
+        marquee: &crate::layout::BoundingBox,
+        filter: &SelectionFilter,
+    ) -> (Vec<usize>, Vec<usize>) {
         let mut selected_comps = Vec::new();
-        for c in &self.components {
-            if let Some(bbox) = self.component_bounding_box(c.id) {
-                if bbox.intersects(marquee, 0.0) {
-                    selected_comps.push(c.id);
+        if filter.symbols_footprints {
+            for c in &self.components {
+                if let Some(bbox) = self.component_bounding_box(c.id) {
+                    if bbox.intersects(marquee, 0.0) {
+                        selected_comps.push(c.id);
+                    }
                 }
             }
         }
 
         // For wires, check if their bounding box intersects the marquee
         let mut selected_wires = Vec::new();
+        if !filter.wires_traces {
+            return (selected_comps, selected_wires);
+        }
         let mut pin_pos = HashMap::new();
         for c in &self.components {
             for p in c.pins() {
@@ -1135,6 +1237,9 @@ impl SchematicDocument {
                     }
                 }
                 ComponentKind::Ground => {}
+                ComponentKind::Custom(ref plugin_id) => {
+                    out.push_str(&format!("* Custom Plugin {} ({})\n", c.ref_des, plugin_id));
+                }
             }
         }
 
@@ -1761,6 +1866,24 @@ mod tests {
         assert!(selected_comps.contains(&c2), "c2 should be selected");
         assert!(!selected_comps.contains(&c3), "c3 should NOT be selected");
         assert!(selected_wires.contains(&w1), "w1 should be selected");
+
+        let mut no_wires = SelectionFilter::default();
+        no_wires.wires_traces = false;
+        let (comps_nw, wires_nw) = doc.select_intersecting_filtered(&marquee, &no_wires);
+        assert!(comps_nw.contains(&c1));
+        assert!(
+            wires_nw.is_empty(),
+            "wires must be skipped when wires_traces is unchecked"
+        );
+
+        let mut no_syms = SelectionFilter::default();
+        no_syms.symbols_footprints = false;
+        let (comps_ns, wires_ns) = doc.select_intersecting_filtered(&marquee, &no_syms);
+        assert!(
+            comps_ns.is_empty(),
+            "components must be skipped when symbols_footprints is unchecked"
+        );
+        assert!(wires_ns.contains(&w1));
     }
 
     #[test]

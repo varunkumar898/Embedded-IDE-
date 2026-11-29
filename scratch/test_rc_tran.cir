@@ -1,0 +1,16 @@
+* RC Transient Charging Test
+Vin 1 0 PULSE(0 10.0 0 1u 1u 100m 200m)
+R1 1 2 10k
+C1 2 0 1u
+.tran 10u 50m uic
+.control
+run
+* Measure capacitor voltage at t = 10ms (tau)
+meas tran v_at_tau find v(2) at=0.010
+print v_at_tau
+* Measure time to reach 6.3212V
+meas tran tau_meas when v(2)=6.3212
+print tau_meas
+wrdata scratch/rc_tran.dat v(1) v(2)
+.endc
+.end
