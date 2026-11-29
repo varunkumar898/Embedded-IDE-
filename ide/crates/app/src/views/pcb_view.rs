@@ -25,7 +25,101 @@ use std::collections::HashMap;
 pub enum PcbTool {
     Select,
     RouteTrace,
+    TuneLength,
     PlaceVia,
+    DrawZone,
+    DrawRuleArea,
+    DrawLine,
+    DrawArc,
+    DrawRect,
+    DrawCircle,
+    DrawPolygon,
+    DrawText,
+    DrawTable,
+    DrawDimension,
+    AddBarcode,
+    PlaceImage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PcbDisplayUnit {
+    #[default]
+    Mm,
+    Inch,
+    Mil,
+}
+
+impl PcbDisplayUnit {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Mm => Self::Inch,
+            Self::Inch => Self::Mil,
+            Self::Mil => Self::Mm,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mm => "mm",
+            Self::Inch => "in",
+            Self::Mil => "mil",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum PcbCustomShape {
+    Rect {
+        min: Point2D,
+        max: Point2D,
+        layer: PcbLayer,
+        filled: bool,
+        is_rule_area: bool,
+    },
+    Circle {
+        center: Point2D,
+        radius: f64,
+        layer: PcbLayer,
+    },
+    Line {
+        start: Point2D,
+        end: Point2D,
+        layer: PcbLayer,
+    },
+    Arc {
+        center: Point2D,
+        radius: f64,
+        layer: PcbLayer,
+    },
+    Polygon {
+        points: Vec<Point2D>,
+        layer: PcbLayer,
+        filled: bool,
+    },
+    Text {
+        pos: Point2D,
+        text: String,
+        layer: PcbLayer,
+    },
+    Table {
+        pos: Point2D,
+        rows: usize,
+        cols: usize,
+        layer: PcbLayer,
+    },
+    Dimension {
+        start: Point2D,
+        end: Point2D,
+        layer: PcbLayer,
+    },
+    Barcode {
+        pos: Point2D,
+        code: String,
+        layer: PcbLayer,
+    },
+    RefImage {
+        pos: Point2D,
+        label: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,6 +302,23 @@ pub struct PcbViewState {
     pub show_pcb_quick_add: bool,
     pub pcb_quick_add_query: String,
     pub pcb_quick_add_selected_idx: usize,
+    pub show_default_board_outline: bool,
+    pub custom_shapes: Vec<PcbCustomShape>,
+    pub shape_draw_start: Option<Point2D>,
+    pub shape_poly_points: Vec<Point2D>,
+    pub grid_override: bool,
+    pub polar_coords: bool,
+    pub display_unit: PcbDisplayUnit,
+    pub show_ratsnest: bool,
+    pub curved_ratsnest: bool,
+    pub dim_inactive_layers: bool,
+    pub highlight_net_mode: bool,
+    pub show_zone_fill: bool,
+    pub sketch_pads: bool,
+    pub sketch_vias: bool,
+    pub sketch_tracks: bool,
+    pub linear_routing_mode: bool,
+    pub net_electrical_specs: HashMap<String, (f64, f64)>,
 }
 
 impl Default for PcbViewState {
@@ -295,6 +406,23 @@ impl Default for PcbViewState {
             show_pcb_quick_add: false,
             pcb_quick_add_query: String::new(),
             pcb_quick_add_selected_idx: 0,
+            show_default_board_outline: false,
+            custom_shapes: Vec::new(),
+            shape_draw_start: None,
+            shape_poly_points: Vec::new(),
+            grid_override: false,
+            polar_coords: false,
+            display_unit: PcbDisplayUnit::Mm,
+            show_ratsnest: true,
+            curved_ratsnest: false,
+            dim_inactive_layers: false,
+            highlight_net_mode: false,
+            show_zone_fill: true,
+            sketch_pads: false,
+            sketch_vias: false,
+            sketch_tracks: false,
+            linear_routing_mode: true,
+            net_electrical_specs: HashMap::new(),
         }
     }
 }
@@ -396,6 +524,34 @@ impl PcbViewState {
 pub struct PcbView;
 
 impl PcbView {
+    /// Infer nominal voltage (V) from common power/ground net names
+    fn infer_net_voltage(net: &str) -> f64 {
+        let up = net.to_uppercase();
+        if up.contains("GND") || up == "0" || up == "VSS" {
+            0.0
+        } else if up.contains("3V3") || up.contains("3.3V") {
+            3.3
+        } else if up.contains("5V") {
+            5.0
+        } else if up.contains("12V") {
+            12.0
+        } else if up.contains("24V") {
+            24.0
+        } else if up.contains("1V8") || up.contains("1.8V") {
+            1.8
+        } else {
+            3.3
+        }
+    }
+
+    /// IPC-2221 external-layer trace width (mm) for 1 oz Cu (35 um) and 10°C temp rise
+    fn ipc2221_track_width_mm(current_a: f64) -> f64 {
+        let i = current_a.max(0.01);
+        let area_mils2 = (i / (0.048 * 10.0_f64.powf(0.44))).powf(1.0 / 0.725);
+        let width_mils = area_mils2 / 1.378;
+        (width_mils * 0.0254).max(0.15)
+    }
+
     /// Render top EDA toolbar for PCB mode
     pub fn render_toolbar(
         ui: &mut Ui,
@@ -501,25 +657,33 @@ impl PcbView {
                     ui,
                     IconKind::Sync,
                     Some("To PCB ->"),
-                    "Sync Schematic to PCB Layout & Switch to PCB View",
+                    "Sync All Schematic Sheets to Single PCB Layout & Switch to PCB View",
                 )
                 .clicked()
                 {
+                    if let Some(active) = state.multi_sheet.sheets.get_mut(state.active_sheet_idx) {
+                        active.doc = sim_state.schematic.clone();
+                    }
+                    let mut combined_doc = sim_state.schematic.clone();
+                    for (idx, s) in state.multi_sheet.sheets.iter().enumerate() {
+                        if idx != state.active_sheet_idx {
+                            combined_doc.components.extend(s.doc.components.clone());
+                            combined_doc.wires.extend(s.doc.wires.clone());
+                        }
+                    }
                     let report = sync_schematic_to_board_checked(
-                        &sim_state.schematic,
+                        &combined_doc,
                         &mut state.board,
                         mcu_config,
                     );
                     state.needs_auto_fit = true;
                     state.sub_mode = PcbSubMode::Pcb;
-                    state.status_message = if report.passed {
-                        format!(
-                            "Synced {}/{} components to PCB Layout",
-                            report.pcb_footprint_count, report.schematic_component_count
-                        )
-                    } else {
-                        format!("Sync warnings: {}", report.errors.join(" | "))
-                    };
+                    state.status_message = format!(
+                        "Synced {} schematic sheet(s) -> 1 PCB ({} footprints, {} nets)",
+                        state.multi_sheet.sheets.len(),
+                        state.board.footprints.len(),
+                        report.pcb_net_count
+                    );
                 }
                 return;
             }
@@ -973,22 +1137,39 @@ impl PcbView {
             let dx = cx - lx;
             let dy = cy - ly;
             let dist = (dx * dx + dy * dy).sqrt();
+            let angle_deg = dy.atan2(dx).to_degrees();
             let zoom_factor = state.zoom_scale / 8.0;
-            let coord_text = if state.display_units_mil {
+            let (scale_u, unit_lbl) = match state.display_unit {
+                PcbDisplayUnit::Mm => (1.0, "mm"),
+                PcbDisplayUnit::Inch => (1.0 / 25.4, "in"),
+                PcbDisplayUnit::Mil => (39.3701, "mil"),
+            };
+            let coord_text = if state.polar_coords {
+                let r = (cx * cx + cy * cy).sqrt() * scale_u;
+                let theta = cy.atan2(cx).to_degrees();
                 format!(
-                    "Z {:.2} | X {:.0} Y {:.0} | dx {:.0} dy {:.0} dist {:.0} | grid {:.1}",
+                    "Z {:.2} | r {:.2} {} θ {:.1}° | Δr {:.2} {} Δθ {:.1}° | grid {:.2} {}",
                     zoom_factor,
-                    cx * 39.3701,
-                    cy * 39.3701,
-                    dx * 39.3701,
-                    dy * 39.3701,
-                    dist * 39.3701,
-                    state.board.grid_step * 39.3701
+                    r,
+                    unit_lbl,
+                    theta,
+                    dist * scale_u,
+                    unit_lbl,
+                    angle_deg,
+                    state.board.grid_step * scale_u,
+                    unit_lbl
                 )
             } else {
                 format!(
-                    "Z {:.2} | X {:.2} Y {:.2} | dx {:.2} dy {:.2} dist {:.2} | grid {:.2}",
-                    zoom_factor, cx, cy, dx, dy, dist, state.board.grid_step
+                    "Z {:.2} | X {:.2} Y {:.2} {} | dx {:.2} dy {:.2} dist {:.2} | grid {:.2}",
+                    zoom_factor,
+                    cx * scale_u,
+                    cy * scale_u,
+                    unit_lbl,
+                    dx * scale_u,
+                    dy * scale_u,
+                    dist * scale_u,
+                    state.board.grid_step * scale_u
                 )
             };
             ui.label(
@@ -996,17 +1177,20 @@ impl PcbView {
                     .color(MatteBlackTheme::TEXT_PRIMARY)
                     .size(11.5),
             );
-            let unit_btn = if state.display_units_mil {
-                "mils"
-            } else {
-                "mm"
-            };
             if ui
-                .small_button(unit_btn)
-                .on_hover_text("Toggle Units (mm / mils)")
+                .small_button(state.display_unit.label())
+                .on_hover_text("Click to cycle Units (mm / in / mil)")
                 .clicked()
             {
-                state.display_units_mil = !state.display_units_mil;
+                state.display_unit = state.display_unit.next();
+                state.display_units_mil = state.display_unit == PcbDisplayUnit::Mil;
+            }
+            if ui
+                .small_button(if state.polar_coords { "Polar" } else { "Cart" })
+                .on_hover_text("Toggle Polar (r, θ) vs Cartesian (X, Y) coordinates")
+                .clicked()
+            {
+                state.polar_coords = !state.polar_coords;
             }
             ui.separator();
             ui.label(
@@ -1074,7 +1258,6 @@ impl PcbView {
         sim_state: &mut crate::views::simulation_view::SimulationViewState,
         mcu_config: Option<&McuConfig>,
     ) {
-        let schematic = Some(&sim_state.schematic);
         if state.sub_mode == PcbSubMode::Schematic {
             egui::SidePanel::left("pcb_left_panel")
                 .resizable(true)
@@ -1088,7 +1271,7 @@ impl PcbView {
                         .inner_margin(6.0),
                 )
                 .show_inside(ui, |ui| {
-                    Self::render_left_panel(ui, state, schematic, mcu_config);
+                    Self::render_left_panel(ui, state, Some(&mut sim_state.schematic), mcu_config);
                 });
             crate::views::simulation_view::SimulationView::render_pcb_schematic_workspace(
                 ui, sim_state,
@@ -1214,40 +1397,135 @@ impl PcbView {
                         }
                     }
                     ui.separator();
-                    if icon_toggle(ui, IconKind::Grid, state.show_grid, None, "Toggle Grid")
-                        .clicked()
+                    if icon_toggle(ui, IconKind::Grid, state.show_grid, None, "Show Grid").clicked()
                     {
                         state.show_grid = !state.show_grid;
                     }
                     if icon_toggle(
                         ui,
                         IconKind::Snap,
-                        state.board.snap_to_grid,
+                        state.grid_override,
                         None,
-                        "Toggle Grid Snap",
+                        "Grid Override / Snap",
                     )
                     .clicked()
                     {
+                        state.grid_override = !state.grid_override;
                         state.board.snap_to_grid = !state.board.snap_to_grid;
                     }
-                    let unit_lbl = if state.display_units_mil { "mil" } else { "mm" };
                     if ui
-                        .button(unit_lbl)
-                        .on_hover_text("Switch Units (mm / mils)")
+                        .small_button(if state.polar_coords { "Pol" } else { "XY" })
+                        .on_hover_text("Polar (r, θ) vs Cartesian (X, Y) Coordinates")
                         .clicked()
                     {
-                        state.display_units_mil = !state.display_units_mil;
+                        state.polar_coords = !state.polar_coords;
+                    }
+                    if ui
+                        .small_button(state.display_unit.label())
+                        .on_hover_text("Units: mm / in / mil (1-Click Cycle)")
+                        .clicked()
+                    {
+                        state.display_unit = state.display_unit.next();
+                        state.display_units_mil = state.display_unit == PcbDisplayUnit::Mil;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::WireRoute,
+                        state.linear_routing_mode,
+                        None,
+                        "Linear Routing Model",
+                    )
+                    .clicked()
+                    {
+                        state.linear_routing_mode = !state.linear_routing_mode;
                     }
                     if icon_toggle(
                         ui,
                         IconKind::NetLabel,
-                        state.show_net_labels,
+                        state.show_ratsnest,
                         None,
-                        "Toggle Net Labels",
+                        "Show Ratsnest",
                     )
                     .clicked()
                     {
-                        state.show_net_labels = !state.show_net_labels;
+                        state.show_ratsnest = !state.show_ratsnest;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::Bus,
+                        state.curved_ratsnest,
+                        None,
+                        "Curved Ratsnest / Flatness",
+                    )
+                    .clicked()
+                    {
+                        state.curved_ratsnest = !state.curved_ratsnest;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::Stackup,
+                        state.dim_inactive_layers,
+                        None,
+                        "Inactive Layer Dimming",
+                    )
+                    .clicked()
+                    {
+                        state.dim_inactive_layers = !state.dim_inactive_layers;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::HighlightNet,
+                        state.highlight_net_mode,
+                        None,
+                        "Toggle Net Highlight",
+                    )
+                    .clicked()
+                    {
+                        state.highlight_net_mode = !state.highlight_net_mode;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::RectShape,
+                        state.show_zone_fill,
+                        None,
+                        "Show Filled Zones vs Outline Only",
+                    )
+                    .clicked()
+                    {
+                        state.show_zone_fill = !state.show_zone_fill;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::CircleShape,
+                        state.sketch_pads,
+                        None,
+                        "Sketch Pads (Outline)",
+                    )
+                    .clicked()
+                    {
+                        state.sketch_pads = !state.sketch_pads;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::Via,
+                        state.sketch_vias,
+                        None,
+                        "Sketch Vias (Outline)",
+                    )
+                    .clicked()
+                    {
+                        state.sketch_vias = !state.sketch_vias;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::BusEntry,
+                        state.sketch_tracks,
+                        None,
+                        "Sketch Tracks (Outline)",
+                    )
+                    .clicked()
+                    {
+                        state.sketch_tracks = !state.sketch_tracks;
                     }
                     ui.separator();
                     if icon_button(ui, IconKind::ZoomFit, None, "Zoom to Fit Board (F)").clicked() {
@@ -1274,7 +1552,7 @@ impl PcbView {
                     .stroke(Stroke::new(1.0_f32, Theme::border())),
             )
             .show_inside(ui, |ui| {
-                Self::render_left_panel(ui, state, schematic, mcu_config);
+                Self::render_left_panel(ui, state, Some(&mut sim_state.schematic), mcu_config);
             });
 
         // DRC & Export Drawer at Bottom
@@ -1454,96 +1732,249 @@ impl PcbView {
 
     /// KiCad-style vertical drawing/routing tool rail (Right Edge, Original SVG Icons)
     fn render_tool_rail(ui: &mut Ui, state: &mut PcbViewState) {
-        ui.vertical_centered(|ui| {
-            ui.add_space(6.0);
-            if icon_toggle(
-                ui,
-                IconKind::Select,
-                state.active_tool == PcbTool::Select,
-                None,
-                "Select Items (S)",
-            )
-            .clicked()
-            {
-                state.active_tool = PcbTool::Select;
-                state.routing_active = false;
-            }
-            if icon_toggle(
-                ui,
-                IconKind::WireRoute,
-                state.active_tool == PcbTool::RouteTrace,
-                None,
-                "Route Tracks (X)",
-            )
-            .clicked()
-            {
-                state.active_tool = PcbTool::RouteTrace;
-            }
-            if icon_toggle(
-                ui,
-                IconKind::Via,
-                state.active_tool == PcbTool::PlaceVia,
-                None,
-                "Place Via (V)",
-            )
-            .clicked()
-            {
-                state.active_tool = PcbTool::PlaceVia;
-            }
-            if icon_button(ui, IconKind::HighlightNet, None, "Highlight Net").clicked() {
-                state.right_panel_tab = RightPanelTab::Nets;
-            }
-            if icon_button(ui, IconKind::Rotate, None, "Rotate Selected 90° (R)").clicked() {
-                if let Some(fp_id) = state.selected_footprint_id {
-                    if let Some(fp) = state.board.footprints.iter_mut().find(|f| f.id == fp_id) {
-                        fp.rotate_90();
+        egui::ScrollArea::vertical()
+            .id_salt("pcb_right_tool_rail_scroll")
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(4.0);
+                    if icon_toggle(
+                        ui,
+                        IconKind::Select,
+                        state.active_tool == PcbTool::Select,
+                        None,
+                        "Select Items (S)",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::Select;
+                        state.routing_active = false;
+                        state.shape_draw_start = None;
+                        state.shape_poly_points.clear();
                     }
-                    state.board.update_ratsnest_connectivity();
-                }
-            }
-            if icon_button(ui, IconKind::Delete, None, "Delete Selected (Del)").clicked() {
-                if let Some(fp_id) = state.selected_footprint_id.take() {
-                    state.board.footprints.retain(|f| f.id != fp_id);
-                    state.board.update_ratsnest_connectivity();
-                }
-            }
-            ui.separator();
-            if icon_button(ui, IconKind::ZoomFit, None, "Zoom to Fit Board (F / Home)").clicked() {
-                state.needs_auto_fit = true;
-            }
-            if icon_button(ui, IconKind::ZoomIn, None, "Zoom In (+)").clicked() {
-                state.zoom_scale = (state.zoom_scale * 1.2).clamp(1.5, 50.0);
-            }
-            if icon_button(ui, IconKind::ZoomOut, None, "Zoom Out (-)").clicked() {
-                state.zoom_scale = (state.zoom_scale / 1.2).clamp(1.5, 50.0);
-            }
-            ui.separator();
-            if icon_toggle(
-                ui,
-                IconKind::NetLabel,
-                state.show_net_labels,
-                None,
-                "Toggle Pad Net Labels",
-            )
-            .clicked()
-            {
-                state.show_net_labels = !state.show_net_labels;
-            }
-            if icon_toggle(ui, IconKind::Grid, state.show_grid, None, "Toggle Grid").clicked() {
-                state.show_grid = !state.show_grid;
-            }
-            if icon_toggle(
-                ui,
-                IconKind::Snap,
-                state.board.snap_to_grid,
-                None,
-                "Toggle Grid Snap",
-            )
-            .clicked()
-            {
-                state.board.snap_to_grid = !state.board.snap_to_grid;
-            }
-        });
+                    if icon_button(ui, IconKind::Sync, None, "Place Footprint (A)").clicked() {
+                        state.unified_catalog =
+                            core_pcb::unified_component::UnifiedComponentCatalog::build();
+                        state.show_pcb_quick_add = true;
+                        state.pcb_quick_add_query.clear();
+                        state.pcb_quick_add_selected_idx = 0;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::WireRoute,
+                        state.active_tool == PcbTool::RouteTrace,
+                        None,
+                        "Route Single Track (X)",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::RouteTrace;
+                        state.shape_draw_start = None;
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::Bus,
+                        state.active_tool == PcbTool::TuneLength,
+                        None,
+                        "Tune Track Length / Meander",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::TuneLength;
+                        state.status_message =
+                            "Tune Track Length active: click a trace to measure/tune".into();
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::Via,
+                        state.active_tool == PcbTool::PlaceVia,
+                        None,
+                        "Place Via (V)",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::PlaceVia;
+                        state.shape_draw_start = None;
+                    }
+                    ui.separator();
+                    if icon_toggle(
+                        ui,
+                        IconKind::Sheet,
+                        state.active_tool == PcbTool::DrawZone,
+                        None,
+                        "Draw Filled Zone (Z) — click two corners or Enter",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::DrawZone;
+                        state.shape_draw_start = None;
+                        state.status_message = "Draw Filled Zone: click start & end corners".into();
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::NoConnect,
+                        state.active_tool == PcbTool::DrawRuleArea,
+                        None,
+                        "Draw Rule Area / Keepout",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::DrawRuleArea;
+                        state.shape_draw_start = None;
+                        state.status_message = "Draw Rule Area: click start & end corners".into();
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::BusEntry,
+                        state.active_tool == PcbTool::DrawLine,
+                        None,
+                        "Draw Line (Edge.Cuts / Silk)",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::DrawLine;
+                        state.shape_draw_start = None;
+                        state.status_message = "Draw Line: click start & end points".into();
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::Junction,
+                        state.active_tool == PcbTool::DrawArc,
+                        None,
+                        "Draw Arc",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::DrawArc;
+                        state.shape_draw_start = None;
+                        state.status_message = "Draw Arc: click center & radius point".into();
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::RectShape,
+                        state.active_tool == PcbTool::DrawRect,
+                        None,
+                        "Draw Rectangle (Custom Board Outline / Graphic)",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::DrawRect;
+                        state.shape_draw_start = None;
+                        state.status_message =
+                            "Draw Rectangle: click two corners (or press Enter)".into();
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::CircleShape,
+                        state.active_tool == PcbTool::DrawCircle,
+                        None,
+                        "Draw Circle",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::DrawCircle;
+                        state.shape_draw_start = None;
+                        state.status_message = "Draw Circle: click center & edge point".into();
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::RectShape,
+                        state.active_tool == PcbTool::DrawPolygon,
+                        None,
+                        "Draw Polygon (click vertices, Enter to close)",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::DrawPolygon;
+                        state.shape_poly_points.clear();
+                        state.status_message =
+                            "Draw Polygon: click vertices, press Enter to close".into();
+                    }
+                    ui.separator();
+                    if icon_toggle(
+                        ui,
+                        IconKind::TextTool,
+                        state.active_tool == PcbTool::DrawText,
+                        None,
+                        "Draw Text / Text Box (T)",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::DrawText;
+                        state.status_message = "Draw Text: click on board to place text".into();
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::Grid,
+                        state.active_tool == PcbTool::DrawTable,
+                        None,
+                        "Draw Table",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::DrawTable;
+                        state.status_message = "Draw Table: click on board to place table".into();
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::Snap,
+                        state.active_tool == PcbTool::DrawDimension,
+                        None,
+                        "Draw Orthogonal Dimension (mm / in / mil)",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::DrawDimension;
+                        state.shape_draw_start = None;
+                        state.status_message = "Draw Dimension: click start & end points".into();
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::ExportGerber,
+                        state.active_tool == PcbTool::AddBarcode,
+                        None,
+                        "Add Barcode",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::AddBarcode;
+                        state.status_message =
+                            "Add Barcode: click on board to place barcode".into();
+                    }
+                    if icon_toggle(
+                        ui,
+                        IconKind::View2d,
+                        state.active_tool == PcbTool::PlaceImage,
+                        None,
+                        "Place Reference Image",
+                    )
+                    .clicked()
+                    {
+                        state.active_tool = PcbTool::PlaceImage;
+                        state.status_message =
+                            "Place Reference Image: click on board to place".into();
+                    }
+                    ui.separator();
+                    if icon_button(ui, IconKind::Rotate, None, "Rotate Selected 90° (R)").clicked()
+                    {
+                        if let Some(fp_id) = state.selected_footprint_id {
+                            if let Some(fp) =
+                                state.board.footprints.iter_mut().find(|f| f.id == fp_id)
+                            {
+                                fp.rotate_90();
+                            }
+                            state.board.update_ratsnest_connectivity();
+                        }
+                    }
+                    if icon_button(ui, IconKind::Delete, None, "Delete Selected (Del)").clicked() {
+                        if let Some(fp_id) = state.selected_footprint_id.take() {
+                            state.board.footprints.retain(|f| f.id != fp_id);
+                            state.board.update_ratsnest_connectivity();
+                        } else if !state.custom_shapes.is_empty() {
+                            state.custom_shapes.pop();
+                        }
+                    }
+                });
+            });
     }
 
     /// KiCad-style Right Appearance Panel (Layers, Nets, Selection)
@@ -1698,19 +2129,75 @@ impl PcbView {
                 }
                 if net_counts.is_empty() {
                     ui.label(
-                        RichText::new("No nets on board. Click Sync from Sim.")
+                        RichText::new("No nets on board. Click To PCB -> to sync.")
                             .color(MatteBlackTheme::TEXT_DISABLED)
                             .size(11.0),
                     );
                 } else {
+                    if ui
+                        .small_button("Export Net Voltage/Current CSV")
+                        .on_hover_text("Export net voltage, current & IPC-2221 track width table")
+                        .clicked()
+                    {
+                        let mut csv = String::from("Net,Voltage_V,Current_A,IPC2221_Width_mm\n");
+                        for net in net_counts.keys() {
+                            let (v, a) = state
+                                .net_electrical_specs
+                                .get(net)
+                                .copied()
+                                .unwrap_or((Self::infer_net_voltage(net), 0.5));
+                            let w = Self::ipc2221_track_width_mm(a);
+                            csv.push_str(&format!("{},{:.2},{:.2},{:.3}\n", net, v, a, w));
+                        }
+                        let export_dir = std::env::temp_dir().join("embedded_studio_pcb");
+                        let _ = std::fs::create_dir_all(&export_dir);
+                        let path = export_dir.join("net_voltage_widths.csv");
+                        let _ = std::fs::write(&path, csv);
+                        state.status_message = format!("Exported net voltage/width CSV to {}", path.display());
+                    }
+                    ui.separator();
                     for (net, (pads, traces)) in net_counts {
                         let is_hl = state.highlighted_net.as_deref() == Some(net.as_str());
                         if ui
                             .selectable_label(is_hl, format!("{} ({}p / {}t)", net, pads, traces))
                             .clicked()
                         {
-                            state.highlighted_net = if is_hl { None } else { Some(net) };
+                            state.highlighted_net = if is_hl { None } else { Some(net.clone()) };
                         }
+                        let spec = state
+                            .net_electrical_specs
+                            .entry(net.clone())
+                            .or_insert_with(|| (Self::infer_net_voltage(&net), 1.0));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut spec.0)
+                                    .speed(0.1)
+                                    .range(0.0..=100.0)
+                                    .suffix(" V"),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut spec.1)
+                                    .speed(0.05)
+                                    .range(0.01..=20.0)
+                                    .suffix(" A"),
+                            );
+                            let rec_w = Self::ipc2221_track_width_mm(spec.1);
+                            if ui
+                                .small_button(format!("{:.2}mm", rec_w))
+                                .on_hover_text("Apply IPC-2221 recommended trace width (1 oz Cu, 10°C rise)")
+                                .clicked()
+                            {
+                                for t in &mut state.board.traces {
+                                    if t.net == net {
+                                        t.width = rec_w;
+                                    }
+                                }
+                                state.status_message = format!(
+                                    "Applied {:.2} mm trace width to net {} ({:.1} V, {:.2} A)",
+                                    rec_w, net, spec.0, spec.1
+                                );
+                            }
+                        });
                     }
                 }
             }
@@ -1946,7 +2433,7 @@ impl PcbView {
     fn render_left_panel(
         ui: &mut Ui,
         state: &mut PcbViewState,
-        schematic: Option<&SchematicDocument>,
+        mut schematic_mut: Option<&mut SchematicDocument>,
         _mcu_config: Option<&McuConfig>,
     ) {
         ui.add_space(MatteBlackTheme::SPACE_4);
@@ -1969,13 +2456,21 @@ impl PcbView {
             .default_open(true)
             .show(ui, |ui| {
                 if ui.small_button("+ New Schematic").clicked() {
+                    if let (Some(cur_doc), Some(active)) = (
+                        schematic_mut.as_deref(),
+                        state.multi_sheet.sheets.get_mut(state.active_sheet_idx),
+                    ) {
+                        active.doc = cur_doc.clone();
+                    }
                     let next_num = state.multi_sheet.sheets.len() + 1;
                     let sid = format!("{}_sheet", next_num);
                     let title = format!("Sheet {}", next_num);
-                    state
-                        .multi_sheet
-                        .add_sheet(&sid, &title, SchematicDocument::new(&title));
+                    let new_doc = SchematicDocument::new(&title);
+                    state.multi_sheet.add_sheet(&sid, &title, new_doc.clone());
                     state.active_sheet_idx = state.multi_sheet.sheets.len() - 1;
+                    if let Some(doc_mut) = schematic_mut.as_deref_mut() {
+                        *doc_mut = new_doc;
+                    }
                     state.sub_mode = PcbSubMode::Schematic;
                     state.status_message = format!("Created schematic '{}'", title);
                 }
@@ -1991,8 +2486,18 @@ impl PcbView {
                     }
                 }
                 if let Some(idx) = jump_to {
+                    if let (Some(cur_doc), Some(active)) = (
+                        schematic_mut.as_deref(),
+                        state.multi_sheet.sheets.get_mut(state.active_sheet_idx),
+                    ) {
+                        active.doc = cur_doc.clone();
+                    }
                     state.active_sheet_idx = idx;
+                    state.sub_mode = PcbSubMode::Schematic;
                     if let Some(sheet) = state.multi_sheet.sheets.get(idx) {
+                        if let Some(doc_mut) = schematic_mut.as_deref_mut() {
+                            *doc_mut = sheet.doc.clone();
+                        }
                         let refs: std::collections::HashSet<&str> = sheet
                             .doc
                             .components
@@ -2051,7 +2556,7 @@ impl PcbView {
                     )
                     .clicked()
                     {
-                        Self::trigger_gerber_export(state, schematic);
+                        Self::trigger_gerber_export(state, schematic_mut.as_deref());
                     }
                 });
             });
@@ -2457,38 +2962,233 @@ impl PcbView {
             }
         }
 
-        // Draw Board Outline and FR4 substrate
-        let board_top_left = to_screen(Point2D::new(0.0, 0.0));
-        let board_bot_right = to_screen(Point2D::new(
-            state.board.outline.width,
-            state.board.outline.height,
-        ));
-        let board_screen_rect = Rect::from_two_pos(board_top_left, board_bot_right);
+        // Draw Default Board Outline only if enabled (removed by default so user can draw custom PCB shapes)
+        if state.show_default_board_outline {
+            let board_top_left = to_screen(Point2D::new(0.0, 0.0));
+            let board_bot_right = to_screen(Point2D::new(
+                state.board.outline.width,
+                state.board.outline.height,
+            ));
+            let board_screen_rect = Rect::from_two_pos(board_top_left, board_bot_right);
 
-        painter.rect_filled(
-            board_screen_rect,
-            CornerRadius::same(state.board.outline.corner_radius as u8),
-            MatteBlackTheme::PCB_SUBSTRATE,
-        );
-
-        if state.board.layer_visibility.edge_cuts {
-            painter.rect_stroke(
+            painter.rect_filled(
                 board_screen_rect,
                 CornerRadius::same(state.board.outline.corner_radius as u8),
-                Stroke::new(1.5_f32, MatteBlackTheme::PCB_EDGE_CUTS),
-                egui::StrokeKind::Middle,
+                MatteBlackTheme::PCB_SUBSTRATE,
             );
+
+            if state.board.layer_visibility.edge_cuts {
+                painter.rect_stroke(
+                    board_screen_rect,
+                    CornerRadius::same(state.board.outline.corner_radius as u8),
+                    Stroke::new(1.5_f32, MatteBlackTheme::PCB_EDGE_CUTS),
+                    egui::StrokeKind::Middle,
+                );
+            }
         }
 
-        // Draw Ratsnest
-        for r in &state.board.ratsnest {
-            if !r.is_routed {
-                let p1 = to_screen(r.from_pos);
-                let p2 = to_screen(r.to_pos);
-                painter.line_segment(
-                    [p1, p2],
-                    Stroke::new(1.0_f32, MatteBlackTheme::PCB_RATSNEST),
-                );
+        // Draw Custom PCB Shapes (Rectangles, Circles, Polygons, Zones, Rule Areas, Lines, Dimensions, Tables, Barcodes)
+        let (unit_scale, unit_suffix) = match state.display_unit {
+            PcbDisplayUnit::Mm => (1.0, "mm"),
+            PcbDisplayUnit::Inch => (1.0 / 25.4, "in"),
+            PcbDisplayUnit::Mil => (39.3701, "mil"),
+        };
+        for shape in &state.custom_shapes {
+            match shape {
+                PcbCustomShape::Rect {
+                    min,
+                    max,
+                    filled,
+                    is_rule_area,
+                    ..
+                } => {
+                    let r = Rect::from_two_pos(to_screen(*min), to_screen(*max));
+                    if *filled && state.show_zone_fill {
+                        painter.rect_filled(
+                            r,
+                            CornerRadius::ZERO,
+                            MatteBlackTheme::PCB_TOP_COPPER.gamma_multiply(0.22),
+                        );
+                    }
+                    let stroke_col = if *is_rule_area {
+                        MatteBlackTheme::ERR_TEXT
+                    } else {
+                        MatteBlackTheme::PCB_EDGE_CUTS
+                    };
+                    painter.rect_stroke(
+                        r,
+                        CornerRadius::ZERO,
+                        Stroke::new(1.5_f32, stroke_col),
+                        egui::StrokeKind::Middle,
+                    );
+                }
+                PcbCustomShape::Circle { center, radius, .. } => {
+                    painter.circle_stroke(
+                        to_screen(*center),
+                        (*radius as f32 * scale).max(2.0),
+                        Stroke::new(1.5_f32, MatteBlackTheme::PCB_EDGE_CUTS),
+                    );
+                }
+                PcbCustomShape::Line { start, end, .. } => {
+                    painter.line_segment(
+                        [to_screen(*start), to_screen(*end)],
+                        Stroke::new(1.5_f32, MatteBlackTheme::PCB_EDGE_CUTS),
+                    );
+                }
+                PcbCustomShape::Arc { center, radius, .. } => {
+                    let c = to_screen(*center);
+                    let r = (*radius as f32 * scale).max(4.0);
+                    let pts: Vec<Pos2> = (0..=16)
+                        .map(|i| {
+                            let a = (i as f32 / 16.0) * std::f32::consts::PI;
+                            pos2(c.x + r * a.cos(), c.y - r * a.sin())
+                        })
+                        .collect();
+                    painter.add(egui::Shape::line(
+                        pts,
+                        Stroke::new(1.5_f32, MatteBlackTheme::PCB_EDGE_CUTS),
+                    ));
+                }
+                PcbCustomShape::Polygon { points, filled, .. } => {
+                    if points.len() >= 2 {
+                        let pts: Vec<Pos2> = points.iter().map(|p| to_screen(*p)).collect();
+                        if *filled && state.show_zone_fill && pts.len() >= 3 {
+                            painter.add(egui::Shape::convex_polygon(
+                                pts.clone(),
+                                MatteBlackTheme::PCB_TOP_COPPER.gamma_multiply(0.20),
+                                Stroke::new(1.5_f32, MatteBlackTheme::PCB_EDGE_CUTS),
+                            ));
+                        } else {
+                            let mut closed = pts;
+                            if let Some(first) = closed.first().copied() {
+                                closed.push(first);
+                            }
+                            painter.add(egui::Shape::line(
+                                closed,
+                                Stroke::new(1.5_f32, MatteBlackTheme::PCB_EDGE_CUTS),
+                            ));
+                        }
+                    }
+                }
+                PcbCustomShape::Text { pos, text, .. } => {
+                    let p = to_screen(*pos);
+                    painter.text(
+                        p,
+                        egui::Align2::LEFT_CENTER,
+                        text,
+                        egui::FontId::proportional(11.0),
+                        MatteBlackTheme::TEXT_PRIMARY,
+                    );
+                }
+                PcbCustomShape::Table {
+                    pos, rows, cols, ..
+                } => {
+                    let p = to_screen(*pos);
+                    let cw = 36.0_f32;
+                    let ch = 16.0_f32;
+                    let r = Rect::from_min_size(p, vec2(cw * *cols as f32, ch * *rows as f32));
+                    painter.rect_stroke(
+                        r,
+                        CornerRadius::ZERO,
+                        Stroke::new(1.0_f32, MatteBlackTheme::TEXT_PRIMARY),
+                        egui::StrokeKind::Inside,
+                    );
+                    for ri in 1..*rows {
+                        let y = r.min.y + ch * ri as f32;
+                        painter.line_segment(
+                            [pos2(r.min.x, y), pos2(r.max.x, y)],
+                            Stroke::new(0.8_f32, MatteBlackTheme::TEXT_PRIMARY),
+                        );
+                    }
+                    for ci in 1..*cols {
+                        let x = r.min.x + cw * ci as f32;
+                        painter.line_segment(
+                            [pos2(x, r.min.y), pos2(x, r.max.y)],
+                            Stroke::new(0.8_f32, MatteBlackTheme::TEXT_PRIMARY),
+                        );
+                    }
+                }
+                PcbCustomShape::Dimension { start, end, .. } => {
+                    let p1 = to_screen(*start);
+                    let p2 = to_screen(*end);
+                    let dist_mm = start.distance_to(*end);
+                    let lbl = format!("{:.2} {}", dist_mm * unit_scale, unit_suffix);
+                    painter
+                        .line_segment([p1, p2], Stroke::new(1.2_f32, MatteBlackTheme::ACCENT_TEXT));
+                    painter.text(
+                        pos2((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5 - 8.0),
+                        egui::Align2::CENTER_BOTTOM,
+                        lbl,
+                        egui::FontId::proportional(10.0),
+                        MatteBlackTheme::ACCENT_TEXT,
+                    );
+                }
+                PcbCustomShape::Barcode { pos, code, .. } => {
+                    let p = to_screen(*pos);
+                    let r = Rect::from_min_size(p, vec2(48.0, 20.0));
+                    painter.rect_filled(r, CornerRadius::ZERO, MatteBlackTheme::TEXT_PRIMARY);
+                    for i in 0..8 {
+                        if i % 2 == 0 {
+                            painter.rect_filled(
+                                Rect::from_min_size(
+                                    pos2(r.min.x + 3.0 + i as f32 * 5.0, r.min.y + 2.0),
+                                    vec2(2.5, 14.0),
+                                ),
+                                CornerRadius::ZERO,
+                                Theme::window_bg(),
+                            );
+                        }
+                    }
+                    painter.text(
+                        pos2(r.center().x, r.max.y + 2.0),
+                        egui::Align2::CENTER_TOP,
+                        code,
+                        egui::FontId::proportional(8.0),
+                        MatteBlackTheme::TEXT_PRIMARY,
+                    );
+                }
+                PcbCustomShape::RefImage { pos, label } => {
+                    let r = Rect::from_min_size(to_screen(*pos), vec2(64.0, 48.0));
+                    painter.rect_stroke(
+                        r,
+                        CornerRadius::same(2),
+                        Stroke::new(1.0_f32, MatteBlackTheme::TEXT_DISABLED),
+                        egui::StrokeKind::Inside,
+                    );
+                    painter.text(
+                        r.center(),
+                        egui::Align2::CENTER_CENTER,
+                        label,
+                        egui::FontId::proportional(9.5),
+                        MatteBlackTheme::TEXT_SECONDARY,
+                    );
+                }
+            }
+        }
+
+        // Draw Ratsnest (respects show_ratsnest & curved_ratsnest)
+        if state.show_ratsnest {
+            for r in &state.board.ratsnest {
+                if !r.is_routed {
+                    let p1 = to_screen(r.from_pos);
+                    let p2 = to_screen(r.to_pos);
+                    if state.curved_ratsnest {
+                        let mid = pos2((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5 - 14.0);
+                        painter.add(egui::Shape::QuadraticBezier(
+                            egui::epaint::QuadraticBezierShape::from_points_stroke(
+                                [p1, mid, p2],
+                                false,
+                                egui::Color32::TRANSPARENT,
+                                Stroke::new(1.0_f32, MatteBlackTheme::PCB_RATSNEST),
+                            ),
+                        ));
+                    } else {
+                        painter.line_segment(
+                            [p1, p2],
+                            Stroke::new(1.0_f32, MatteBlackTheme::PCB_RATSNEST),
+                        );
+                    }
+                }
             }
         }
 
@@ -2496,7 +3196,7 @@ impl PcbView {
         for trace in &state.board.traces {
             if state.board.layer_visibility.is_visible(trace.layer) {
                 let is_net_hl = state.highlighted_net.as_deref() == Some(trace.net.as_str());
-                let col = if is_net_hl {
+                let base_col = if is_net_hl {
                     MatteBlackTheme::PCB_SELECTION
                 } else {
                     match trace.layer {
@@ -2507,9 +3207,18 @@ impl PcbView {
                         _ => MatteBlackTheme::PCB_TOP_COPPER,
                     }
                 };
+                let col = if state.dim_inactive_layers && trace.layer != state.board.active_layer {
+                    base_col.gamma_multiply(0.30)
+                } else {
+                    base_col
+                };
                 let p1 = to_screen(trace.start);
                 let p2 = to_screen(trace.end);
-                let stroke_w = (trace.width as f32 * scale).max(1.5_f32);
+                let stroke_w = if state.sketch_tracks {
+                    1.0_f32
+                } else {
+                    (trace.width as f32 * scale).max(1.5_f32)
+                };
                 painter.line_segment([p1, p2], Stroke::new(stroke_w, col));
             }
         }
@@ -2519,8 +3228,21 @@ impl PcbView {
             let center = to_screen(via.pos);
             let outer_r = (via.pad_diameter as f32 / 2.0) * scale;
             let inner_r = (via.drill_diameter as f32 / 2.0) * scale;
-            painter.circle_filled(center, outer_r, MatteBlackTheme::PCB_PAD_COPPER);
-            painter.circle_filled(center, inner_r, MatteBlackTheme::PCB_PAD_THRU);
+            if state.sketch_vias {
+                painter.circle_stroke(
+                    center,
+                    outer_r,
+                    Stroke::new(1.0_f32, MatteBlackTheme::PCB_PAD_COPPER),
+                );
+                painter.circle_stroke(
+                    center,
+                    inner_r,
+                    Stroke::new(0.8_f32, MatteBlackTheme::PCB_PAD_THRU),
+                );
+            } else {
+                painter.circle_filled(center, outer_r, MatteBlackTheme::PCB_PAD_COPPER);
+                painter.circle_filled(center, inner_r, MatteBlackTheme::PCB_PAD_THRU);
+            }
         }
 
         // Draw Footprints
@@ -2968,6 +3690,150 @@ impl PcbView {
                             snapped_mm.y
                         );
                     }
+                    PcbTool::TuneLength => {
+                        state.status_message = format!(
+                            "Length tune point ({:.2}, {:.2}) mm",
+                            snapped_mm.x, snapped_mm.y
+                        );
+                    }
+                    PcbTool::DrawZone
+                    | PcbTool::DrawRuleArea
+                    | PcbTool::DrawLine
+                    | PcbTool::DrawArc
+                    | PcbTool::DrawRect
+                    | PcbTool::DrawCircle
+                    | PcbTool::DrawDimension => {
+                        if let Some(start) = state.shape_draw_start.take() {
+                            let shape = match state.active_tool {
+                                PcbTool::DrawZone => PcbCustomShape::Rect {
+                                    min: start,
+                                    max: snapped_mm,
+                                    layer: state.board.active_layer,
+                                    filled: true,
+                                    is_rule_area: false,
+                                },
+                                PcbTool::DrawRuleArea => PcbCustomShape::Rect {
+                                    min: start,
+                                    max: snapped_mm,
+                                    layer: state.board.active_layer,
+                                    filled: false,
+                                    is_rule_area: true,
+                                },
+                                PcbTool::DrawRect => PcbCustomShape::Rect {
+                                    min: start,
+                                    max: snapped_mm,
+                                    layer: PcbLayer::EdgeCuts,
+                                    filled: false,
+                                    is_rule_area: false,
+                                },
+                                PcbTool::DrawCircle => PcbCustomShape::Circle {
+                                    center: start,
+                                    radius: start.distance_to(snapped_mm).max(1.0),
+                                    layer: PcbLayer::EdgeCuts,
+                                },
+                                PcbTool::DrawArc => PcbCustomShape::Arc {
+                                    center: start,
+                                    radius: start.distance_to(snapped_mm).max(1.0),
+                                    layer: PcbLayer::EdgeCuts,
+                                },
+                                PcbTool::DrawDimension => PcbCustomShape::Dimension {
+                                    start,
+                                    end: snapped_mm,
+                                    layer: PcbLayer::TopSilkscreen,
+                                },
+                                _ => PcbCustomShape::Line {
+                                    start,
+                                    end: snapped_mm,
+                                    layer: PcbLayer::EdgeCuts,
+                                },
+                            };
+                            state.custom_shapes.push(shape);
+                            state.status_message = format!(
+                                "Added custom PCB shape ({} total)",
+                                state.custom_shapes.len()
+                            );
+                        } else {
+                            state.shape_draw_start = Some(snapped_mm);
+                            state.status_message = format!(
+                                "Start ({:.1}, {:.1}) mm — click end point or press Enter",
+                                snapped_mm.x, snapped_mm.y
+                            );
+                        }
+                    }
+                    PcbTool::DrawPolygon => {
+                        state.shape_poly_points.push(snapped_mm);
+                        state.status_message = format!(
+                            "Polygon vertex {} at ({:.1}, {:.1}) mm (press Enter to finish)",
+                            state.shape_poly_points.len(),
+                            snapped_mm.x,
+                            snapped_mm.y
+                        );
+                    }
+                    PcbTool::DrawText => {
+                        let idx = state.custom_shapes.len() + 1;
+                        state.custom_shapes.push(PcbCustomShape::Text {
+                            pos: snapped_mm,
+                            text: format!("PCB_TEXT_{}", idx),
+                            layer: PcbLayer::TopSilkscreen,
+                        });
+                    }
+                    PcbTool::DrawTable => {
+                        state.custom_shapes.push(PcbCustomShape::Table {
+                            pos: snapped_mm,
+                            rows: 3,
+                            cols: 3,
+                            layer: PcbLayer::TopSilkscreen,
+                        });
+                    }
+                    PcbTool::AddBarcode => {
+                        state.custom_shapes.push(PcbCustomShape::Barcode {
+                            pos: snapped_mm,
+                            code: "EMB-PCB-001".into(),
+                            layer: PcbLayer::TopSilkscreen,
+                        });
+                    }
+                    PcbTool::PlaceImage => {
+                        state.custom_shapes.push(PcbCustomShape::RefImage {
+                            pos: snapped_mm,
+                            label: "Ref Image".into(),
+                        });
+                    }
+                }
+            }
+
+            // Enter finishes active shape or polygon
+            if ui.input(|i| i.key_pressed(Key::Enter)) {
+                if state.active_tool == PcbTool::DrawPolygon && state.shape_poly_points.len() >= 3 {
+                    let pts = std::mem::take(&mut state.shape_poly_points);
+                    state.custom_shapes.push(PcbCustomShape::Polygon {
+                        points: pts,
+                        layer: PcbLayer::EdgeCuts,
+                        filled: false,
+                    });
+                    state.status_message = "Closed custom PCB polygon".into();
+                } else if let Some(start) = state.shape_draw_start.take() {
+                    let end = Point2D::new(start.x + 40.0, start.y + 30.0);
+                    let shape = match state.active_tool {
+                        PcbTool::DrawCircle => PcbCustomShape::Circle {
+                            center: start,
+                            radius: 15.0,
+                            layer: PcbLayer::EdgeCuts,
+                        },
+                        PcbTool::DrawLine => PcbCustomShape::Line {
+                            start,
+                            end,
+                            layer: PcbLayer::EdgeCuts,
+                        },
+                        _ => PcbCustomShape::Rect {
+                            min: start,
+                            max: end,
+                            layer: PcbLayer::EdgeCuts,
+                            filled: state.active_tool == PcbTool::DrawZone,
+                            is_rule_area: state.active_tool == PcbTool::DrawRuleArea,
+                        },
+                    };
+                    state.custom_shapes.push(shape);
+                    state.status_message = "Confirmed custom PCB shape with Enter".into();
                 }
             }
 

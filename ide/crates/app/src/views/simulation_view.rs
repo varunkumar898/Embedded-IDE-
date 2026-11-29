@@ -3672,11 +3672,12 @@ impl SimulationView {
                 }
             });
 
-            ui.add_space(10.0);
-            ui.separator();
+            if !state.show_print_frame {
+                ui.add_space(10.0);
+                ui.separator();
 
-            // Section 2: Simulation Analysis Controls
-            ui.label(RichText::new("ANALYSIS CONFIGURATION").strong().color(Theme::text_primary()));
+                // Section 2: Simulation Analysis Controls
+                ui.label(RichText::new("ANALYSIS CONFIGURATION").strong().color(Theme::text_primary()));
             ui.add_space(4.0);
 
             ui.horizontal(|ui| {
@@ -3782,6 +3783,7 @@ impl SimulationView {
             } else {
                 ui.label(RichText::new("No simulation run yet. Press '▶ Run Simulation' to execute.").color(Theme::text_disabled()));
             }
+            } // end if !state.show_print_frame
         });
     }
 
@@ -5020,7 +5022,7 @@ impl SimulationView {
 
     fn render_quick_add_popup(ui: &mut Ui, state: &mut SimulationViewState) {
         let q = state.quick_add_query.trim().to_lowercase();
-        let filtered: Vec<&core_pcb::unified_component::UnifiedComponent> = state
+        let mut filtered: Vec<&core_pcb::unified_component::UnifiedComponent> = state
             .unified_catalog
             .iter()
             .filter(|item| {
@@ -5030,6 +5032,11 @@ impl SimulationView {
                     || item.category.to_lowercase().contains(&q)
             })
             .collect();
+        filtered.sort_by_key(|item| match item.category.as_str() {
+            "Generic Symbols" => 0,
+            "Resistors" | "Capacitors" | "Inductors" | "Power" => 1,
+            _ => 2,
+        });
 
         if !filtered.is_empty() && state.quick_add_selected_idx >= filtered.len() {
             state.quick_add_selected_idx = filtered.len() - 1;
@@ -5042,8 +5049,9 @@ impl SimulationView {
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_size(vec2(640.0, 420.0))
+            .default_size(vec2(660.0, 390.0))
             .show(ui.ctx(), |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
                 ui.horizontal(|ui| {
                     ui.label("Filter:");
                     let search_resp = ui.add(
@@ -5081,99 +5089,106 @@ impl SimulationView {
 
                 ui.separator();
 
-                ui.horizontal(|ui| {
+                ui.horizontal_top(|ui| {
                     // Left Pane: Recently Used, Already Placed, and Filtered Unified Component List
-                    ui.vertical(|ui| {
-                        ui.set_width(340.0);
-                        egui::ScrollArea::vertical()
-                            .id_salt("choose_symbol_list")
-                            .max_height(310.0)
-                            .show(ui, |ui| {
-                                if q.is_empty() && !state.recently_used_ids.is_empty() {
-                                    ui.label(
-                                        RichText::new("RECENTLY USED")
-                                            .strong()
-                                            .size(10.0)
-                                            .color(Theme::text_disabled()),
-                                    );
-                                    for rid in &state.recently_used_ids {
-                                        if let Some(rc) =
-                                            state.unified_catalog.iter().find(|c| &c.id == rid)
-                                        {
-                                            if ui
-                                                .selectable_label(
-                                                    false,
-                                                    format!("{} — {}", rc.name, rc.description),
-                                                )
-                                                .double_clicked()
-                                            {
-                                                place_item = Some(rc.clone());
-                                            }
-                                        }
-                                    }
-                                    ui.separator();
-                                }
-
-                                if q.is_empty() && !state.schematic.components.is_empty() {
-                                    ui.label(
-                                        RichText::new("ALREADY PLACED")
-                                            .strong()
-                                            .size(10.0)
-                                            .color(Theme::text_disabled()),
-                                    );
-                                    let mut seen = std::collections::HashSet::new();
-                                    for comp in &state.schematic.components {
-                                        if seen.insert(comp.props.value_str.clone()) {
-                                            if let Some(ac) =
-                                                state.unified_catalog.iter().find(|c| {
-                                                    c.default_value == comp.props.value_str
-                                                        || c.name == comp.props.value_str
-                                                })
+                    egui::Frame::group(ui.style())
+                        .inner_margin(6.0)
+                        .show(ui, |ui| {
+                            ui.set_width(325.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("choose_symbol_list")
+                                .auto_shrink([false, false])
+                                .min_scrolled_height(275.0)
+                                .max_height(300.0)
+                                .show(ui, |ui| {
+                                    if q.is_empty() && !state.recently_used_ids.is_empty() {
+                                        ui.label(
+                                            RichText::new("RECENTLY USED")
+                                                .strong()
+                                                .size(10.0)
+                                                .color(Theme::text_disabled()),
+                                        );
+                                        for rid in &state.recently_used_ids {
+                                            if let Some(rc) =
+                                                state.unified_catalog.iter().find(|c| &c.id == rid)
                                             {
                                                 if ui
                                                     .selectable_label(
                                                         false,
-                                                        format!("{} — {}", ac.name, ac.description),
+                                                        format!("{} — {}", rc.name, rc.description),
                                                     )
                                                     .double_clicked()
                                                 {
-                                                    place_item = Some(ac.clone());
+                                                    place_item = Some(rc.clone());
                                                 }
                                             }
                                         }
+                                        ui.separator();
                                     }
-                                    ui.separator();
-                                }
 
-                                ui.label(
-                                    RichText::new("ALL COMPONENTS")
-                                        .strong()
-                                        .size(10.0)
-                                        .color(Theme::text_disabled()),
-                                );
-                                if filtered.is_empty() {
+                                    if q.is_empty() && !state.schematic.components.is_empty() {
+                                        ui.label(
+                                            RichText::new("ALREADY PLACED")
+                                                .strong()
+                                                .size(10.0)
+                                                .color(Theme::text_disabled()),
+                                        );
+                                        let mut seen = std::collections::HashSet::new();
+                                        for comp in &state.schematic.components {
+                                            if seen.insert(comp.props.value_str.clone()) {
+                                                if let Some(ac) =
+                                                    state.unified_catalog.iter().find(|c| {
+                                                        c.default_value == comp.props.value_str
+                                                            || c.name == comp.props.value_str
+                                                    })
+                                                {
+                                                    if ui
+                                                        .selectable_label(
+                                                            false,
+                                                            format!(
+                                                                "{} — {}",
+                                                                ac.name, ac.description
+                                                            ),
+                                                        )
+                                                        .double_clicked()
+                                                    {
+                                                        place_item = Some(ac.clone());
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        ui.separator();
+                                    }
+
                                     ui.label(
-                                        RichText::new("No matching components.")
+                                        RichText::new("ALL COMPONENTS")
+                                            .strong()
+                                            .size(10.0)
                                             .color(Theme::text_disabled()),
                                     );
-                                } else {
-                                    for (idx, item) in filtered.iter().enumerate() {
-                                        let is_sel = idx == state.quick_add_selected_idx;
-                                        let row_txt =
-                                            format!("{}  —  {}", item.name, item.description);
-                                        let resp = ui.selectable_label(is_sel, row_txt);
-                                        if resp.clicked() {
-                                            state.quick_add_selected_idx = idx;
-                                        }
-                                        if resp.double_clicked() {
-                                            place_item = Some((*item).clone());
+                                    if filtered.is_empty() {
+                                        ui.label(
+                                            RichText::new("No matching components.")
+                                                .color(Theme::text_disabled()),
+                                        );
+                                    } else {
+                                        for (idx, item) in filtered.iter().enumerate() {
+                                            let is_sel = idx == state.quick_add_selected_idx;
+                                            let row_txt =
+                                                format!("{}  —  {}", item.name, item.description);
+                                            let resp = ui.selectable_label(is_sel, row_txt);
+                                            if resp.clicked() {
+                                                state.quick_add_selected_idx = idx;
+                                            }
+                                            if resp.double_clicked() {
+                                                place_item = Some((*item).clone());
+                                            }
                                         }
                                     }
-                                }
-                            });
-                    });
+                                });
+                        });
 
-                    ui.separator();
+                    ui.add_space(6.0);
 
                     // Right Pane: Symbol Graphic Preview, Linked Footprint Pad Preview & Metadata
                     ui.vertical(|ui| {
