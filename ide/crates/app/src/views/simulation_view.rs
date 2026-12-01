@@ -128,6 +128,37 @@ impl WireCurrentInfo {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WireColorChoice {
+    #[default]
+    Green,
+    Blue,
+    Red,
+    Yellow,
+    White,
+}
+
+impl WireColorChoice {
+    pub fn color(self) -> egui::Color32 {
+        match self {
+            Self::Green => MatteBlackTheme::OK_TEXT,
+            Self::Blue => MatteBlackTheme::ACCENT,
+            Self::Red => MatteBlackTheme::ERR_TEXT,
+            Self::Yellow => MatteBlackTheme::WARN,
+            Self::White => Theme::text_primary(),
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Green => "Green",
+            Self::Blue => "Blue",
+            Self::Red => "Red",
+            Self::Yellow => "Yellow",
+            Self::White => "White",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum PendingSchematicPlacement {
     Symbol(Box<core_pcb::unified_component::UnifiedComponent>),
@@ -220,6 +251,11 @@ pub struct SimulationViewState {
     pub show_sheet_setup: bool,
     pub a4_sheet_fitted: bool,
     pub pending_placement: Option<PendingSchematicPlacement>,
+    pub dragging_component_id: Option<usize>,
+    pub wire_color_choice: WireColorChoice,
+    pub show_wire_color_bar: bool,
+    pub show_power_picker: bool,
+    pub selected_power_rail: String,
 }
 
 impl Default for SimulationViewState {
@@ -304,6 +340,11 @@ impl Default for SimulationViewState {
             show_sheet_setup: false,
             a4_sheet_fitted: false,
             pending_placement: None,
+            dragging_component_id: None,
+            wire_color_choice: WireColorChoice::Green,
+            show_wire_color_bar: false,
+            show_power_picker: false,
+            selected_power_rail: "+3.3V".into(),
             show_plugin_creator: false,
             plugin_draft_id: "custom_sensor".into(),
             plugin_draft_name: "Custom Sensor".into(),
@@ -1337,6 +1378,9 @@ impl SimulationView {
         if state.show_quick_add {
             Self::render_quick_add_popup(ui, state);
         }
+        if state.show_power_picker {
+            Self::render_power_picker_modal(ui, state);
+        }
         if state.show_sheet_setup {
             let mut open = state.show_sheet_setup;
             egui::Window::new("Schematic Sheet Setup (A4)")
@@ -1443,17 +1487,35 @@ impl SimulationView {
             if icon_button(ui, IconKind::HighlightNet, None, "Highlight Net").clicked() {
                 state.status_message = Some("Select a wire to inspect and highlight net.".into());
             }
-            if icon_toggle(
+            let wire_btn = icon_toggle(
                 ui,
                 IconKind::WireRoute,
                 state.active_tool == CanvasTool::Wire,
                 None,
-                "Draw Wire (W)",
-            )
-            .clicked()
-            {
+                "Draw Wire (W) — Left/Right-click for Wire Color",
+            );
+            wire_btn.context_menu(|ui| {
+                for choice in [
+                    WireColorChoice::Green,
+                    WireColorChoice::Blue,
+                    WireColorChoice::Red,
+                    WireColorChoice::Yellow,
+                    WireColorChoice::White,
+                ] {
+                    if ui
+                        .selectable_label(state.wire_color_choice == choice, choice.label())
+                        .clicked()
+                    {
+                        state.wire_color_choice = choice;
+                        state.active_tool = CanvasTool::Wire;
+                        ui.close_menu();
+                    }
+                }
+            });
+            if wire_btn.clicked() {
                 state.active_tool = CanvasTool::Wire;
                 state.wiring_start_pin = None;
+                state.show_wire_color_bar = true;
             }
             if icon_button(ui, IconKind::Bus, None, "Draw Bus (B)").clicked() {
                 state.active_tool = CanvasTool::Wire;
@@ -1499,10 +1561,7 @@ impl SimulationView {
                 }
             });
             if gnd_resp.clicked() {
-                state.pending_placement = Some(PendingSchematicPlacement::Power("GND".into()));
-                state.status_message = Some(
-                    "Move mouse & click to place GND (right-click icon for +3.3V/+5V/+12V)".into(),
-                );
+                state.show_power_picker = true;
             }
             if icon_button(ui, IconKind::NetLabel, None, "Place Net Label (L)").clicked() {
                 let idx = state.schematic.net_labels.len() + 1;
@@ -1568,7 +1627,7 @@ impl SimulationView {
         });
     }
 
-    /// Renders the KiCad-style A4 Schematic Editor workspace inside PCB Design
+    /// Renders the KiCad-style A4 Schematic Editor workspace inside PCB Design (no Simulation Properties panel)
     pub fn render_pcb_schematic_workspace(ui: &mut Ui, state: &mut SimulationViewState) {
         let prev_print_frame = state.show_print_frame;
         let prev_minimap = state.show_minimap;
@@ -1587,28 +1646,15 @@ impl SimulationView {
                 }
                 if i.key_pressed(egui::Key::W) && !i.modifiers.ctrl && !i.modifiers.alt {
                     state.active_tool = CanvasTool::Wire;
+                    state.show_wire_color_bar = true;
                 }
                 if i.key_pressed(egui::Key::Escape) {
                     state.active_tool = CanvasTool::Select;
                     state.wiring_start_pin = None;
+                    state.show_wire_color_bar = false;
                 }
             });
         }
-
-        egui::SidePanel::right("pcb_schematic_inspector_panel")
-            .resizable(true)
-            .default_width(250.0)
-            .min_width(200.0)
-            .max_width(360.0)
-            .frame(
-                egui::Frame::NONE
-                    .fill(Theme::panel_bg())
-                    .stroke(Stroke::new(1.0_f32, Theme::border()))
-                    .inner_margin(8.0),
-            )
-            .show_inside(ui, |ui| {
-                Self::render_right_panel(ui, state);
-            });
 
         egui::SidePanel::right("pcb_schematic_tool_rail")
             .resizable(false)
@@ -1631,6 +1677,9 @@ impl SimulationView {
 
         if state.show_quick_add {
             Self::render_quick_add_popup(ui, state);
+        }
+        if state.show_power_picker {
+            Self::render_power_picker_modal(ui, state);
         }
         if state.show_sheet_setup {
             let mut open = state.show_sheet_setup;
@@ -2155,7 +2204,8 @@ impl SimulationView {
         {
             state.pan_offset += response.drag_delta();
         } else if response.dragged()
-            && state.selected_component_id.is_none()
+            && state.active_tool == CanvasTool::Select
+            && state.dragging_component_id.is_none()
             && state.wiring_start_pin.is_none()
             && state.marquee_start.is_none()
         {
@@ -2427,12 +2477,13 @@ impl SimulationView {
             }
         }
 
-        // Draw Wires with Current-Flow Particles (only advance & repaint when animating or simulating)
-        let wire_color = if state.show_print_frame {
-            MatteBlackTheme::OK_TEXT
-        } else {
-            MatteBlackTheme::ACCENT
-        };
+        // Draw Wires with Selected Color & Current-Flow Particles
+        let wire_color =
+            if state.show_print_frame || state.wire_color_choice != WireColorChoice::Green {
+                state.wire_color_choice.color()
+            } else {
+                MatteBlackTheme::ACCENT
+            };
         let wire_stroke = Stroke::new(
             if state.show_print_frame {
                 1.6_f32
@@ -2564,7 +2615,8 @@ impl SimulationView {
                                 let t = if len2 > 0.0 { rem / len2 } else { 0.0 };
                                 mid + (p2 - mid) * t
                             };
-                            painter.circle_filled(pt, 2.5 * state.zoom, MatteBlackTheme::WARN);
+                            let dot_col = Theme::err().gamma_multiply(1.0 - frac * 0.85);
+                            painter.circle_filled(pt, (1.6 * state.zoom).clamp(1.2, 2.6), dot_col);
                         }
                     }
                 }
@@ -2577,11 +2629,24 @@ impl SimulationView {
                 .request_repaint_after(std::time::Duration::from_millis(66));
         }
 
-        // Draw Net Labels (KiCad-style crisp label + underline flag)
+        // Draw Net Labels (KiCad-style crisp label + underline flag) & compact 'X' for No-Connect
         for nl in &state.schematic.net_labels {
             let lp = to_screen(pos2(nl.pos_x, nl.pos_y));
+            if nl.text.starts_with("NC_") {
+                let sz = (4.5 * zoom).clamp(3.0, 6.0);
+                let nc_stroke = Stroke::new(1.5_f32, MatteBlackTheme::ACCENT);
+                painter.line_segment(
+                    [pos2(lp.x - sz, lp.y - sz), pos2(lp.x + sz, lp.y + sz)],
+                    nc_stroke,
+                );
+                painter.line_segment(
+                    [pos2(lp.x - sz, lp.y + sz), pos2(lp.x + sz, lp.y - sz)],
+                    nc_stroke,
+                );
+                continue;
+            }
             let lbl_col = if state.show_print_frame {
-                MatteBlackTheme::OK_TEXT
+                state.wire_color_choice.color()
             } else {
                 Theme::accent_text()
             };
@@ -2641,14 +2706,15 @@ impl SimulationView {
             let is_selected = state.selected_component_id == Some(c.id)
                 || state.selected_component_ids.contains(&c.id);
 
-            // Bounding box computed with collision-free sizing
+            // Bounding box computed with collision-free sizing (matches sym_zoom!)
             let (comp_w, comp_h) = if c.kind == ComponentKind::Microcontroller {
                 let pins = c.pins();
-                let left_pins: Vec<(usize, &str)> = pins[0..4]
+                let mid = pins.len().div_ceil(2);
+                let left_pins: Vec<(usize, &str)> = pins[..mid]
                     .iter()
                     .map(|p| (p.pin_id, p.name.as_str()))
                     .collect();
-                let right_pins: Vec<(usize, &str)> = pins[4..8]
+                let right_pins: Vec<(usize, &str)> = pins[mid..]
                     .iter()
                     .map(|p| (p.pin_id, p.name.as_str()))
                     .collect();
@@ -2669,23 +2735,38 @@ impl SimulationView {
             } else {
                 (60.0, 50.0)
             };
-            let comp_size = vec2(comp_w * state.zoom, comp_h * state.zoom);
+            let comp_size = vec2(comp_w * sym_zoom, comp_h * sym_zoom);
             let comp_rect = Rect::from_center_size(center_screen, comp_size);
+            let hit_rect = comp_rect.expand(8.0);
 
             if let Some(mpos) = mouse_pos {
-                if comp_rect.contains(mpos) && response.clicked() {
-                    clicked_component_id = Some(c.id);
+                if hit_rect.contains(mpos) {
+                    if response.clicked() {
+                        clicked_component_id = Some(c.id);
+                    }
+                    if response.drag_started_by(egui::PointerButton::Primary)
+                        && state.active_tool == CanvasTool::Select
+                        && state.wiring_start_pin.is_none()
+                    {
+                        state.dragging_component_id = Some(c.id);
+                        state.selected_component_id = Some(c.id);
+                        state.selected_component_ids.clear();
+                        state.selected_component_ids.insert(c.id);
+                        state.marquee_start = None;
+                        state.marquee_current = None;
+                    }
                 }
             }
 
-            // Drag component
-            if is_selected
-                && response.dragged()
-                && state.wiring_start_pin.is_none()
-                && state.marquee_start.is_none()
+            // Easy 1-click Drag component
+            if state.dragging_component_id == Some(c.id)
+                && response.dragged_by(egui::PointerButton::Primary)
             {
                 c.pos_x += response.drag_delta().x / state.zoom;
                 c.pos_y += response.drag_delta().y / state.zoom;
+            }
+            if response.drag_stopped() && state.dragging_component_id == Some(c.id) {
+                state.dragging_component_id = None;
             }
 
             // Draw component symbol
@@ -3067,7 +3148,10 @@ impl SimulationView {
         }
 
         // Marquee multi-selection interaction
-        if state.active_tool == CanvasTool::Select && state.wiring_start_pin.is_none() {
+        if state.active_tool == CanvasTool::Select
+            && state.wiring_start_pin.is_none()
+            && state.dragging_component_id.is_none()
+        {
             if response.drag_started()
                 && clicked_component_id.is_none()
                 && clicked_wire_id.is_none()
@@ -4868,14 +4952,7 @@ impl SimulationView {
 
     pub fn render_status_bar(ui: &mut Ui, state: &mut SimulationViewState) {
         ui.horizontal_centered(|ui| {
-            // SPICE Engine badge
-            let badge = state.ngspice_status.display_badge();
-            let color = if state.ngspice_status.is_available() {
-                MatteBlackTheme::OK
-            } else {
-                MatteBlackTheme::WARN
-            };
-            ui.colored_label(color, format!("● SPICE: {}", badge));
+            ui.colored_label(MatteBlackTheme::OK, "● Native Solver Ready");
 
             ui.separator();
             let (cx, cy) = state.cursor_world;
@@ -5567,6 +5644,81 @@ impl SimulationView {
             state.status_message = Some(format!(
                 "Move mouse & click on canvas to place {} (Esc to cancel)",
                 item.name
+            ));
+        }
+    }
+
+    fn render_power_picker_modal(ui: &mut Ui, state: &mut SimulationViewState) {
+        let mut open = state.show_power_picker;
+        let mut chosen_rail: Option<String> = None;
+        let rails = [
+            ("+3.3V", "3.3V Digital Power Rail"),
+            ("+5V", "5.0V Power Supply Rail"),
+            ("+12V", "12.0V Power Supply Rail"),
+            ("GND", "0V System Ground Reference"),
+            ("AGND", "Analog Ground Reference"),
+            ("DGND", "Digital Ground Reference"),
+        ];
+
+        egui::Window::new("Choose Power Symbol")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .fixed_size(vec2(420.0, 260.0))
+            .show(ui.ctx(), |ui| {
+                ui.columns(2, |cols| {
+                    cols[0].vertical(|ui| {
+                        for (rail, desc) in rails {
+                            let is_sel = state.selected_power_rail == rail;
+                            let resp = ui.selectable_label(is_sel, format!("{} — {}", rail, desc));
+                            if resp.clicked() {
+                                state.selected_power_rail = rail.to_string();
+                            }
+                            if resp.double_clicked() {
+                                chosen_rail = Some(rail.to_string());
+                            }
+                        }
+                    });
+                    cols[1].vertical(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(180.0, 140.0), Sense::hover());
+                        let p = ui.painter_at(r);
+                        p.rect_filled(r, CornerRadius::same(3), Theme::window_bg());
+                        p.rect_stroke(
+                            r,
+                            CornerRadius::same(3),
+                            Stroke::new(1.0_f32, Theme::border()),
+                            egui::StrokeKind::Inside,
+                        );
+                        p.text(
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            &state.selected_power_rail,
+                            egui::FontId::proportional(18.0),
+                            MatteBlackTheme::OK_TEXT,
+                        );
+                        ui.add_space(8.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Cancel").clicked() {
+                                state.show_power_picker = false;
+                            }
+                            if ui.button("OK (Place)").clicked() {
+                                chosen_rail = Some(state.selected_power_rail.clone());
+                            }
+                        });
+                    });
+                });
+            });
+
+        if !open {
+            state.show_power_picker = false;
+        }
+        if let Some(rail) = chosen_rail {
+            state.pending_placement = Some(PendingSchematicPlacement::Power(rail.clone()));
+            state.show_power_picker = false;
+            state.status_message = Some(format!(
+                "Move mouse & click on canvas to place {} (Esc to cancel)",
+                rail
             ));
         }
     }

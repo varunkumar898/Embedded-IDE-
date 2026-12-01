@@ -1205,22 +1205,11 @@ impl PcbView {
             );
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (kicad_txt, kicad_col) = match &state.kicad_status {
-                    KiCadStatus::Available { version, .. } => {
-                        (format!("KiCad {}", version), MatteBlackTheme::OK_TEXT)
-                    }
-                    KiCadStatus::NotInstalled { message, .. } => {
-                        if message.contains("Detecting") {
-                            (
-                                "KiCad: Detecting...".to_string(),
-                                MatteBlackTheme::TEXT_DISABLED,
-                            )
-                        } else {
-                            ("KiCad: Not Found".to_string(), MatteBlackTheme::WARN_TEXT)
-                        }
-                    }
-                };
-                ui.label(RichText::new(kicad_txt).color(kicad_col).size(12.0));
+                ui.label(
+                    RichText::new("Native EDA Engine")
+                        .color(MatteBlackTheme::OK_TEXT)
+                        .size(12.0),
+                );
                 ui.separator();
 
                 if state.drc_has_run {
