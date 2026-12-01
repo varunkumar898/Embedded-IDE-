@@ -2417,7 +2417,24 @@ impl SimulationView {
         }
 
         // Draw Wires with Current-Flow Particles (only advance & repaint when animating or simulating)
-        let wire_stroke = Stroke::new(2.0_f32, MatteBlackTheme::ACCENT);
+        let wire_color = if state.show_print_frame {
+            MatteBlackTheme::OK_TEXT
+        } else {
+            MatteBlackTheme::ACCENT
+        };
+        let wire_stroke = Stroke::new(
+            if state.show_print_frame {
+                1.6_f32
+            } else {
+                2.0_f32
+            },
+            wire_color,
+        );
+        let mut pin_wire_counts: HashMap<PinAddress, usize> = HashMap::new();
+        for w in &state.schematic.wires {
+            *pin_wire_counts.entry(w.from.clone()).or_insert(0) += 1;
+            *pin_wire_counts.entry(w.to.clone()).or_insert(0) += 1;
+        }
         let should_animate = state.is_simulating || state.animate_current_flow;
         if should_animate {
             let dt = if let Some(last) = state.last_frame_instant {
@@ -2547,6 +2564,38 @@ impl SimulationView {
             // Cap animation repaint rate to ~15 FPS instead of unthrottled 60-120Hz
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(66));
+        }
+
+        // Draw Net Labels (KiCad-style crisp label + underline flag)
+        for nl in &state.schematic.net_labels {
+            let lp = to_screen(pos2(nl.pos_x, nl.pos_y));
+            let lbl_col = if state.show_print_frame {
+                MatteBlackTheme::OK_TEXT
+            } else {
+                Theme::accent_text()
+            };
+            let w_est = (nl.text.len() as f32 * 6.5 * zoom.clamp(0.6, 1.3)).max(22.0);
+            painter.line_segment(
+                [lp, pos2(lp.x + w_est, lp.y)],
+                Stroke::new(1.4_f32, lbl_col),
+            );
+            painter.circle_filled(lp, 2.2 * zoom.clamp(0.6, 1.3), lbl_col);
+            painter.text(
+                pos2(lp.x + 3.0, lp.y - 3.0),
+                Align2::LEFT_BOTTOM,
+                &nl.text,
+                egui::FontId::proportional((11.0 * zoom).clamp(7.5, 13.0)),
+                lbl_col,
+            );
+        }
+
+        // Draw Solid Junction Dots where 2+ wires meet at a pin
+        for (p_addr, &cnt) in &pin_wire_counts {
+            if cnt >= 2 {
+                if let Some(&jpos) = pin_screen_coords.get(p_addr) {
+                    painter.circle_filled(jpos, 3.2 * zoom.clamp(0.6, 1.4), wire_color);
+                }
+            }
         }
 
         // Live orthogonal H/V wire preview from start pin through placed corners to mouse
@@ -2943,40 +2992,65 @@ impl SimulationView {
                 );
             }
 
-            // Pins & pin labels
+            // Pins & pin labels (KiCad-style open circle on unconnected pins, junction dot on 2+ wires)
             for p in c.pins() {
                 let pin_addr = PinAddress {
                     component_id: c.id,
                     pin_id: p.pin_id,
                 };
                 if let Some(&pspos) = pin_screen_coords.get(&pin_addr) {
-                    let pin_radius = 4.0 * state.zoom;
+                    let wire_cnt = pin_wire_counts.get(&pin_addr).copied().unwrap_or(0);
+                    let pin_radius = if state.show_print_frame {
+                        (3.2 * sym_zoom).clamp(2.2, 5.0)
+                    } else {
+                        4.0 * state.zoom
+                    };
                     let is_hovered =
                         mouse_pos.map_or(false, |m| (m - pspos).length() <= pin_radius + 4.0);
-                    let pin_color = if is_hovered {
-                        MatteBlackTheme::WARN
-                    } else {
-                        MatteBlackTheme::ACCENT
-                    };
 
-                    painter.circle_filled(pspos, pin_radius, pin_color);
-                    painter.circle_stroke(
-                        pspos,
-                        pin_radius,
-                        Stroke::new(1.0_f32, Theme::border_strong()),
-                    );
+                    if state.show_print_frame {
+                        if wire_cnt == 0 || is_hovered {
+                            let ring_col = if is_hovered {
+                                MatteBlackTheme::WARN
+                            } else {
+                                Theme::err().gamma_multiply(0.85)
+                            };
+                            painter.circle_stroke(
+                                pspos,
+                                pin_radius,
+                                Stroke::new(1.1_f32, ring_col),
+                            );
+                        }
+                    } else {
+                        let pin_color = if is_hovered {
+                            MatteBlackTheme::WARN
+                        } else {
+                            MatteBlackTheme::ACCENT
+                        };
+                        painter.circle_filled(pspos, pin_radius, pin_color);
+                        painter.circle_stroke(
+                            pspos,
+                            pin_radius,
+                            Stroke::new(1.0_f32, Theme::border_strong()),
+                        );
+                    }
 
                     if c.kind == ComponentKind::Microcontroller {
                         let (align, offset_x) = if p.offset_x < 0.0 {
-                            (Align2::LEFT_CENTER, 8.0 * state.zoom)
+                            (Align2::LEFT_CENTER, 8.0 * sym_zoom)
                         } else {
-                            (Align2::RIGHT_CENTER, -8.0 * state.zoom)
+                            (Align2::RIGHT_CENTER, -8.0 * sym_zoom)
+                        };
+                        let pin_font = if state.show_print_frame {
+                            (9.5 * sym_zoom).clamp(5.5, 10.0)
+                        } else {
+                            8.5
                         };
                         painter.text(
                             pos2(pspos.x + offset_x, pspos.y),
                             align,
                             &p.name,
-                            egui::FontId::proportional(8.5),
+                            egui::FontId::proportional(pin_font),
                             Theme::text_primary(),
                         );
                     }
