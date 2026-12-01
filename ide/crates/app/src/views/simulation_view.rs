@@ -129,6 +129,13 @@ impl WireCurrentInfo {
 }
 
 #[derive(Debug, Clone)]
+pub enum PendingSchematicPlacement {
+    Symbol(Box<core_pcb::unified_component::UnifiedComponent>),
+    NetLabel(String),
+    Power(String),
+    NoConnect,
+}
+
 pub struct SimulationViewState {
     pub schematic: SchematicDocument,
     pub selected_component_id: Option<usize>,
@@ -212,6 +219,7 @@ pub struct SimulationViewState {
     pub sheet_id_label: String,
     pub show_sheet_setup: bool,
     pub a4_sheet_fitted: bool,
+    pub pending_placement: Option<PendingSchematicPlacement>,
 }
 
 impl Default for SimulationViewState {
@@ -295,6 +303,7 @@ impl Default for SimulationViewState {
             sheet_id_label: "1/1".into(),
             show_sheet_setup: false,
             a4_sheet_fitted: false,
+            pending_placement: None,
             show_plugin_creator: false,
             plugin_draft_id: "custom_sensor".into(),
             plugin_draft_name: "Custom Sensor".into(),
@@ -1455,11 +1464,9 @@ impl SimulationView {
                 state.status_message = Some("Wire-to-Bus Entry tool active (Z)".into());
             }
             if icon_button(ui, IconKind::NoConnect, None, "Place No-Connect Flag (Q)").clicked() {
-                let idx = state.schematic.net_labels.len() + 1;
-                state
-                    .schematic
-                    .add_net_label(&format!("NC_{}", idx), 220.0, 180.0, None);
-                state.status_message = Some("Placed No-Connect flag (Q)".into());
+                state.pending_placement = Some(PendingSchematicPlacement::NoConnect);
+                state.status_message =
+                    Some("Move mouse & click on canvas to place No-Connect (Esc to cancel)".into());
             }
             if icon_button(ui, IconKind::Junction, None, "Place Junction (J)").clicked() {
                 state.active_tool = CanvasTool::Wire;
@@ -1481,38 +1488,30 @@ impl SimulationView {
                     ("DGND", "DGND"),
                 ] {
                     if ui.button(lbl).clicked() {
-                        let id = state
-                            .schematic
-                            .add_component(ComponentKind::Ground, 260.0, 260.0);
-                        if let Some(c) = state.schematic.components.iter_mut().find(|c| c.id == id)
-                        {
-                            c.props.value_str = net.to_string();
-                        }
-                        state.selected_component_id = Some(id);
-                        state.status_message = Some(format!("Placed power symbol {}", net));
+                        state.pending_placement =
+                            Some(PendingSchematicPlacement::Power(net.to_string()));
+                        state.status_message = Some(format!(
+                            "Move mouse & click on canvas to place {} (Esc to cancel)",
+                            net
+                        ));
                         ui.close_menu();
                     }
                 }
             });
             if gnd_resp.clicked() {
-                let id = state
-                    .schematic
-                    .add_component(ComponentKind::Ground, 260.0, 260.0);
-                state.selected_component_id = Some(id);
-                state.status_message =
-                    Some("Placed GND (right-click icon for +3.3V/+5V/+12V/AGND/DGND)".into());
+                state.pending_placement = Some(PendingSchematicPlacement::Power("GND".into()));
+                state.status_message = Some(
+                    "Move mouse & click to place GND (right-click icon for +3.3V/+5V/+12V)".into(),
+                );
             }
             if icon_button(ui, IconKind::NetLabel, None, "Place Net Label (L)").clicked() {
-                let pos = state
-                    .selected_component_id
-                    .and_then(|id| state.schematic.components.iter().find(|c| c.id == id))
-                    .map(|c| (c.pos_x + 30.0, c.pos_y - 20.0))
-                    .unwrap_or((220.0, 180.0));
                 let idx = state.schematic.net_labels.len() + 1;
-                state
-                    .schematic
-                    .add_net_label(&format!("NET_{}", idx), pos.0, pos.1, None);
-                state.status_message = Some(format!("Placed Net Label NET_{}", idx));
+                let name = format!("NET_{}", idx);
+                state.pending_placement = Some(PendingSchematicPlacement::NetLabel(name.clone()));
+                state.status_message = Some(format!(
+                    "Move mouse & click on canvas to place {} (Esc to cancel)",
+                    name
+                ));
             }
             if icon_button(
                 ui,
@@ -2397,13 +2396,25 @@ impl SimulationView {
         let mut pin_screen_coords: HashMap<PinAddress, Pos2> = HashMap::new();
         for c in &state.schematic.components {
             let center_screen = to_screen(pos2(c.pos_x, c.pos_y));
+            let stub_ext = if c.kind == ComponentKind::Microcontroller {
+                14.0 * sym_zoom
+            } else {
+                0.0
+            };
             for p in c.pins() {
                 // Apply rotation
                 let rad = (c.rotation_deg as f32).to_radians();
                 let rx = p.offset_x * rad.cos() - p.offset_y * rad.sin();
                 let ry = p.offset_x * rad.sin() + p.offset_y * rad.cos();
+                let ext_x = if rx < 0.0 {
+                    -stub_ext
+                } else if rx > 0.0 {
+                    stub_ext
+                } else {
+                    0.0
+                };
                 let pin_screen = pos2(
-                    center_screen.x + rx * sym_zoom,
+                    center_screen.x + rx * sym_zoom + ext_x,
                     center_screen.y + ry * sym_zoom,
                 );
                 pin_screen_coords.insert(
@@ -2534,8 +2545,8 @@ impl SimulationView {
                     }
                 }
 
-                // Animated current flow particles along wire
-                if has_sim {
+                // Animated current flow particles along wire (Simulation mode only — never in PCB Design)
+                if has_sim && !state.show_print_frame {
                     let len1 = (mid - p1).length();
                     let len2 = (p2 - mid).length();
                     let total_len = len1 + len2;
@@ -2992,7 +3003,7 @@ impl SimulationView {
                 );
             }
 
-            // Pins & pin labels (KiCad-style open circle on unconnected pins, junction dot on 2+ wires)
+            // Pins & pin labels (KiCad-style external pin stub, pin number, open circle on unconnected pins)
             for p in c.pins() {
                 let pin_addr = PinAddress {
                     component_id: c.id,
@@ -3000,59 +3011,52 @@ impl SimulationView {
                 };
                 if let Some(&pspos) = pin_screen_coords.get(&pin_addr) {
                     let wire_cnt = pin_wire_counts.get(&pin_addr).copied().unwrap_or(0);
-                    let pin_radius = if state.show_print_frame {
-                        (3.2 * sym_zoom).clamp(2.2, 5.0)
-                    } else {
-                        4.0 * state.zoom
-                    };
+                    let pin_radius = (3.4 * sym_zoom).clamp(2.2, 5.0);
                     let is_hovered =
                         mouse_pos.map_or(false, |m| (m - pspos).length() <= pin_radius + 4.0);
-
-                    if state.show_print_frame {
-                        if wire_cnt == 0 || is_hovered {
-                            let ring_col = if is_hovered {
-                                MatteBlackTheme::WARN
-                            } else {
-                                Theme::err().gamma_multiply(0.85)
-                            };
-                            painter.circle_stroke(
-                                pspos,
-                                pin_radius,
-                                Stroke::new(1.1_f32, ring_col),
-                            );
-                        }
-                    } else {
-                        let pin_color = if is_hovered {
-                            MatteBlackTheme::WARN
-                        } else {
-                            MatteBlackTheme::ACCENT
-                        };
-                        painter.circle_filled(pspos, pin_radius, pin_color);
-                        painter.circle_stroke(
-                            pspos,
-                            pin_radius,
-                            Stroke::new(1.0_f32, Theme::border_strong()),
-                        );
-                    }
+                    let pin_red = Theme::err().gamma_multiply(0.85);
 
                     if c.kind == ComponentKind::Microcontroller {
-                        let (align, offset_x) = if p.offset_x < 0.0 {
-                            (Align2::LEFT_CENTER, 8.0 * sym_zoom)
-                        } else {
-                            (Align2::RIGHT_CENTER, -8.0 * sym_zoom)
-                        };
-                        let pin_font = if state.show_print_frame {
-                            (9.5 * sym_zoom).clamp(5.5, 10.0)
-                        } else {
-                            8.5
-                        };
+                        let stub_dir = if p.offset_x < 0.0 { 1.0 } else { -1.0 };
+                        let body_edge_x = pspos.x + stub_dir * 14.0 * sym_zoom;
+                        painter.line_segment(
+                            [pspos, pos2(body_edge_x, pspos.y)],
+                            Stroke::new(1.4_f32, pin_red),
+                        );
+                        let num_font = (8.5 * sym_zoom).clamp(5.0, 10.0);
                         painter.text(
-                            pos2(pspos.x + offset_x, pspos.y),
+                            pos2((pspos.x + body_edge_x) * 0.5, pspos.y - 2.0 * sym_zoom),
+                            Align2::CENTER_BOTTOM,
+                            format!("{}", p.pin_id),
+                            egui::FontId::proportional(num_font),
+                            pin_red,
+                        );
+                        let (align, offset_x, arrow_lbl) = if p.offset_x < 0.0 {
+                            (Align2::LEFT_CENTER, 4.0 * sym_zoom, format!("{} ⇄", p.name))
+                        } else {
+                            (
+                                Align2::RIGHT_CENTER,
+                                -4.0 * sym_zoom,
+                                format!("⇄ {}", p.name),
+                            )
+                        };
+                        let pin_font = (9.0 * sym_zoom).clamp(5.5, 10.0);
+                        painter.text(
+                            pos2(body_edge_x + offset_x, pspos.y),
                             align,
-                            &p.name,
+                            arrow_lbl,
                             egui::FontId::proportional(pin_font),
                             Theme::text_primary(),
                         );
+                    }
+
+                    if wire_cnt == 0 || is_hovered {
+                        let ring_col = if is_hovered {
+                            MatteBlackTheme::WARN
+                        } else {
+                            pin_red
+                        };
+                        painter.circle_stroke(pspos, pin_radius, Stroke::new(1.1_f32, ring_col));
                     }
 
                     if is_hovered && response.clicked() {
@@ -3107,6 +3111,117 @@ impl SimulationView {
                 Stroke::new(1.0_f32, MatteBlackTheme::ACCENT),
                 egui::StrokeKind::Outside,
             );
+        }
+
+        // Ghost preview for cursor-attached placement
+        if let (Some(pending), Some(mpos)) = (&state.pending_placement, mouse_pos) {
+            if canvas_rect.contains(mpos) {
+                let ghost_lbl = match pending {
+                    PendingSchematicPlacement::Symbol(item) => format!("+ {}", item.name),
+                    PendingSchematicPlacement::NetLabel(name) => format!("🏷 {}", name),
+                    PendingSchematicPlacement::Power(net) => format!("⏚ {}", net),
+                    PendingSchematicPlacement::NoConnect => "✕ NC".into(),
+                };
+                painter.rect_stroke(
+                    Rect::from_center_size(mpos, vec2(42.0, 24.0)),
+                    CornerRadius::same(2),
+                    Stroke::new(1.2_f32, MatteBlackTheme::WARN),
+                    egui::StrokeKind::Outside,
+                );
+                painter.text(
+                    pos2(mpos.x, mpos.y - 16.0),
+                    Align2::CENTER_BOTTOM,
+                    ghost_lbl,
+                    egui::FontId::proportional(10.5),
+                    MatteBlackTheme::WARN,
+                );
+            }
+        }
+
+        // Handle cursor-attached placement click or Esc/Right-click cancel
+        if state.pending_placement.is_some() {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape))
+                || response.clicked_by(egui::PointerButton::Secondary)
+            {
+                state.pending_placement = None;
+                state.status_message = Some("Placement cancelled".into());
+            } else if response.clicked() {
+                if let Some(pending) = state.pending_placement.clone() {
+                    let (wx, wy) = state.cursor_world;
+                    match pending {
+                        PendingSchematicPlacement::Symbol(item) => {
+                            let kind = if let Some(pid) = item.sim_kind_tag.strip_prefix("Custom:")
+                            {
+                                ComponentKind::Custom(pid.to_string())
+                            } else {
+                                match item.sim_kind_tag.as_str() {
+                                    "Resistor" => ComponentKind::Resistor,
+                                    "Capacitor" => ComponentKind::Capacitor,
+                                    "Inductor" => ComponentKind::Inductor,
+                                    "Diode" => ComponentKind::Diode,
+                                    "VoltageSource" => ComponentKind::VoltageSource,
+                                    "CurrentSource" => ComponentKind::CurrentSource,
+                                    "CurrentProbe" => ComponentKind::CurrentProbe,
+                                    "OpAmp" => ComponentKind::OpAmp,
+                                    "VoltageRegulator" => ComponentKind::VoltageRegulator,
+                                    "Bjt" => ComponentKind::Bjt,
+                                    "Mosfet" => ComponentKind::Mosfet,
+                                    "DcMotor" => ComponentKind::DcMotor,
+                                    "Ground" => ComponentKind::Ground,
+                                    "Microcontroller" => ComponentKind::Microcontroller,
+                                    _ => ComponentKind::Resistor,
+                                }
+                            };
+                            let new_id = state.schematic.add_component(kind, wx, wy);
+                            if let Some(comp) = state
+                                .schematic
+                                .components
+                                .iter_mut()
+                                .find(|c| c.id == new_id)
+                            {
+                                comp.props.value_str = item.default_value.clone();
+                                let chosen_fp = state
+                                    .quick_add_footprint_override
+                                    .clone()
+                                    .unwrap_or_else(|| item.default_footprint.clone());
+                                comp.props.footprint_name = Some(chosen_fp);
+                                comp.props.unified_id = Some(item.id.clone());
+                            }
+                            state.selected_component_id = Some(new_id);
+                            state.status_message =
+                                Some(format!("Placed {} at ({:.0}, {:.0})", item.name, wx, wy));
+                            if !state.place_repeated_copies {
+                                state.pending_placement = None;
+                            }
+                        }
+                        PendingSchematicPlacement::NetLabel(name) => {
+                            state.schematic.add_net_label(&name, wx, wy, None);
+                            state.status_message = Some(format!("Placed Net Label {}", name));
+                            state.pending_placement = None;
+                        }
+                        PendingSchematicPlacement::Power(net) => {
+                            let id = state.schematic.add_component(ComponentKind::Ground, wx, wy);
+                            if let Some(c) =
+                                state.schematic.components.iter_mut().find(|c| c.id == id)
+                            {
+                                c.props.value_str = net.clone();
+                            }
+                            state.selected_component_id = Some(id);
+                            state.status_message = Some(format!("Placed Power {}", net));
+                            state.pending_placement = None;
+                        }
+                        PendingSchematicPlacement::NoConnect => {
+                            let idx = state.schematic.net_labels.len() + 1;
+                            state
+                                .schematic
+                                .add_net_label(&format!("NC_{}", idx), wx, wy, None);
+                            state.status_message = Some("Placed No-Connect flag".into());
+                            state.pending_placement = None;
+                        }
+                    }
+                    return;
+                }
+            }
         }
 
         // Handle Pin Wiring Click & Selection updates
@@ -5442,87 +5557,17 @@ impl SimulationView {
         }
 
         if let Some(item) = place_item {
-            let offset = if state.place_repeated_copies {
-                (state.schematic.components.len() as f32 % 5.0) * 24.0
-            } else {
-                0.0
-            };
-            let canvas_min = state
-                .last_canvas_rect
-                .map(|r| r.min)
-                .unwrap_or_else(|| pos2(0.0, 0.0));
-            let world_x =
-                ((state.quick_add_pos.x - canvas_min.x - state.pan_offset.x) / state.zoom) + offset;
-            let world_y =
-                ((state.quick_add_pos.y - canvas_min.y - state.pan_offset.y) / state.zoom) + offset;
-
-            let kind = if let Some(pid) = item.sim_kind_tag.strip_prefix("Custom:") {
-                ComponentKind::Custom(pid.to_string())
-            } else {
-                match item.sim_kind_tag.as_str() {
-                    "Resistor" => ComponentKind::Resistor,
-                    "Capacitor" => ComponentKind::Capacitor,
-                    "Inductor" => ComponentKind::Inductor,
-                    "Diode" => ComponentKind::Diode,
-                    "VoltageSource" => ComponentKind::VoltageSource,
-                    "CurrentSource" => ComponentKind::CurrentSource,
-                    "CurrentProbe" => ComponentKind::CurrentProbe,
-                    "OpAmp" => ComponentKind::OpAmp,
-                    "VoltageRegulator" => ComponentKind::VoltageRegulator,
-                    "Bjt" => ComponentKind::Bjt,
-                    "Mosfet" => ComponentKind::Mosfet,
-                    "DcMotor" => ComponentKind::DcMotor,
-                    "Ground" => ComponentKind::Ground,
-                    "Microcontroller" => ComponentKind::Microcontroller,
-                    _ => ComponentKind::Resistor,
-                }
-            };
-
-            let new_id = state.schematic.add_component(kind, world_x, world_y);
-            if let Some(comp) = state
-                .schematic
-                .components
-                .iter_mut()
-                .find(|c| c.id == new_id)
-            {
-                comp.props.value_str = item.default_value.clone();
-                let chosen_fp = state
-                    .quick_add_footprint_override
-                    .clone()
-                    .unwrap_or_else(|| item.default_footprint.clone());
-                comp.props.footprint_name = Some(chosen_fp);
-                comp.props.unified_id = Some(item.id.clone());
-                if let Some(ref sp) = item.spice_model {
-                    comp.props.diode_model = match sp.as_str() {
-                        "D1N4148" => Some(DiodeModel::Switching1N4148),
-                        "D1N4007" => Some(DiodeModel::Rectifier1N4007),
-                        "DZ5V1" => Some(DiodeModel::Zener5V1),
-                        "D1N5819" => Some(DiodeModel::Schottky1N5819),
-                        "LED_RED" => Some(DiodeModel::LedRed),
-                        "LED_GREEN" => Some(DiodeModel::LedGreen),
-                        "LED_BLUE" => Some(DiodeModel::LedBlue),
-                        "LED_WHITE" => Some(DiodeModel::LedWhite),
-                        "LED_IR" => Some(DiodeModel::LedIr),
-                        _ => None,
-                    };
-                }
-            }
             if !state.recently_used_ids.contains(&item.id) {
                 state.recently_used_ids.insert(0, item.id.clone());
                 state.recently_used_ids.truncate(5);
             }
-            state.selected_component_id = Some(new_id);
-            state.selected_component_ids.clear();
-            state.selected_component_ids.insert(new_id);
-            state.selected_wire_id = None;
-            state.selected_wire_ids.clear();
+            state.pending_placement =
+                Some(PendingSchematicPlacement::Symbol(Box::new(item.clone())));
+            state.show_quick_add = false;
             state.status_message = Some(format!(
-                "Placed symbol '{}' (linked footprint: {})",
-                item.name, item.default_footprint
+                "Move mouse & click on canvas to place {} (Esc to cancel)",
+                item.name
             ));
-            if !state.place_repeated_copies {
-                state.show_quick_add = false;
-            }
         }
     }
 
