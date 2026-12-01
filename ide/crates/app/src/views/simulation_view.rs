@@ -2388,7 +2388,12 @@ impl SimulationView {
             }
         }
 
-        // Compute Pin Screen Coordinates
+        // Compute Pin Screen Coordinates (compact scale inside A4 Schematic Editor)
+        let sym_zoom = if state.show_print_frame {
+            state.zoom * 0.45
+        } else {
+            state.zoom
+        };
         let mut pin_screen_coords: HashMap<PinAddress, Pos2> = HashMap::new();
         for c in &state.schematic.components {
             let center_screen = to_screen(pos2(c.pos_x, c.pos_y));
@@ -2398,8 +2403,8 @@ impl SimulationView {
                 let rx = p.offset_x * rad.cos() - p.offset_y * rad.sin();
                 let ry = p.offset_x * rad.sin() + p.offset_y * rad.cos();
                 let pin_screen = pos2(
-                    center_screen.x + rx * state.zoom,
-                    center_screen.y + ry * state.zoom,
+                    center_screen.x + rx * sym_zoom,
+                    center_screen.y + ry * sym_zoom,
                 );
                 pin_screen_coords.insert(
                     PinAddress {
@@ -2802,8 +2807,8 @@ impl SimulationView {
                         &right_pins,
                     );
 
-                    let w = layout.symbol_width * state.zoom;
-                    let h = layout.symbol_height * state.zoom;
+                    let w = layout.symbol_width * sym_zoom;
+                    let h = layout.symbol_height * sym_zoom;
                     let mcu_rect = Rect::from_center_size(center_screen, vec2(w, h));
                     painter.rect_filled(mcu_rect, CornerRadius::same(4), Theme::panel_bg());
                     painter.rect_stroke(
@@ -2813,16 +2818,16 @@ impl SimulationView {
                         egui::StrokeKind::Outside,
                     );
                     let dot_pos = pos2(
-                        mcu_rect.min.x + 8.0 * state.zoom,
-                        mcu_rect.min.y + 8.0 * state.zoom,
+                        mcu_rect.min.x + 8.0 * sym_zoom,
+                        mcu_rect.min.y + 8.0 * sym_zoom,
                     );
-                    painter.circle_filled(dot_pos, 2.5 * state.zoom, MatteBlackTheme::ACCENT);
+                    painter.circle_filled(dot_pos, 2.5 * sym_zoom, MatteBlackTheme::ACCENT);
 
                     // Central annotations with guaranteed zero label overlap
                     for label in &layout.center_labels {
                         let lp = pos2(
-                            center_screen.x + label.pos_x * state.zoom,
-                            center_screen.y + label.pos_y * state.zoom,
+                            center_screen.x + label.pos_x * sym_zoom,
+                            center_screen.y + label.pos_y * sym_zoom,
                         );
                         if label.id == "part_number" {
                             painter.text(
@@ -5045,327 +5050,318 @@ impl SimulationView {
         let mut open = state.show_quick_add;
         let mut place_item: Option<core_pcb::unified_component::UnifiedComponent> = None;
 
-        egui::Window::new("Choose Symbol (Hotkey: A)")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_size(vec2(660.0, 390.0))
-            .show(ui.ctx(), |ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                ui.horizontal(|ui| {
-                    ui.label("Filter:");
-                    let search_resp = ui.add(
-                        egui::TextEdit::singleline(&mut state.quick_add_query)
-                            .hint_text(
-                                "Search unified components (e.g. STM32, Zener, 10k, LM358)...",
-                            )
-                            .desired_width(320.0),
-                    );
-                    if state.quick_add_just_opened {
-                        search_resp.request_focus();
-                        state.quick_add_just_opened = false;
+        egui::Window::new(format!(
+            "Choose Symbol ({} items loaded)",
+            state.unified_catalog.len()
+        ))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .fixed_size(vec2(680.0, 450.0))
+        .show(ui.ctx(), |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.horizontal(|ui| {
+                ui.label("Filter:");
+                let search_resp = ui.add(
+                    egui::TextEdit::singleline(&mut state.quick_add_query)
+                        .hint_text(
+                            "Search symbols (e.g. resistor, capacitor, inductor, GND, STM32)...",
+                        )
+                        .desired_width(360.0),
+                );
+                if state.quick_add_just_opened {
+                    search_resp.request_focus();
+                    state.quick_add_just_opened = false;
+                }
+                ui.checkbox(&mut state.place_repeated_copies, "Place repeated copies");
+            });
+
+            ui.input(|i| {
+                if i.key_pressed(egui::Key::Escape) {
+                    state.show_quick_add = false;
+                } else if i.key_pressed(egui::Key::ArrowDown) && !filtered.is_empty() {
+                    state.quick_add_selected_idx =
+                        (state.quick_add_selected_idx + 1) % filtered.len();
+                } else if i.key_pressed(egui::Key::ArrowUp) && !filtered.is_empty() {
+                    state.quick_add_selected_idx = if state.quick_add_selected_idx == 0 {
+                        filtered.len() - 1
+                    } else {
+                        state.quick_add_selected_idx - 1
+                    };
+                } else if i.key_pressed(egui::Key::Enter) && !filtered.is_empty() {
+                    if let Some(it) = filtered.get(state.quick_add_selected_idx) {
+                        place_item = Some((*it).clone());
                     }
-                    ui.checkbox(&mut state.place_repeated_copies, "Place repeated copies");
-                });
+                }
+            });
 
-                ui.input(|i| {
-                    if i.key_pressed(egui::Key::Escape) {
-                        state.show_quick_add = false;
-                    } else if i.key_pressed(egui::Key::ArrowDown) && !filtered.is_empty() {
-                        state.quick_add_selected_idx =
-                            (state.quick_add_selected_idx + 1) % filtered.len();
-                    } else if i.key_pressed(egui::Key::ArrowUp) && !filtered.is_empty() {
-                        state.quick_add_selected_idx = if state.quick_add_selected_idx == 0 {
-                            filtered.len() - 1
-                        } else {
-                            state.quick_add_selected_idx - 1
-                        };
-                    } else if i.key_pressed(egui::Key::Enter) && !filtered.is_empty() {
-                        if let Some(it) = filtered.get(state.quick_add_selected_idx) {
-                            place_item = Some((*it).clone());
-                        }
-                    }
-                });
+            ui.separator();
 
-                ui.separator();
-
-                ui.horizontal_top(|ui| {
-                    // Left Pane: Recently Used, Already Placed, and Filtered Unified Component List
+            ui.columns(2, |cols| {
+                // Left Column: Vertical Scrollable Symbol List + Description Box
+                cols[0].vertical(|ui| {
                     egui::Frame::group(ui.style())
-                        .inner_margin(6.0)
+                        .inner_margin(4.0)
                         .show(ui, |ui| {
-                            ui.set_width(325.0);
+                            ui.set_height(240.0);
                             egui::ScrollArea::vertical()
                                 .id_salt("choose_symbol_list")
                                 .auto_shrink([false, false])
-                                .min_scrolled_height(275.0)
-                                .max_height(300.0)
                                 .show(ui, |ui| {
-                                    if q.is_empty() && !state.recently_used_ids.is_empty() {
-                                        ui.label(
-                                            RichText::new("RECENTLY USED")
-                                                .strong()
-                                                .size(10.0)
-                                                .color(Theme::text_disabled()),
-                                        );
-                                        for rid in &state.recently_used_ids {
-                                            if let Some(rc) =
-                                                state.unified_catalog.iter().find(|c| &c.id == rid)
-                                            {
-                                                if ui
-                                                    .selectable_label(
-                                                        false,
-                                                        format!("{} — {}", rc.name, rc.description),
-                                                    )
-                                                    .double_clicked()
-                                                {
-                                                    place_item = Some(rc.clone());
-                                                }
-                                            }
-                                        }
-                                        ui.separator();
-                                    }
-
-                                    if q.is_empty() && !state.schematic.components.is_empty() {
-                                        ui.label(
-                                            RichText::new("ALREADY PLACED")
-                                                .strong()
-                                                .size(10.0)
-                                                .color(Theme::text_disabled()),
-                                        );
-                                        let mut seen = std::collections::HashSet::new();
-                                        for comp in &state.schematic.components {
-                                            if seen.insert(comp.props.value_str.clone()) {
-                                                if let Some(ac) =
-                                                    state.unified_catalog.iter().find(|c| {
-                                                        c.default_value == comp.props.value_str
-                                                            || c.name == comp.props.value_str
-                                                    })
+                                    ui.vertical(|ui| {
+                                        if q.is_empty() && !state.recently_used_ids.is_empty() {
+                                            ui.label(
+                                                RichText::new("RECENTLY USED")
+                                                    .strong()
+                                                    .size(10.0)
+                                                    .color(Theme::text_disabled()),
+                                            );
+                                            for rid in &state.recently_used_ids {
+                                                if let Some(rc) = state
+                                                    .unified_catalog
+                                                    .iter()
+                                                    .find(|c| &c.id == rid)
                                                 {
                                                     if ui
                                                         .selectable_label(
                                                             false,
                                                             format!(
                                                                 "{} — {}",
-                                                                ac.name, ac.description
+                                                                rc.name, rc.description
                                                             ),
                                                         )
                                                         .double_clicked()
                                                     {
-                                                        place_item = Some(ac.clone());
+                                                        place_item = Some(rc.clone());
                                                     }
                                                 }
                                             }
+                                            ui.separator();
                                         }
-                                        ui.separator();
-                                    }
 
-                                    ui.label(
-                                        RichText::new("ALL COMPONENTS")
-                                            .strong()
-                                            .size(10.0)
-                                            .color(Theme::text_disabled()),
-                                    );
-                                    if filtered.is_empty() {
                                         ui.label(
-                                            RichText::new("No matching components.")
+                                            RichText::new("ALL SYMBOLS")
+                                                .strong()
+                                                .size(10.0)
                                                 .color(Theme::text_disabled()),
                                         );
-                                    } else {
-                                        for (idx, item) in filtered.iter().enumerate() {
-                                            let is_sel = idx == state.quick_add_selected_idx;
-                                            let row_txt =
-                                                format!("{}  —  {}", item.name, item.description);
-                                            let resp = ui.selectable_label(is_sel, row_txt);
-                                            if resp.clicked() {
-                                                state.quick_add_selected_idx = idx;
-                                            }
-                                            if resp.double_clicked() {
-                                                place_item = Some((*item).clone());
-                                            }
-                                        }
-                                    }
-                                });
-                        });
-
-                    ui.add_space(6.0);
-
-                    // Right Pane: Symbol Graphic Preview, Linked Footprint Pad Preview & Metadata
-                    ui.vertical(|ui| {
-                        ui.set_min_width(250.0);
-                        if let Some(sel) = filtered.get(state.quick_add_selected_idx) {
-                            ui.label(
-                                RichText::new(&sel.name)
-                                    .strong()
-                                    .color(Theme::text_primary()),
-                            );
-                            ui.label(
-                                RichText::new(&sel.description)
-                                    .size(10.5)
-                                    .color(Theme::text_secondary()),
-                            );
-                            ui.add_space(4.0);
-
-                            // Symbol & Footprint Preview Canvas
-                            let (prev_rect, _) =
-                                ui.allocate_exact_size(vec2(240.0, 120.0), Sense::hover());
-                            let p = ui.painter_at(prev_rect);
-                            p.rect_filled(prev_rect, CornerRadius::same(3), Theme::window_bg());
-                            p.rect_stroke(
-                                prev_rect,
-                                CornerRadius::same(3),
-                                Stroke::new(1.0_f32, Theme::border()),
-                                egui::StrokeKind::Inside,
-                            );
-
-                            // Left half: Symbol preview
-                            let sym_c = pos2(prev_rect.min.x + 60.0, prev_rect.center().y);
-                            let sym_stroke = Stroke::new(1.5_f32, Theme::text_primary());
-                            p.rect_stroke(
-                                Rect::from_center_size(sym_c, vec2(44.0, 26.0)),
-                                CornerRadius::same(2),
-                                sym_stroke,
-                                egui::StrokeKind::Inside,
-                            );
-                            p.line_segment(
-                                [pos2(sym_c.x - 34.0, sym_c.y), pos2(sym_c.x - 22.0, sym_c.y)],
-                                sym_stroke,
-                            );
-                            p.line_segment(
-                                [pos2(sym_c.x + 22.0, sym_c.y), pos2(sym_c.x + 34.0, sym_c.y)],
-                                sym_stroke,
-                            );
-                            p.text(
-                                sym_c,
-                                Align2::CENTER_CENTER,
-                                &sel.ref_prefix,
-                                egui::FontId::proportional(11.0),
-                                Theme::accent_text(),
-                            );
-                            p.text(
-                                pos2(sym_c.x, prev_rect.min.y + 10.0),
-                                Align2::CENTER_TOP,
-                                "Symbol",
-                                egui::FontId::proportional(9.0),
-                                Theme::text_disabled(),
-                            );
-
-                            // Right half: Linked Footprint pad preview
-                            let fp_c = pos2(prev_rect.min.x + 180.0, prev_rect.center().y);
-                            p.text(
-                                pos2(fp_c.x, prev_rect.min.y + 10.0),
-                                Align2::CENTER_TOP,
-                                "Linked Footprint",
-                                egui::FontId::proportional(9.0),
-                                Theme::text_disabled(),
-                            );
-                            let pad_col = MatteBlackTheme::WARN;
-                            if sel.pin_count <= 2 {
-                                p.rect_filled(
-                                    Rect::from_center_size(
-                                        pos2(fp_c.x - 16.0, fp_c.y),
-                                        vec2(12.0, 16.0),
-                                    ),
-                                    CornerRadius::same(1),
-                                    pad_col,
-                                );
-                                p.rect_filled(
-                                    Rect::from_center_size(
-                                        pos2(fp_c.x + 16.0, fp_c.y),
-                                        vec2(12.0, 16.0),
-                                    ),
-                                    CornerRadius::same(1),
-                                    pad_col,
-                                );
-                            } else {
-                                p.rect_stroke(
-                                    Rect::from_center_size(fp_c, vec2(40.0, 40.0)),
-                                    CornerRadius::same(2),
-                                    Stroke::new(1.0_f32, Theme::border_strong()),
-                                    egui::StrokeKind::Inside,
-                                );
-                                for k in 0..4 {
-                                    let off = -12.0 + k as f32 * 8.0;
-                                    p.rect_filled(
-                                        Rect::from_center_size(
-                                            pos2(fp_c.x - 22.0, fp_c.y + off),
-                                            vec2(6.0, 3.0),
-                                        ),
-                                        CornerRadius::ZERO,
-                                        pad_col,
-                                    );
-                                    p.rect_filled(
-                                        Rect::from_center_size(
-                                            pos2(fp_c.x + 22.0, fp_c.y + off),
-                                            vec2(6.0, 3.0),
-                                        ),
-                                        CornerRadius::ZERO,
-                                        pad_col,
-                                    );
-                                }
-                            }
-
-                            ui.add_space(4.0);
-                            ui.label(format!("Ref Prefix: {}", sel.ref_prefix));
-                            let active_fp = state
-                                .quick_add_footprint_override
-                                .clone()
-                                .unwrap_or_else(|| sel.default_footprint.clone());
-                            ui.horizontal(|ui| {
-                                ui.label("Footprint:");
-                                egui::ComboBox::from_id_salt("quick_add_fp_picker")
-                                    .selected_text(format!("[Default] {}", active_fp))
-                                    .width(210.0)
-                                    .show_ui(ui, |ui| {
-                                        if ui
-                                            .selectable_label(
-                                                state.quick_add_footprint_override.is_none(),
-                                                format!("[Default] {}", sel.default_footprint),
-                                            )
-                                            .clicked()
-                                        {
-                                            state.quick_add_footprint_override = None;
-                                        }
-                                        for fp_opt in [
-                                            "R_0603_1608Metric",
-                                            "C_0603_1608Metric",
-                                            "LED_0603_1608Metric",
-                                            "IND_1210_3225Metric",
-                                            "DO-41_P10.16mm",
-                                            "SOT-23",
-                                            "SOIC-8_3.9x4.9mm_P1.27mm",
-                                            "SOIC-14_3.9x8.7mm_P1.27mm",
-                                            "LQFP-64_10x10mm_P0.5mm",
-                                            "PinHeader_1x04_P2.54mm",
-                                        ] {
-                                            let is_sel =
-                                                state.quick_add_footprint_override.as_deref()
-                                                    == Some(fp_opt);
-                                            if ui.selectable_label(is_sel, fp_opt).clicked() {
-                                                state.quick_add_footprint_override =
-                                                    Some(fp_opt.to_string());
+                                        if filtered.is_empty() {
+                                            ui.label(
+                                                RichText::new("No matching symbols.")
+                                                    .color(Theme::text_disabled()),
+                                            );
+                                        } else {
+                                            for (idx, item) in filtered.iter().enumerate() {
+                                                let is_sel = idx == state.quick_add_selected_idx;
+                                                let row_txt =
+                                                    format!("{} — {}", item.name, item.description);
+                                                let resp = ui.selectable_label(
+                                                    is_sel,
+                                                    RichText::new(row_txt).size(11.5),
+                                                );
+                                                if resp.clicked() {
+                                                    state.quick_add_selected_idx = idx;
+                                                }
+                                                if resp.double_clicked() {
+                                                    place_item = Some((*item).clone());
+                                                }
                                             }
                                         }
                                     });
-                            });
-                            ui.label(format!(
-                                "Package: {} ({:.2} mm)",
-                                sel.package, sel.package_height_mm
-                            ));
-                            ui.label(format!("Mfg / MPN: {} / {}", sel.manufacturer, sel.mpn));
-                            ui.label(format!("Source: {}", sel.source.badge()));
-                            if !sel.datasheet_url.is_empty() {
-                                ui.hyperlink_to("📄 Open Datasheet", &sel.datasheet_url);
-                            }
+                                });
+                        });
 
-                            ui.add_space(6.0);
-                            if ui.button("✓ Place Symbol").clicked() {
-                                place_item = Some((*sel).clone());
+                    ui.add_space(4.0);
+                    if let Some(sel) = filtered.get(state.quick_add_selected_idx) {
+                        egui::Frame::group(ui.style())
+                            .inner_margin(6.0)
+                            .show(ui, |ui| {
+                                ui.set_height(125.0);
+                                ui.label(
+                                    RichText::new(&sel.name)
+                                        .strong()
+                                        .color(Theme::text_primary()),
+                                );
+                                ui.label(
+                                    RichText::new(&sel.description)
+                                        .size(10.5)
+                                        .color(Theme::text_secondary()),
+                                );
+                                ui.separator();
+                                ui.label(format!("Reference: {}?", sel.ref_prefix));
+                                ui.label(format!(
+                                    "Default Value: {}  |  Package: {}",
+                                    sel.default_value, sel.package
+                                ));
+                                if !sel.datasheet_url.is_empty() {
+                                    ui.hyperlink_to("Open Datasheet", &sel.datasheet_url);
+                                }
+                            });
+                    }
+                });
+
+                // Right Column: Symbol Graphic Preview, Footprint Selector, Linked Footprint Preview & OK/Cancel
+                cols[1].vertical(|ui| {
+                    if let Some(sel) = filtered.get(state.quick_add_selected_idx) {
+                        let (sym_rect, _) =
+                            ui.allocate_exact_size(vec2(310.0, 145.0), Sense::hover());
+                        let p = ui.painter_at(sym_rect);
+                        p.rect_filled(sym_rect, CornerRadius::same(3), Theme::window_bg());
+                        p.rect_stroke(
+                            sym_rect,
+                            CornerRadius::same(3),
+                            Stroke::new(1.0_f32, Theme::border()),
+                            egui::StrokeKind::Inside,
+                        );
+                        let sym_c = sym_rect.center();
+                        let sym_stroke = Stroke::new(1.8_f32, Theme::text_primary());
+                        p.rect_stroke(
+                            Rect::from_center_size(sym_c, vec2(64.0, 34.0)),
+                            CornerRadius::same(2),
+                            sym_stroke,
+                            egui::StrokeKind::Inside,
+                        );
+                        p.line_segment(
+                            [pos2(sym_c.x - 52.0, sym_c.y), pos2(sym_c.x - 32.0, sym_c.y)],
+                            sym_stroke,
+                        );
+                        p.line_segment(
+                            [pos2(sym_c.x + 32.0, sym_c.y), pos2(sym_c.x + 52.0, sym_c.y)],
+                            sym_stroke,
+                        );
+                        p.text(
+                            sym_c,
+                            Align2::CENTER_CENTER,
+                            &sel.ref_prefix,
+                            egui::FontId::proportional(14.0),
+                            Theme::accent_text(),
+                        );
+                        p.text(
+                            pos2(sym_rect.min.x + 8.0, sym_rect.min.y + 6.0),
+                            Align2::LEFT_TOP,
+                            format!("{} ({})", sel.name, sel.default_value),
+                            egui::FontId::proportional(10.0),
+                            Theme::text_secondary(),
+                        );
+
+                        ui.add_space(4.0);
+                        let active_fp = state
+                            .quick_add_footprint_override
+                            .clone()
+                            .unwrap_or_else(|| sel.default_footprint.clone());
+                        egui::ComboBox::from_id_salt("quick_add_fp_picker")
+                            .selected_text(format!("[Default] {}", active_fp))
+                            .width(310.0)
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_label(
+                                        state.quick_add_footprint_override.is_none(),
+                                        format!("[Default] {}", sel.default_footprint),
+                                    )
+                                    .clicked()
+                                {
+                                    state.quick_add_footprint_override = None;
+                                }
+                                for fp_opt in [
+                                    "R_0603_1608Metric",
+                                    "C_0603_1608Metric",
+                                    "LED_0603_1608Metric",
+                                    "IND_1210_3225Metric",
+                                    "DO-41_P10.16mm",
+                                    "SOT-23",
+                                    "SOIC-8_3.9x4.9mm_P1.27mm",
+                                    "SOIC-14_3.9x8.7mm_P1.27mm",
+                                    "LQFP-64_10x10mm_P0.5mm",
+                                    "PinHeader_1x04_P2.54mm",
+                                ] {
+                                    let is_sel = state.quick_add_footprint_override.as_deref()
+                                        == Some(fp_opt);
+                                    if ui.selectable_label(is_sel, fp_opt).clicked() {
+                                        state.quick_add_footprint_override =
+                                            Some(fp_opt.to_string());
+                                    }
+                                }
+                            });
+
+                        ui.add_space(4.0);
+                        let (fp_rect, _) =
+                            ui.allocate_exact_size(vec2(310.0, 145.0), Sense::hover());
+                        let fp_p = ui.painter_at(fp_rect);
+                        fp_p.rect_filled(fp_rect, CornerRadius::same(3), Theme::window_bg());
+                        fp_p.rect_stroke(
+                            fp_rect,
+                            CornerRadius::same(3),
+                            Stroke::new(1.0_f32, Theme::border()),
+                            egui::StrokeKind::Inside,
+                        );
+                        let fp_c = fp_rect.center();
+                        let pad_col = MatteBlackTheme::WARN;
+                        if sel.pin_count <= 2 {
+                            fp_p.rect_filled(
+                                Rect::from_center_size(
+                                    pos2(fp_c.x - 22.0, fp_c.y),
+                                    vec2(16.0, 22.0),
+                                ),
+                                CornerRadius::same(1),
+                                pad_col,
+                            );
+                            fp_p.rect_filled(
+                                Rect::from_center_size(
+                                    pos2(fp_c.x + 22.0, fp_c.y),
+                                    vec2(16.0, 22.0),
+                                ),
+                                CornerRadius::same(1),
+                                pad_col,
+                            );
+                        } else {
+                            fp_p.rect_stroke(
+                                Rect::from_center_size(fp_c, vec2(48.0, 48.0)),
+                                CornerRadius::same(2),
+                                Stroke::new(1.0_f32, Theme::border_strong()),
+                                egui::StrokeKind::Inside,
+                            );
+                            for k in 0..4 {
+                                let off = -14.0 + k as f32 * 9.0;
+                                fp_p.rect_filled(
+                                    Rect::from_center_size(
+                                        pos2(fp_c.x - 26.0, fp_c.y + off),
+                                        vec2(8.0, 4.0),
+                                    ),
+                                    CornerRadius::ZERO,
+                                    pad_col,
+                                );
+                                fp_p.rect_filled(
+                                    Rect::from_center_size(
+                                        pos2(fp_c.x + 26.0, fp_c.y + off),
+                                        vec2(8.0, 4.0),
+                                    ),
+                                    CornerRadius::ZERO,
+                                    pad_col,
+                                );
                             }
                         }
-                    });
+                        fp_p.text(
+                            pos2(fp_rect.min.x + 8.0, fp_rect.min.y + 6.0),
+                            Align2::LEFT_TOP,
+                            format!("Footprint: {}", active_fp),
+                            egui::FontId::proportional(9.5),
+                            Theme::text_disabled(),
+                        );
+
+                        ui.add_space(6.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Cancel").clicked() {
+                                state.show_quick_add = false;
+                            }
+                            if ui.button("OK (Place Symbol)").clicked() {
+                                place_item = Some((*sel).clone());
+                            }
+                        });
+                    }
                 });
             });
+        });
 
         if !open {
             state.show_quick_add = false;
