@@ -256,6 +256,7 @@ pub struct EmbeddedIdeApp {
     pub license_dialog_state: crate::license::LicenseDialogState,
     pub show_license_viewer: bool,
     pub show_about_dialog: bool,
+    pub show_theme_settings: bool,
     pub is_workbench_initialized: bool,
 
     // Workspace Mode & Circuit Simulation (Phase 1)
@@ -458,6 +459,7 @@ impl EmbeddedIdeApp {
             license_dialog_state: crate::license::LicenseDialogState::default(),
             show_license_viewer: false,
             show_about_dialog: false,
+            show_theme_settings: false,
             is_workbench_initialized: false,
             active_workspace_mode: core_project::WorkspaceMode::Simulation,
             show_workspace_picker: false,
@@ -2474,6 +2476,7 @@ impl<'a> egui_dock::TabViewer for WorkbenchTabViewer<'a> {
                                 std::fs::remove_file(&path)
                             };
                             if res.is_ok() {
+                                Theme::trigger_delete_shake(ui.ctx());
                                 // Close editor tab if open
                                 self.app
                                     .open_editor_tabs
@@ -3990,6 +3993,127 @@ impl eframe::App for EmbeddedIdeApp {
             }
         }
 
+        if self.show_theme_settings {
+            let mut open = self.show_theme_settings;
+            egui::Window::new("Theme & Glass Settings")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .fixed_size(egui::vec2(440.0, 340.0))
+                .show(ctx, |ui| {
+                    let mut cfg = Theme::config();
+                    let mut changed = false;
+
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Theme Mode:").strong());
+                        if ui
+                            .radio(
+                                cfg.mode == ThemeMode::Glass,
+                                "Frosted Glass (Metallic Black)",
+                            )
+                            .clicked()
+                        {
+                            cfg.mode = ThemeMode::Glass;
+                            changed = true;
+                        }
+                        if ui
+                            .radio(cfg.mode == ThemeMode::MatteBlack, "Matte Black")
+                            .clicked()
+                        {
+                            cfg.mode = ThemeMode::MatteBlack;
+                            changed = true;
+                        }
+                    });
+                    ui.separator();
+
+                    ui.label(RichText::new("Blur Value (px)").strong());
+                    if ui
+                        .add(egui::Slider::new(&mut cfg.blur_value, 0.0..=24.0).text("px"))
+                        .changed()
+                    {
+                        changed = true;
+                    }
+
+                    ui.label(RichText::new("Refraction / Glass Opacity").strong());
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut cfg.glass_opacity, 0.02..=0.40)
+                                .fixed_decimals(2),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+
+                    ui.label(RichText::new("Depth / Specular Rim").strong());
+                    if ui
+                        .add(egui::Slider::new(&mut cfg.glass_depth, 0.0..=5.0).fixed_decimals(1))
+                        .changed()
+                    {
+                        changed = true;
+                    }
+
+                    ui.label(RichText::new("Overall Glass Intensity").strong());
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut cfg.glass_intensity, 0.0..=1.0)
+                                .fixed_decimals(2),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+
+                    if ui
+                        .checkbox(
+                            &mut cfg.reduce_transparency,
+                            "Reduce transparency (Solid surfaces)",
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+
+                    ui.add_space(6.0);
+                    // Live `.glass-card` preview box
+                    let (preview_rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 64.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().rect_filled(
+                        preview_rect,
+                        egui::CornerRadius::same(12),
+                        Theme::glass_component_fill(),
+                    );
+                    ui.painter().rect_stroke(
+                        preview_rect,
+                        egui::CornerRadius::same(12),
+                        Stroke::new(1.0_f32, Theme::glass_border()),
+                        egui::StrokeKind::Inside,
+                    );
+                    Theme::draw_glass_rim(ui.painter(), preview_rect);
+                    ui.painter().text(
+                        preview_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format!(
+                            "Glass Preview  •  Blur {:.0}px  •  Opacity {:.2}  •  Depth {:.1}",
+                            cfg.blur_value, cfg.glass_opacity, cfg.glass_depth
+                        ),
+                        egui::FontId::proportional(11.5),
+                        Theme::text_primary(),
+                    );
+
+                    if changed {
+                        Theme::set_config(cfg);
+                        Theme::apply(ctx);
+                    }
+                });
+            if !open {
+                self.show_theme_settings = false;
+            }
+        }
+
         if self.show_about_dialog {
             let mut open = true;
             let mut close_dialog = false;
@@ -4164,6 +4288,14 @@ impl eframe::App for EmbeddedIdeApp {
                                 ui.close_menu();
                             }
                         });
+
+                        if ui.button("⚙ Settings").clicked() {
+                            self.show_theme_settings = !self.show_theme_settings;
+                        }
+
+                        if ui.button("🎨 Themes").clicked() {
+                            self.show_theme_settings = !self.show_theme_settings;
+                        }
 
                         ui.menu_button("View", |ui| {
                             ui.menu_button("Theme", |ui| {

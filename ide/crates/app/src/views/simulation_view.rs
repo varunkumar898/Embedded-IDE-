@@ -1028,6 +1028,7 @@ impl SimulationView {
                     state.selected_wire_id = None;
                     state.selected_component_ids.clear();
                     state.selected_wire_ids.clear();
+                    Theme::trigger_delete_shake(ui.ctx());
                 }
             }
         });
@@ -2390,6 +2391,7 @@ impl SimulationView {
         }
 
         let painter = ui.painter_at(canvas_rect);
+        let canvas_rect = canvas_rect.translate(Theme::delete_shake_offset(ui.ctx()));
 
         // Draw Canvas Background: dark backdrop outside A4 in A4 mode, clean gray canvas in Simulation
         let outer_bg = if state.show_print_frame {
@@ -3012,6 +3014,7 @@ impl SimulationView {
                         CornerRadius::same(2),
                         Theme::glass_component_fill(),
                     );
+                    Theme::draw_glass_rim(&painter, r_rect);
                     painter.line_segment(
                         [
                             pos2(r_rect.min.x + 1.0, r_rect.min.y + 1.0),
@@ -3189,6 +3192,7 @@ impl SimulationView {
                         CornerRadius::same(4),
                         Theme::glass_component_fill(),
                     );
+                    Theme::draw_glass_rim(&painter, mcu_rect);
                     painter.line_segment(
                         [
                             pos2(mcu_rect.min.x + 2.0, mcu_rect.min.y + 1.5),
@@ -3429,14 +3433,14 @@ impl SimulationView {
             }
         }
 
-        // Render translucent marquee rectangle while dragging
+        // Render translucent black marquee rectangle while dragging
         if let (Some(start), Some(curr)) = (state.marquee_start, state.marquee_current) {
             let m_rect = Rect::from_two_pos(start, curr);
-            painter.rect_filled(m_rect, CornerRadius::ZERO, MatteBlackTheme::SELECTION_BG);
+            painter.rect_filled(m_rect, CornerRadius::ZERO, Theme::marquee_fill());
             painter.rect_stroke(
                 m_rect,
                 CornerRadius::ZERO,
-                Stroke::new(1.0_f32, MatteBlackTheme::ACCENT),
+                Stroke::new(1.0_f32, Theme::icon_ivory()),
                 egui::StrokeKind::Outside,
             );
         }
@@ -3916,13 +3920,14 @@ impl SimulationView {
                 pos2(canvas_rect.max.x - map_w - 12.0, map_y),
                 vec2(map_w, map_h),
             );
-            painter.rect_filled(map_rect, CornerRadius::same(6), Theme::canvas_bg());
+            painter.rect_filled(map_rect, CornerRadius::same(8), Theme::canvas_bg());
             painter.rect_stroke(
                 map_rect,
-                CornerRadius::same(6),
-                Stroke::new(1.0_f32, Theme::border_strong()),
+                CornerRadius::same(8),
+                Stroke::new(1.0_f32, Theme::glass_border()),
                 egui::StrokeKind::Outside,
             );
+            Theme::draw_glass_rim(&painter, map_rect);
             painter.text(
                 pos2(map_rect.min.x + 8.0, map_rect.min.y + 6.0),
                 Align2::LEFT_TOP,
@@ -6690,7 +6695,7 @@ impl SimulationView {
                                             let row_bg = if is_sel {
                                                 Theme::selection_bg()
                                             } else if is_unassigned {
-                                                Theme::warn()
+                                                Theme::warn().gamma_multiply(0.14)
                                             } else {
                                                 egui::Color32::TRANSPARENT
                                             };

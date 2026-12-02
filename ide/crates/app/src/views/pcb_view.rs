@@ -221,6 +221,8 @@ pub struct PcbViewState {
     pub dragging_footprint_id: Option<usize>,
     pub drag_start_mouse_pos: Option<Point2D>,
     pub drag_start_fp_pos: Option<Point2D>,
+    pub pcb_marquee_start: Option<Pos2>,
+    pub pcb_marquee_current: Option<Pos2>,
     pub active_tool: PcbTool,
     pub right_panel_tab: RightPanelTab,
     pub highlighted_net: Option<String>,
@@ -340,6 +342,8 @@ impl Default for PcbViewState {
             dragging_footprint_id: None,
             drag_start_mouse_pos: None,
             drag_start_fp_pos: None,
+            pcb_marquee_start: None,
+            pcb_marquee_current: None,
             active_tool: PcbTool::Select,
             right_panel_tab: RightPanelTab::Layers,
             highlighted_net: None,
@@ -1370,8 +1374,12 @@ impl PcbView {
         if ui.input(|i| i.key_pressed(Key::Escape)) {
             state.routing_active = false;
             state.route_start_point = None;
+            state.shape_draw_start = None;
+            state.shape_poly_points.clear();
+            state.pcb_marquee_start = None;
+            state.pcb_marquee_current = None;
             state.active_tool = PcbTool::Select;
-            state.status_message = "Routing cancelled".into();
+            state.status_message = "Returned to Select tool".into();
         }
         if ui.input(|i| i.key_pressed(Key::X)) {
             state.active_tool = PcbTool::RouteTrace;
@@ -2642,6 +2650,7 @@ impl PcbView {
                             state.board = PcbBoard::new(100.0, 80.0);
                             state.custom_shapes.clear();
                             state.status_message = format!("Cleared PCB '{}'", pcb_doc);
+                            Theme::trigger_delete_shake(ui.ctx());
                             ui.close_menu();
                         }
                     });
@@ -3955,17 +3964,37 @@ impl PcbView {
                 }
             }
 
-            // Dragging footprint handling
-            if response.drag_started_by(egui::PointerButton::Primary)
-                && state.active_tool == PcbTool::Select
-            {
-                for fp in &state.board.footprints {
-                    if Point2D::new(fp.pos_x, fp.pos_y).distance_to(mouse_mm) <= 8.0 {
-                        state.dragging_footprint_id = Some(fp.id);
-                        state.drag_start_mouse_pos = Some(mouse_mm);
-                        state.drag_start_fp_pos = Some(Point2D::new(fp.pos_x, fp.pos_y));
-                        break;
+            // Dragging footprint OR trackpad marquee box selection OR drag-to-draw shapes
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                match state.active_tool {
+                    PcbTool::Select => {
+                        let mut hit_fp = false;
+                        for fp in &state.board.footprints {
+                            if Point2D::new(fp.pos_x, fp.pos_y).distance_to(mouse_mm) <= 8.0 {
+                                state.dragging_footprint_id = Some(fp.id);
+                                state.drag_start_mouse_pos = Some(mouse_mm);
+                                state.drag_start_fp_pos = Some(Point2D::new(fp.pos_x, fp.pos_y));
+                                hit_fp = true;
+                                break;
+                            }
+                        }
+                        if !hit_fp {
+                            if let Some(mpos) = ui.ctx().pointer_latest_pos() {
+                                state.pcb_marquee_start = Some(mpos);
+                                state.pcb_marquee_current = Some(mpos);
+                            }
+                        }
                     }
+                    PcbTool::DrawZone
+                    | PcbTool::DrawRuleArea
+                    | PcbTool::DrawLine
+                    | PcbTool::DrawArc
+                    | PcbTool::DrawRect
+                    | PcbTool::DrawCircle
+                    | PcbTool::DrawDimension => {
+                        state.shape_draw_start = Some(snapped_mm);
+                    }
+                    _ => {}
                 }
             }
 
@@ -3989,10 +4018,104 @@ impl PcbView {
                         state.move_to_y = snapped.y;
                         state.board.update_ratsnest_connectivity();
                     }
+                } else if state.pcb_marquee_start.is_some() {
+                    if let Some(mpos) = ui.ctx().pointer_latest_pos() {
+                        state.pcb_marquee_current = Some(mpos);
+                    }
                 }
             }
 
+            // Render semi-transparent black marquee box in PCB Layout
+            if let (Some(m_start), Some(m_curr)) =
+                (state.pcb_marquee_start, state.pcb_marquee_current)
+            {
+                let m_rect = Rect::from_two_pos(m_start, m_curr);
+                painter.rect_filled(m_rect, CornerRadius::ZERO, Theme::marquee_fill());
+                painter.rect_stroke(
+                    m_rect,
+                    CornerRadius::ZERO,
+                    Stroke::new(1.0_f32, Theme::icon_ivory()),
+                    egui::StrokeKind::Inside,
+                );
+            }
+
             if response.drag_stopped_by(egui::PointerButton::Primary) {
+                if let (Some(m_start), Some(m_curr)) = (
+                    state.pcb_marquee_start.take(),
+                    state.pcb_marquee_current.take(),
+                ) {
+                    let a = from_screen(m_start);
+                    let b = from_screen(m_curr);
+                    let min_x = a.x.min(b.x);
+                    let max_x = a.x.max(b.x);
+                    let min_y = a.y.min(b.y);
+                    let max_y = a.y.max(b.y);
+                    state.selected_footprint_ids = state
+                        .board
+                        .footprints
+                        .iter()
+                        .filter(|fp| {
+                            fp.pos_x >= min_x
+                                && fp.pos_x <= max_x
+                                && fp.pos_y >= min_y
+                                && fp.pos_y <= max_y
+                        })
+                        .map(|fp| fp.id)
+                        .collect();
+                    state.selected_footprint_id = state.selected_footprint_ids.first().copied();
+                }
+                if let Some(start) = state.shape_draw_start {
+                    if start.distance_to(snapped_mm) >= 0.5 {
+                        let shape = match state.active_tool {
+                            PcbTool::DrawZone => Some(PcbCustomShape::Rect {
+                                min: start,
+                                max: snapped_mm,
+                                layer: state.board.active_layer,
+                                filled: true,
+                                is_rule_area: false,
+                            }),
+                            PcbTool::DrawRuleArea => Some(PcbCustomShape::Rect {
+                                min: start,
+                                max: snapped_mm,
+                                layer: state.board.active_layer,
+                                filled: false,
+                                is_rule_area: true,
+                            }),
+                            PcbTool::DrawRect => Some(PcbCustomShape::Rect {
+                                min: start,
+                                max: snapped_mm,
+                                layer: PcbLayer::EdgeCuts,
+                                filled: false,
+                                is_rule_area: false,
+                            }),
+                            PcbTool::DrawCircle => Some(PcbCustomShape::Circle {
+                                center: start,
+                                radius: start.distance_to(snapped_mm).max(1.0),
+                                layer: PcbLayer::EdgeCuts,
+                            }),
+                            PcbTool::DrawArc => Some(PcbCustomShape::Arc {
+                                center: start,
+                                radius: start.distance_to(snapped_mm).max(1.0),
+                                layer: PcbLayer::EdgeCuts,
+                            }),
+                            PcbTool::DrawDimension => Some(PcbCustomShape::Dimension {
+                                start,
+                                end: snapped_mm,
+                                layer: PcbLayer::TopSilkscreen,
+                            }),
+                            PcbTool::DrawLine => Some(PcbCustomShape::Line {
+                                start,
+                                end: snapped_mm,
+                                layer: PcbLayer::EdgeCuts,
+                            }),
+                            _ => None,
+                        };
+                        if let Some(s) = shape {
+                            state.custom_shapes.push(s);
+                            state.shape_draw_start = None;
+                        }
+                    }
+                }
                 state.dragging_footprint_id = None;
                 state.drag_start_mouse_pos = None;
                 state.drag_start_fp_pos = None;
@@ -4340,35 +4463,7 @@ impl PcbView {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let canvas_rect = response.rect;
 
-        painter.rect_filled(canvas_rect, CornerRadius::ZERO, Theme::window_bg());
-
-        // Top prominent banner as required
-        let banner_rect = Rect::from_min_size(
-            canvas_rect.min + vec2(16.0, 12.0),
-            vec2(canvas_rect.width() - 32.0, 48.0),
-        );
-        painter.rect_filled(banner_rect, CornerRadius::same(4), Theme::panel_bg());
-        painter.rect_stroke(
-            banner_rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0_f32, Theme::border()),
-            egui::StrokeKind::Middle,
-        );
-
-        painter.text(
-            banner_rect.min + vec2(16.0, 14.0),
-            egui::Align2::LEFT_CENTER,
-            "Dimensional 3D Preview (Extruded Body Mockup)",
-            egui::FontId::proportional(15.0),
-            MatteBlackTheme::TEXT_PRIMARY,
-        );
-        painter.text(
-            banner_rect.min + vec2(16.0, 32.0),
-            egui::Align2::LEFT_CENTER,
-            "Real package courtyard & nominal component heights from library | Interactive Orbit View",
-            egui::FontId::proportional(11.0),
-            MatteBlackTheme::TEXT_SECONDARY,
-        );
+        painter.rect_filled(canvas_rect, CornerRadius::ZERO, Theme::canvas_bg());
 
         // Orbit rotation controls (supports full -89..+89 deg elevation for Bottom View!)
         if response.dragged_by(egui::PointerButton::Primary)
@@ -4386,20 +4481,25 @@ impl PcbView {
             }
         }
 
-        // Fusion 360-style 3D ViewCube + Quick Snap Buttons (Top-Right)
+        // Fusion 360-style Interactive X / Y / Z Axis Orientation Gizmo (Top-Right)
         let cube_box = Rect::from_min_size(
-            pos2(canvas_rect.max.x - 108.0, canvas_rect.min.y + 68.0),
-            vec2(92.0, 114.0),
+            pos2(canvas_rect.max.x - 108.0, canvas_rect.min.y + 14.0),
+            vec2(92.0, 92.0),
         );
-        painter.rect_filled(cube_box, CornerRadius::same(6), Theme::panel_bg());
+        painter.rect_filled(
+            cube_box,
+            CornerRadius::same(10),
+            Theme::glass_component_fill(),
+        );
         painter.rect_stroke(
             cube_box,
-            CornerRadius::same(6),
-            Stroke::new(1.0_f32, Theme::border_strong()),
+            CornerRadius::same(10),
+            Stroke::new(1.0_f32, Theme::glass_border()),
             egui::StrokeKind::Outside,
         );
-        let cube_center = pos2(cube_box.center().x, cube_box.min.y + 42.0);
-        let cube_r = 21.0_f32;
+        Theme::draw_glass_rim(&painter, cube_box);
+        let cube_center = cube_box.center();
+        let cube_r = 24.0_f32;
         let az_r = state.orbit_azimuth.to_radians();
         let el_r = state.orbit_elevation.to_radians();
         let proj_cube = |cx: f32, cy: f32, cz: f32| -> Pos2 {
@@ -4409,27 +4509,44 @@ impl PcbView {
             let sy = cube_center.y + (-ry * el_r.sin() - cz * el_r.cos()) * cube_r;
             pos2(sx, sy)
         };
+        let origin_p = proj_cube(0.0, 0.0, 0.0);
+        let x_tip = proj_cube(1.25, 0.0, 0.0);
+        let y_tip = proj_cube(0.0, 1.25, 0.0);
+        let z_tip = proj_cube(0.0, 0.0, 1.25);
+        painter.line_segment([origin_p, x_tip], Stroke::new(2.0_f32, Theme::icon_red()));
+        painter.line_segment([origin_p, y_tip], Stroke::new(2.0_f32, Theme::icon_green()));
+        painter.line_segment([origin_p, z_tip], Stroke::new(2.0_f32, Theme::icon_cyan()));
+        painter.text(
+            x_tip,
+            egui::Align2::CENTER_CENTER,
+            "X",
+            egui::FontId::proportional(9.5),
+            Theme::icon_red(),
+        );
+        painter.text(
+            y_tip,
+            egui::Align2::CENTER_CENTER,
+            "Y",
+            egui::FontId::proportional(9.5),
+            Theme::icon_green(),
+        );
+        painter.text(
+            z_tip,
+            egui::Align2::CENTER_CENTER,
+            "Z",
+            egui::FontId::proportional(9.5),
+            Theme::icon_cyan(),
+        );
         let c_pts = [
-            proj_cube(-1.0, -1.0, -0.5),
-            proj_cube(1.0, -1.0, -0.5),
-            proj_cube(1.0, 1.0, -0.5),
-            proj_cube(-1.0, 1.0, -0.5),
-            proj_cube(-1.0, -1.0, 0.5),
-            proj_cube(1.0, -1.0, 0.5),
-            proj_cube(1.0, 1.0, 0.5),
-            proj_cube(-1.0, 1.0, 0.5),
+            proj_cube(-0.65, -0.65, -0.35),
+            proj_cube(0.65, -0.65, -0.35),
+            proj_cube(0.65, 0.65, -0.35),
+            proj_cube(-0.65, 0.65, -0.35),
+            proj_cube(-0.65, -0.65, 0.35),
+            proj_cube(0.65, -0.65, 0.35),
+            proj_cube(0.65, 0.65, 0.35),
+            proj_cube(-0.65, 0.65, 0.35),
         ];
-        // Draw active primary face (TOP or BOT)
-        let active_face = if state.orbit_elevation >= 0.0 {
-            vec![c_pts[4], c_pts[5], c_pts[6], c_pts[7]]
-        } else {
-            vec![c_pts[0], c_pts[1], c_pts[2], c_pts[3]]
-        };
-        painter.add(egui::Shape::convex_polygon(
-            active_face,
-            Theme::glass_component_fill(),
-            Stroke::new(1.2_f32, Theme::icon_amber()),
-        ));
         for (a, b) in [
             (0, 1),
             (1, 2),
@@ -4446,47 +4563,9 @@ impl PcbView {
         ] {
             painter.line_segment(
                 [c_pts[a], c_pts[b]],
-                Stroke::new(1.0_f32, Theme::icon_ivory()),
+                Stroke::new(0.8_f32, Theme::icon_ivory().gamma_multiply(0.55)),
             );
         }
-        let face_lbl = if state.orbit_elevation >= 15.0 {
-            "TOP"
-        } else if state.orbit_elevation <= -15.0 {
-            "BOT"
-        } else {
-            "SIDE"
-        };
-        painter.text(
-            cube_center,
-            egui::Align2::CENTER_CENTER,
-            face_lbl,
-            egui::FontId::proportional(9.5),
-            Theme::icon_amber(),
-        );
-        // Interactive TOP / BOT / ISO snap buttons inside ViewCube card
-        ui.allocate_new_ui(
-            egui::UiBuilder::new().max_rect(Rect::from_min_max(
-                pos2(cube_box.min.x + 4.0, cube_box.max.y - 26.0),
-                pos2(cube_box.max.x - 4.0, cube_box.max.y - 4.0),
-            )),
-            |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    if ui.small_button("TOP").clicked() {
-                        state.orbit_azimuth = 0.0;
-                        state.orbit_elevation = 85.0;
-                    }
-                    if ui.small_button("BOT").clicked() {
-                        state.orbit_azimuth = 180.0;
-                        state.orbit_elevation = -85.0;
-                    }
-                    if ui.small_button("ISO").clicked() {
-                        state.orbit_azimuth = 35.0;
-                        state.orbit_elevation = 45.0;
-                    }
-                });
-            },
-        );
 
         let center = canvas_rect.center() + vec2(0.0, 30.0);
         let scale = state.zoom_scale * 0.85;

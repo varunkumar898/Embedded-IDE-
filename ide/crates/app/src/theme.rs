@@ -442,6 +442,22 @@ pub struct ThemeConfig {
     pub glass_intensity: f32,
     #[serde(default)]
     pub density: UiDensity,
+    #[serde(default = "default_blur_value")]
+    pub blur_value: f32,
+    #[serde(default = "default_glass_opacity")]
+    pub glass_opacity: f32,
+    #[serde(default = "default_glass_depth")]
+    pub glass_depth: f32,
+}
+
+fn default_blur_value() -> f32 {
+    9.0
+}
+fn default_glass_opacity() -> f32 {
+    0.08
+}
+fn default_glass_depth() -> f32 {
+    2.0
 }
 
 impl Default for ThemeConfig {
@@ -452,6 +468,9 @@ impl Default for ThemeConfig {
             reduce_transparency: reduce,
             glass_intensity: DEFAULT_GLASS_INTENSITY,
             density: UiDensity::Compact,
+            blur_value: 9.0,
+            glass_opacity: 0.08,
+            glass_depth: 2.0,
         }
     }
 }
@@ -835,10 +854,70 @@ impl Theme {
         Color32::from_rgb(0xEC, 0xEA, 0xE3)
     }
     pub fn glass_component_fill() -> Color32 {
-        Color32::from_rgba_premultiplied(0x16, 0x18, 0x1D, 218)
+        let cfg = Self::config();
+        let alpha = (205.0 + cfg.glass_opacity * 120.0).clamp(180.0, 248.0) as u8;
+        let lift = (18.0 + cfg.glass_opacity * 60.0).clamp(18.0, 48.0) as u8;
+        Color32::from_rgba_premultiplied(lift, lift + 2, lift + 6, alpha)
     }
     pub fn glass_highlight() -> Color32 {
-        Color32::from_rgba_premultiplied(0xEC, 0xEA, 0xE3, 38)
+        let cfg = Self::config();
+        let alpha = (24.0 + cfg.glass_depth * 22.0).clamp(16.0, 140.0) as u8;
+        Color32::from_rgba_premultiplied(0xEC, 0xEA, 0xE3, alpha)
+    }
+    pub fn marquee_fill() -> Color32 {
+        Color32::from_rgba_premultiplied(0x0A, 0x0B, 0x0E, 72)
+    }
+    /// `.glass-card` 1px outer border (`rgba(255, 255, 255, 0.30)`)
+    pub fn glass_border() -> Color32 {
+        let cfg = Self::config();
+        let alpha = (48.0 + cfg.glass_depth * 18.0).clamp(36.0, 140.0) as u8;
+        Color32::from_rgba_premultiplied(0xFF, 0xFF, 0xFF, alpha)
+    }
+    /// Draws `.glass-card::before` (top specular line) and `::after` (left specular line)
+    pub fn draw_glass_rim(painter: &egui::Painter, rect: egui::Rect) {
+        let cfg = Self::config();
+        let top_a = (80.0 + cfg.glass_depth * 28.0).clamp(40.0, 210.0) as u8;
+        let left_a = (55.0 + cfg.glass_depth * 22.0).clamp(30.0, 165.0) as u8;
+        let top_col = Color32::from_rgba_premultiplied(0xFF, 0xFF, 0xFF, top_a);
+        let left_col = Color32::from_rgba_premultiplied(0xFF, 0xFF, 0xFF, left_a);
+        painter.line_segment(
+            [
+                egui::pos2(rect.min.x + 2.0, rect.min.y + 1.0),
+                egui::pos2(rect.max.x - 2.0, rect.min.y + 1.0),
+            ],
+            Stroke::new(1.0_f32, top_col),
+        );
+        painter.line_segment(
+            [
+                egui::pos2(rect.min.x + 1.0, rect.min.y + 2.0),
+                egui::pos2(rect.min.x + 1.0, rect.max.y - 2.0),
+            ],
+            Stroke::new(1.0_f32, left_col),
+        );
+    }
+
+    /// Triggers a short damped tactile shake animation on deletion across IDE/Simulation/PCB.
+    pub fn trigger_delete_shake(ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("delete_shake_start"), now));
+        ctx.request_repaint();
+    }
+
+    /// Returns the current damped micro-shake offset if a deletion animation is active.
+    pub fn delete_shake_offset(ctx: &egui::Context) -> egui::Vec2 {
+        let now = ctx.input(|i| i.time);
+        let start: Option<f64> = ctx.data(|d| d.get_temp(egui::Id::new("delete_shake_start")));
+        if let Some(t0) = start {
+            let dt = (now - t0) as f32;
+            if (0.0..0.18).contains(&dt) {
+                ctx.request_repaint();
+                let decay = 1.0 - (dt / 0.18);
+                let dx = (dt * 115.0).sin() * 3.5 * decay;
+                let dy = (dt * 85.0).cos() * 1.5 * decay;
+                return egui::vec2(dx, dy);
+            }
+        }
+        egui::Vec2::ZERO
     }
     pub fn info() -> Color32 {
         MatteBlackTheme::INFO
@@ -1266,6 +1345,7 @@ mod tests {
             reduce_transparency: false,
             glass_intensity: 1.0,
             density: UiDensity::Compact,
+            ..Default::default()
         });
 
         let panel_glass = Theme::panel_bg();
@@ -1380,6 +1460,7 @@ mod tests {
             reduce_transparency: true,
             glass_intensity: 1.0,
             density: UiDensity::Compact,
+            ..Default::default()
         });
 
         // Surfaces must be 100% opaque
@@ -1412,6 +1493,7 @@ mod tests {
             reduce_transparency: false,
             glass_intensity: 1.0,
             density: UiDensity::Compact,
+            ..Default::default()
         });
         assert!(!Theme::is_glass_active());
         assert_eq!(Theme::highlight(), Color32::TRANSPARENT);
@@ -1424,6 +1506,7 @@ mod tests {
             reduce_transparency: false,
             glass_intensity: 1.0,
             density: UiDensity::Compact,
+            ..Default::default()
         });
         assert!(Theme::is_glass_active());
         assert_ne!(Theme::highlight(), Color32::TRANSPARENT);
@@ -1457,6 +1540,7 @@ mod tests {
             reduce_transparency: false,
             glass_intensity: 0.95,
             density: UiDensity::Compact,
+            ..Default::default()
         };
 
         let json = serde_json::to_string_pretty(&cfg).expect("serialize");
@@ -1482,6 +1566,7 @@ mod tests {
             reduce_transparency: true,
             glass_intensity: 0.8,
             density: UiDensity::Comfortable,
+            ..Default::default()
         };
         let json_comfortable =
             serde_json::to_string_pretty(&cfg_comfortable).expect("serialize comfortable");
@@ -1498,6 +1583,7 @@ mod tests {
             reduce_transparency: false,
             glass_intensity: 1.0,
             density: UiDensity::Compact,
+            ..Default::default()
         };
         let json_compact = serde_json::to_string_pretty(&cfg_compact).expect("serialize compact");
         std::fs::write(&test_path, &json_compact).expect("write compact");
