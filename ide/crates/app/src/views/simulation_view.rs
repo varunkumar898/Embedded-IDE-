@@ -256,6 +256,18 @@ pub struct SimulationViewState {
     pub show_wire_color_bar: bool,
     pub show_power_picker: bool,
     pub selected_power_rail: String,
+    pub power_picker_query: String,
+    pub show_assign_footprints: bool,
+    pub assign_fp_selected_comp_idx: usize,
+    pub assign_fp_selected_lib: String,
+    pub assign_fp_filter_smd: bool,
+    pub assign_fp_filter_tht: bool,
+    pub assign_fp_filter_pins: bool,
+    pub assign_fp_filter_lib: bool,
+    pub assign_fp_search: String,
+    pub assign_fp_then_to_pcb: bool,
+    pub assign_fp_warning_banner: bool,
+    pub imported_footprint_libs: Vec<(String, Vec<(String, usize)>)>,
 }
 
 impl Default for SimulationViewState {
@@ -345,6 +357,18 @@ impl Default for SimulationViewState {
             show_wire_color_bar: false,
             show_power_picker: false,
             selected_power_rail: "+3.3V".into(),
+            power_picker_query: String::new(),
+            show_assign_footprints: false,
+            assign_fp_selected_comp_idx: 0,
+            assign_fp_selected_lib: String::new(),
+            assign_fp_filter_smd: false,
+            assign_fp_filter_tht: false,
+            assign_fp_filter_pins: false,
+            assign_fp_filter_lib: false,
+            assign_fp_search: String::new(),
+            assign_fp_then_to_pcb: false,
+            assign_fp_warning_banner: false,
+            imported_footprint_libs: Vec::new(),
             show_plugin_creator: false,
             plugin_draft_id: "custom_sensor".into(),
             plugin_draft_name: "Custom Sensor".into(),
@@ -1381,6 +1405,9 @@ impl SimulationView {
         if state.show_power_picker {
             Self::render_power_picker_modal(ui, state);
         }
+        if state.show_assign_footprints {
+            Self::render_assign_footprints_modal(ui, state);
+        }
         if state.show_sheet_setup {
             let mut open = state.show_sheet_setup;
             egui::Window::new("Schematic Sheet Setup (A4)")
@@ -1680,6 +1707,9 @@ impl SimulationView {
         }
         if state.show_power_picker {
             Self::render_power_picker_modal(ui, state);
+        }
+        if state.show_assign_footprints {
+            Self::render_assign_footprints_modal(ui, state);
         }
         if state.show_sheet_setup {
             let mut open = state.show_sheet_setup;
@@ -5652,36 +5682,100 @@ impl SimulationView {
         let mut open = state.show_power_picker;
         let mut chosen_rail: Option<String> = None;
         let rails = [
+            ("+48V", "48V DC Power / PoE Rail"),
+            ("+36V", "36V DC Power / Motor Rail"),
+            ("+24V", "24V Industrial DC Rail"),
+            ("+15V", "15V Analog / Op-Amp Rail"),
+            ("+12VA", "12V Analog Supply Rail"),
+            ("+12V", "12V Power Supply Rail"),
+            ("+10VA", "10V Analog Reference / Supply"),
+            ("+10V", "10V DC Supply Rail"),
+            ("+9VA", "9V Analog Supply Rail"),
+            ("+9V", "9V Battery / DC Rail"),
+            ("+6V", "6V DC Supply Rail"),
+            ("+5VA", "5V Analog Supply Rail"),
+            ("+5V", "5V USB / Logic Rail"),
+            ("+3.3VA", "3.3V Analog Supply Rail"),
             ("+3.3V", "3.3V Digital Power Rail"),
-            ("+5V", "5.0V Power Supply Rail"),
-            ("+12V", "12.0V Power Supply Rail"),
+            ("+2.5V", "2.5V Core / IO Rail"),
+            ("+1.8V", "1.8V Low-Voltage Core Rail"),
+            ("+1.2V", "1.2V Core Rail"),
+            ("-12V", "-12V Negative Analog Rail"),
+            ("-5V", "-5V Negative Supply Rail"),
+            ("VIN", "External Input Voltage"),
+            ("VBUS", "USB 5V Bus Power"),
+            ("VBAT", "Battery Backup / Coin Cell"),
+            ("V_BATTERY", "Main Battery Supply Rail"),
+            ("VCC", "Positive Supply Voltage"),
+            ("VDD", "Digital Drain Supply"),
+            ("VDDA", "Analog Supply Voltage"),
+            ("VREF", "Precision Voltage Reference"),
+            ("VPP", "Programming / High Voltage"),
+            ("VSS", "Negative / Ground Supply"),
+            ("VEE", "Negative Emitter Supply"),
             ("GND", "0V System Ground Reference"),
             ("AGND", "Analog Ground Reference"),
             ("DGND", "Digital Ground Reference"),
+            ("PGND", "Power Ground Reference"),
+            ("GNDPWR", "High-Current Power Ground"),
+            ("EARTH", "Protective Earth / Chassis"),
         ];
 
-        egui::Window::new("Choose Power Symbol")
+        let q = state.power_picker_query.trim().to_lowercase();
+        let filtered: Vec<(&str, &str)> = rails
+            .iter()
+            .copied()
+            .filter(|(r, d)| {
+                q.is_empty() || r.to_lowercase().contains(&q) || d.to_lowercase().contains(&q)
+            })
+            .collect();
+
+        egui::Window::new(format!("Choose Power Symbol ({} rails)", rails.len()))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
-            .fixed_size(vec2(420.0, 260.0))
+            .fixed_size(vec2(480.0, 340.0))
             .show(ui.ctx(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Filter:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.power_picker_query)
+                            .hint_text("Search e.g. 48V, 12VA, VIN, VBUS, VBAT, VSS, GND...")
+                            .desired_width(340.0),
+                    );
+                });
+                ui.separator();
                 ui.columns(2, |cols| {
                     cols[0].vertical(|ui| {
-                        for (rail, desc) in rails {
-                            let is_sel = state.selected_power_rail == rail;
-                            let resp = ui.selectable_label(is_sel, format!("{} — {}", rail, desc));
-                            if resp.clicked() {
-                                state.selected_power_rail = rail.to_string();
-                            }
-                            if resp.double_clicked() {
-                                chosen_rail = Some(rail.to_string());
-                            }
-                        }
+                        egui::Frame::group(ui.style())
+                            .inner_margin(4.0)
+                            .show(ui, |ui| {
+                                ui.set_height(240.0);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("power_rail_list")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.vertical(|ui| {
+                                            for (rail, desc) in &filtered {
+                                                let is_sel = state.selected_power_rail == *rail;
+                                                let resp = ui.selectable_label(
+                                                    is_sel,
+                                                    format!("{} — {}", rail, desc),
+                                                );
+                                                if resp.clicked() {
+                                                    state.selected_power_rail = (*rail).to_string();
+                                                }
+                                                if resp.double_clicked() {
+                                                    chosen_rail = Some((*rail).to_string());
+                                                }
+                                            }
+                                        });
+                                    });
+                            });
                     });
                     cols[1].vertical(|ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(180.0, 140.0), Sense::hover());
+                        let (r, _) = ui.allocate_exact_size(vec2(210.0, 195.0), Sense::hover());
                         let p = ui.painter_at(r);
                         p.rect_filled(r, CornerRadius::same(3), Theme::window_bg());
                         p.rect_stroke(
@@ -5694,7 +5788,7 @@ impl SimulationView {
                             r.center(),
                             Align2::CENTER_CENTER,
                             &state.selected_power_rail,
-                            egui::FontId::proportional(18.0),
+                            egui::FontId::proportional(20.0),
                             MatteBlackTheme::OK_TEXT,
                         );
                         ui.add_space(8.0);
@@ -5720,6 +5814,811 @@ impl SimulationView {
                 "Move mouse & click on canvas to place {} (Esc to cancel)",
                 rail
             ));
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn default_footprint_libraries() -> Vec<(&'static str, Vec<(&'static str, usize, bool)>)> {
+        // (Library Name, Vec<(Footprint Name, Pin Count, Is SMD / Solder-Mask)>)
+        vec![
+            (
+                "Resistor_SMD",
+                vec![
+                    ("R_0201_0603Metric", 2, true),
+                    ("R_0402_1005Metric", 2, true),
+                    ("R_0603_1608Metric", 2, true),
+                    ("R_0805_2012Metric", 2, true),
+                    ("R_1206_3216Metric", 2, true),
+                    ("R_2512_6332Metric", 2, true),
+                ],
+            ),
+            (
+                "Resistor_THT",
+                vec![
+                    ("R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal", 2, false),
+                    (
+                        "R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+                        2,
+                        false,
+                    ),
+                    (
+                        "R_Axial_DIN0411_L9.9mm_D3.6mm_P15.24mm_Horizontal",
+                        2,
+                        false,
+                    ),
+                ],
+            ),
+            (
+                "Capacitor_SMD",
+                vec![
+                    ("C_0402_1005Metric", 2, true),
+                    ("C_0603_1608Metric", 2, true),
+                    ("C_0805_2012Metric", 2, true),
+                    ("C_1206_3216Metric", 2, true),
+                    ("CP_Elec_6.3x5.4", 2, true),
+                ],
+            ),
+            (
+                "Capacitor_THT",
+                vec![
+                    ("C_Disc_D5.0mm_W2.5mm_P5.00mm", 2, false),
+                    ("CP_Radial_D6.3mm_P2.50mm", 2, false),
+                    ("CP_Radial_D8.0mm_P3.50mm", 2, false),
+                    ("CP_Radial_D10.0mm_P5.00mm", 2, false),
+                ],
+            ),
+            (
+                "Inductor_SMD",
+                vec![
+                    ("L_0603_1608Metric", 2, true),
+                    ("L_0805_2012Metric", 2, true),
+                    ("L_1210_3225Metric", 2, true),
+                    ("L_Bourns_SRR1260", 2, true),
+                ],
+            ),
+            (
+                "Inductor_THT",
+                vec![
+                    ("L_Axial_L7.0mm_D3.3mm_P10.16mm_Horizontal", 2, false),
+                    ("L_Toroid_Vertical_L10.0mm_W5.0mm_P5.08mm", 2, false),
+                ],
+            ),
+            (
+                "Diode_SMD",
+                vec![
+                    ("D_SOD-123", 2, true),
+                    ("D_SOD-323", 2, true),
+                    ("D_SMA", 2, true),
+                    ("D_SMB", 2, true),
+                    ("D_SMC", 2, true),
+                ],
+            ),
+            (
+                "Diode_THT",
+                vec![
+                    ("D_DO-35_SOD27_P7.62mm_Horizontal", 2, false),
+                    ("D_DO-41_SOD81_P10.16mm_Horizontal", 2, false),
+                    ("D_DO-201AD_P15.24mm_Horizontal", 2, false),
+                ],
+            ),
+            (
+                "LED_SMD",
+                vec![
+                    ("LED_0402_1005Metric", 2, true),
+                    ("LED_0603_1608Metric", 2, true),
+                    ("LED_0805_2012Metric", 2, true),
+                    ("LED_1206_3216Metric", 2, true),
+                    ("LED_PLCC-2", 2, true),
+                ],
+            ),
+            (
+                "LED_THT",
+                vec![
+                    ("LED_D3.0mm", 2, false),
+                    ("LED_D5.0mm", 2, false),
+                    ("LED_D5.0mm-3", 3, false),
+                ],
+            ),
+            (
+                "Package_TO_SOT_SMD",
+                vec![
+                    ("SOT-23", 3, true),
+                    ("SOT-23-5", 5, true),
+                    ("SOT-23-6", 6, true),
+                    ("SOT-223-3_TabPin2", 4, true),
+                    ("TO-252-2", 3, true),
+                    ("TO-263-2", 3, true),
+                ],
+            ),
+            (
+                "Package_TO_SOT_THT",
+                vec![
+                    ("TO-92_Inline", 3, false),
+                    ("TO-220-3_Vertical", 3, false),
+                    ("TO-220-3_Horizontal", 3, false),
+                ],
+            ),
+            (
+                "Package_SO",
+                vec![
+                    ("SOIC-8_3.9x4.9mm_P1.27mm", 8, true),
+                    ("SOIC-14_3.9x8.7mm_P1.27mm", 14, true),
+                    ("SOIC-16_3.9x9.9mm_P1.27mm", 16, true),
+                    ("TSSOP-14_4.4x5mm_P0.65mm", 14, true),
+                    ("TSSOP-20_4.4x6.5mm_P0.65mm", 20, true),
+                ],
+            ),
+            (
+                "Package_QFP",
+                vec![
+                    ("LQFP-32_7x7mm_P0.8mm", 32, true),
+                    ("LQFP-48_7x7mm_P0.5mm", 48, true),
+                    ("LQFP-64_10x10mm_P0.5mm", 64, true),
+                    ("LQFP-100_14x14mm_P0.5mm", 100, true),
+                    ("TQFP-32_7x7mm_P0.8mm", 32, true),
+                ],
+            ),
+            (
+                "Package_DFN_QFN",
+                vec![
+                    ("QFN-16-1EP_3x3mm_P0.5mm", 16, true),
+                    ("QFN-24-1EP_4x4mm_P0.5mm", 24, true),
+                    ("QFN-32-1EP_5x5mm_P0.5mm", 32, true),
+                    ("QFN-48-1EP_7x7mm_P0.5mm", 48, true),
+                ],
+            ),
+            (
+                "Package_DIP",
+                vec![
+                    ("DIP-8_W7.62mm", 8, false),
+                    ("DIP-14_W7.62mm", 14, false),
+                    ("DIP-16_W7.62mm", 16, false),
+                    ("DIP-28_W7.62mm", 28, false),
+                    ("DIP-40_W15.24mm", 40, false),
+                ],
+            ),
+            (
+                "Button_Switch_SMD",
+                vec![
+                    ("SW_SPST_CK_RS282G05A3", 2, true),
+                    ("SW_Push_SPST_NO_Alps_SKRK", 2, true),
+                    ("SW_SPDT_PCM12", 3, true),
+                ],
+            ),
+            (
+                "Button_Switch_THT",
+                vec![
+                    ("SW_PUSH_6mm", 2, false),
+                    ("SW_PUSH_6mm_H5mm", 2, false),
+                    ("SW_Slide_1P2T_CK_OS102011MS2Q", 3, false),
+                ],
+            ),
+            (
+                "Connector_PinHeader_2.54mm",
+                vec![
+                    ("PinHeader_1x02_P2.54mm_Vertical", 2, false),
+                    ("PinHeader_1x04_P2.54mm_Vertical", 4, false),
+                    ("PinHeader_1x06_P2.54mm_Vertical", 6, false),
+                    ("PinHeader_2x05_P2.54mm_Vertical", 10, false),
+                ],
+            ),
+            (
+                "Connector_USB",
+                vec![
+                    ("USB_C_Receptacle_GCT_USB4105", 16, true),
+                    ("USB_Micro-B_Molex_105017-0001", 5, true),
+                ],
+            ),
+            (
+                "Crystal",
+                vec![
+                    ("Crystal_SMD_3225-4Pin_3.2x2.5mm", 4, true),
+                    ("Crystal_HC49-U_Vertical", 2, false),
+                ],
+            ),
+            (
+                "Battery",
+                vec![
+                    ("BatteryHolder_Keystone_105_1x2430", 2, false),
+                    ("BatteryHolder_Keystone_1060_1x2032", 2, false),
+                    ("BatteryHolder_Keystone_2460_1xAA", 2, false),
+                ],
+            ),
+        ]
+    }
+
+    fn import_pretty_libraries_from_path(
+        path: &std::path::Path,
+    ) -> Vec<(String, Vec<(String, usize)>)> {
+        let mut results = Vec::new();
+        let read_single_pretty = |dir: &std::path::Path| -> Option<(String, Vec<(String, usize)>)> {
+            let lib_name = dir
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Imported_Lib")
+                .to_string();
+            let mut fps = Vec::new();
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.extension().and_then(|e| e.to_str()) == Some("kicad_mod") {
+                        let fp_name = p
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("Footprint")
+                            .to_string();
+                        let pin_count = std::fs::read_to_string(&p)
+                            .map(|txt| txt.matches("(pad ").count().max(1))
+                            .unwrap_or(2);
+                        fps.push((fp_name, pin_count));
+                    }
+                }
+            }
+            fps.sort_by(|a, b| a.0.cmp(&b.0));
+            if fps.is_empty() {
+                None
+            } else {
+                Some((lib_name, fps))
+            }
+        };
+
+        if path.extension().and_then(|e| e.to_str()) == Some("pretty") {
+            if let Some(lib) = read_single_pretty(path) {
+                results.push(lib);
+            }
+        } else if let Ok(entries) = std::fs::read_dir(path) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() && p.extension().and_then(|e| e.to_str()) == Some("pretty") {
+                    if let Some(lib) = read_single_pretty(&p) {
+                        results.push(lib);
+                    }
+                }
+            }
+            if results.is_empty() {
+                if let Some(lib) = read_single_pretty(path) {
+                    results.push(lib);
+                }
+            }
+        }
+        results.sort_by(|a, b| a.0.cmp(&b.0));
+        results
+    }
+
+    fn auto_assign_footprint_for_component(
+        comp: &core_simulation::schematic::SchematicComponent,
+    ) -> &'static str {
+        use core_simulation::components::ComponentKind;
+        match &comp.kind {
+            ComponentKind::Resistor => "Resistor_SMD:R_0603_1608Metric",
+            ComponentKind::Capacitor => "Capacitor_SMD:C_0603_1608Metric",
+            ComponentKind::Inductor => "Inductor_SMD:L_0805_2012Metric",
+            ComponentKind::Diode => {
+                if comp.ref_des.to_uppercase().starts_with("LED")
+                    || comp.props.value_str.to_uppercase().contains("LED")
+                {
+                    "LED_SMD:LED_0603_1608Metric"
+                } else {
+                    "Diode_SMD:D_SOD-123"
+                }
+            }
+            ComponentKind::Bjt | ComponentKind::Mosfet => "Package_TO_SOT_SMD:SOT-23",
+            ComponentKind::OpAmp | ComponentKind::VoltageRegulator => {
+                "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+            }
+            ComponentKind::Microcontroller => "Package_QFP:LQFP-64_10x10mm_P0.5mm",
+            ComponentKind::Custom(name) if name.to_uppercase().contains("SW") => {
+                "Button_Switch_THT:SW_PUSH_6mm"
+            }
+            ComponentKind::Custom(_) | ComponentKind::DcMotor => {
+                "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
+            }
+            ComponentKind::Ground
+            | ComponentKind::VoltageSource
+            | ComponentKind::CurrentSource
+            | ComponentKind::CurrentProbe => "",
+        }
+    }
+
+    fn pick_pretty_folder_dialog() -> Option<std::path::PathBuf> {
+        #[cfg(target_os = "windows")]
+        {
+            let ps = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Select KiCad .pretty Footprint Library Folder'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }";
+            if let Ok(out) = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-STA", "-Command", ps])
+                .output()
+            {
+                let path_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !path_str.is_empty() {
+                    return Some(std::path::PathBuf::from(path_str));
+                }
+            }
+        }
+        None
+    }
+
+    fn render_assign_footprints_modal(ui: &mut Ui, state: &mut SimulationViewState) {
+        use core_simulation::components::ComponentKind;
+
+        let mut open = state.show_assign_footprints;
+        let default_libs = Self::default_footprint_libraries();
+
+        // Build unified library list: (lib_name, Vec<(fp_name, pin_count, is_smd)>)
+        #[allow(clippy::type_complexity)]
+        let mut all_libs: Vec<(String, Vec<(String, usize, bool)>)> = default_libs
+            .into_iter()
+            .map(|(lib, fps)| {
+                (
+                    lib.to_string(),
+                    fps.into_iter()
+                        .map(|(n, p, smd)| (n.to_string(), p, smd))
+                        .collect(),
+                )
+            })
+            .collect();
+        for (lib, fps) in &state.imported_footprint_libs {
+            let entries = fps
+                .iter()
+                .map(|(n, p)| {
+                    let lower = format!("{}_{}", lib, n).to_lowercase();
+                    let is_smd = !lower.contains("tht")
+                        && !lower.contains("dip")
+                        && !lower.contains("axial")
+                        && !lower.contains("radial")
+                        && !lower.contains("through");
+                    (n.clone(), *p, is_smd)
+                })
+                .collect();
+            all_libs.push((lib.clone(), entries));
+        }
+
+        // Collect assignable component indices (exclude Ground / VoltageSource power rails)
+        let assignable_indices: Vec<usize> = state
+            .schematic
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                !matches!(c.kind, ComponentKind::Ground | ComponentKind::VoltageSource)
+            })
+            .map(|(i, _)| i)
+            .collect();
+
+        if !assignable_indices.is_empty()
+            && state.assign_fp_selected_comp_idx >= assignable_indices.len()
+        {
+            state.assign_fp_selected_comp_idx = 0;
+        }
+
+        let selected_comp_pins = assignable_indices
+            .get(state.assign_fp_selected_comp_idx)
+            .and_then(|&idx| state.schematic.components.get(idx))
+            .map(|c| c.pins().len().max(1))
+            .unwrap_or(2);
+
+        let missing_count = assignable_indices
+            .iter()
+            .filter(|&&idx| {
+                state.schematic.components[idx]
+                    .props
+                    .footprint_name
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .is_empty()
+            })
+            .count();
+
+        let search_q = state.assign_fp_search.trim().to_lowercase();
+        let mut filtered_footprints: Vec<(String, String)> = Vec::new();
+        for (lib_name, fps) in &all_libs {
+            if state.assign_fp_filter_lib
+                && !state.assign_fp_selected_lib.is_empty()
+                && lib_name != &state.assign_fp_selected_lib
+            {
+                continue;
+            }
+            for (fp_name, pins, is_smd) in fps {
+                if state.assign_fp_filter_smd && !*is_smd {
+                    continue;
+                }
+                if state.assign_fp_filter_tht && *is_smd {
+                    continue;
+                }
+                if state.assign_fp_filter_pins && *pins != selected_comp_pins {
+                    continue;
+                }
+                let full = format!("{}:{}", lib_name, fp_name);
+                if !search_q.is_empty() && !full.to_lowercase().contains(&search_q) {
+                    continue;
+                }
+                filtered_footprints.push((lib_name.clone(), fp_name.clone()));
+            }
+        }
+
+        let mut close_now = false;
+        let mut trigger_to_pcb = false;
+
+        egui::Window::new("Assign Footprints")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .default_size(vec2(980.0, 560.0))
+            .show(ui.ctx(), |ui| {
+                if state.assign_fp_warning_banner && missing_count > 0 {
+                    egui::Frame::NONE
+                        .fill(Theme::warn())
+                        .stroke(Stroke::new(1.0_f32, Theme::warn_text()))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(6.0_f32)
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "⚠ {} component(s) have no footprint assigned. Assign footprints to all components before entering PCB Layout.",
+                                    missing_count
+                                ))
+                                .color(Theme::warn_text())
+                                .strong(),
+                            );
+                        });
+                    ui.add_space(4.0_f32);
+                }
+
+                // Top KiCad-style toolbar + Footprint Filters
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("⚡ Auto-Assign")
+                        .on_hover_text("Automatically assign default footprints to all unassigned components")
+                        .clicked()
+                    {
+                        for &idx in &assignable_indices {
+                            let comp = &mut state.schematic.components[idx];
+                            if comp.props.footprint_name.as_deref().unwrap_or("").trim().is_empty() {
+                                let fp = Self::auto_assign_footprint_for_component(comp);
+                                if !fp.is_empty() {
+                                    comp.props.footprint_name = Some(fp.to_string());
+                                }
+                            }
+                        }
+                    }
+                    if ui
+                        .button("🗑 Delete All")
+                        .on_hover_text("Clear all assigned footprints")
+                        .clicked()
+                    {
+                        for &idx in &assignable_indices {
+                            state.schematic.components[idx].props.footprint_name = None;
+                        }
+                    }
+                    if ui
+                        .button("📁 + Import .pretty Library...")
+                        .on_hover_text("Browse for an external KiCad .pretty footprint folder or directory of .pretty libraries")
+                        .clicked()
+                    {
+                        if let Some(folder) = Self::pick_pretty_folder_dialog() {
+                            let imported = Self::import_pretty_libraries_from_path(&folder);
+                            if imported.is_empty() {
+                                state.status_message = Some(format!(
+                                    "No .kicad_mod footprints found in {}",
+                                    folder.display()
+                                ));
+                            } else {
+                                let count: usize = imported.iter().map(|(_, v)| v.len()).sum();
+                                let libs_count = imported.len();
+                                for (lib_name, fps) in imported {
+                                    if let Some(existing) = state
+                                        .imported_footprint_libs
+                                        .iter_mut()
+                                        .find(|(n, _)| *n == lib_name)
+                                    {
+                                        existing.1 = fps;
+                                    } else {
+                                        state.imported_footprint_libs.push((lib_name, fps));
+                                    }
+                                }
+                                state.status_message = Some(format!(
+                                    "Imported {} KiCad footprint library(s) ({} footprints)",
+                                    libs_count, count
+                                ));
+                            }
+                        }
+                    }
+                    ui.separator();
+                    ui.label(RichText::new("Footprint Filters:").strong());
+                    if ui
+                        .selectable_label(state.assign_fp_filter_smd, "Solder Mask (SMD)")
+                        .on_hover_text("Filter to SMD / Solder-Mask footprints")
+                        .clicked()
+                    {
+                        state.assign_fp_filter_smd = !state.assign_fp_filter_smd;
+                        if state.assign_fp_filter_smd {
+                            state.assign_fp_filter_tht = false;
+                        }
+                    }
+                    if ui
+                        .selectable_label(state.assign_fp_filter_tht, "Through-Hole (THT)")
+                        .on_hover_text("Filter to Through-Hole footprints")
+                        .clicked()
+                    {
+                        state.assign_fp_filter_tht = !state.assign_fp_filter_tht;
+                        if state.assign_fp_filter_tht {
+                            state.assign_fp_filter_smd = false;
+                        }
+                    }
+                    if ui
+                        .selectable_label(state.assign_fp_filter_pins, format!("# Pins ({})", selected_comp_pins))
+                        .on_hover_text("Filter footprints matching selected component pin count")
+                        .clicked()
+                    {
+                        state.assign_fp_filter_pins = !state.assign_fp_filter_pins;
+                    }
+                    if ui
+                        .selectable_label(state.assign_fp_filter_lib, "L By Library")
+                        .on_hover_text("Filter footprints by selected library on the left")
+                        .clicked()
+                    {
+                        state.assign_fp_filter_lib = !state.assign_fp_filter_lib;
+                    }
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut state.assign_fp_search)
+                            .hint_text("Filter footprints...")
+                            .desired_width(150.0),
+                    );
+                    if resp.has_focus() {
+                        state.text_edit_focused = true;
+                    }
+                });
+
+                ui.separator();
+
+                let body_h = 390.0_f32;
+                ui.columns(3, |cols| {
+                    // Column 1: Footprint Libraries
+                    cols[0].vertical(|ui| {
+                        ui.label(RichText::new("Footprint Libraries").strong());
+                        egui::Frame::group(ui.style())
+                            .fill(Theme::panel_bg())
+                            .inner_margin(4.0)
+                            .show(ui, |ui| {
+                                ui.set_height(body_h);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("assign_fp_libs_scroll")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        let all_sel = state.assign_fp_selected_lib.is_empty();
+                                        if ui
+                                            .selectable_label(all_sel, format!("All Libraries ({})", all_libs.len()))
+                                            .clicked()
+                                        {
+                                            state.assign_fp_selected_lib.clear();
+                                            state.assign_fp_filter_lib = false;
+                                        }
+                                        for (lib_name, fps) in &all_libs {
+                                            let is_sel = state.assign_fp_selected_lib == *lib_name;
+                                            if ui
+                                                .selectable_label(
+                                                    is_sel,
+                                                    format!("{} ({})", lib_name, fps.len()),
+                                                )
+                                                .clicked()
+                                            {
+                                                state.assign_fp_selected_lib = lib_name.clone();
+                                                state.assign_fp_filter_lib = true;
+                                            }
+                                        }
+                                    });
+                            });
+                    });
+
+                    // Column 2: Symbol : Footprint Assignments (Center)
+                    cols[1].vertical(|ui| {
+                        ui.label(RichText::new("Symbol : Footprint Assignments").strong());
+                        egui::Frame::group(ui.style())
+                            .fill(Theme::panel_bg())
+                            .inner_margin(4.0)
+                            .show(ui, |ui| {
+                                ui.set_height(body_h);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("assign_fp_symbols_scroll")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        if assignable_indices.is_empty() {
+                                            ui.label(
+                                                RichText::new("No components placed on schematic yet.")
+                                                    .color(Theme::text_secondary()),
+                                            );
+                                        }
+                                        for (row_idx, &comp_idx) in assignable_indices.iter().enumerate() {
+                                            let comp = &state.schematic.components[comp_idx];
+                                            let fp_text = comp
+                                                .props
+                                                .footprint_name
+                                                .as_deref()
+                                                .unwrap_or("")
+                                                .trim();
+                                            let is_unassigned = fp_text.is_empty();
+                                            let is_sel = state.assign_fp_selected_comp_idx == row_idx;
+                                            let val_label = if comp.props.value_str.trim().is_empty() {
+                                                comp.kind.display_name()
+                                            } else {
+                                                comp.props.value_str.as_str()
+                                            };
+                                            let label_str = format!(
+                                                "{:>2}  {} - {} : {}",
+                                                row_idx + 1,
+                                                comp.ref_des,
+                                                val_label,
+                                                if is_unassigned { "(unassigned)" } else { fp_text }
+                                            );
+                                            let text_color = if is_sel {
+                                                Theme::selection_fg()
+                                            } else if is_unassigned {
+                                                Theme::warn_text()
+                                            } else {
+                                                Theme::text_primary()
+                                            };
+                                            let row_bg = if is_sel {
+                                                Theme::selection_bg()
+                                            } else if is_unassigned {
+                                                Theme::warn()
+                                            } else {
+                                                egui::Color32::TRANSPARENT
+                                            };
+                                            let resp = egui::Frame::NONE
+                                                .fill(row_bg)
+                                                .inner_margin(egui::Margin::symmetric(4, 2))
+                                                .show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(label_str)
+                                                                .monospace()
+                                                                .size(11.5)
+                                                                .color(text_color),
+                                                        )
+                                                        .selectable(false),
+                                                    )
+                                                })
+                                                .response
+                                                .interact(egui::Sense::click());
+                                            if resp.clicked() {
+                                                state.assign_fp_selected_comp_idx = row_idx;
+                                            }
+                                        }
+                                    });
+                            });
+                    });
+
+                    // Column 3: Filtered Footprints (Right)
+                    cols[2].vertical(|ui| {
+                        ui.label(RichText::new("Filtered Footprints").strong());
+                        egui::Frame::group(ui.style())
+                            .fill(Theme::panel_bg())
+                            .inner_margin(4.0)
+                            .show(ui, |ui| {
+                                ui.set_height(body_h);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("assign_fp_filtered_scroll")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        for (i, (lib_name, fp_name)) in filtered_footprints.iter().enumerate() {
+                                            let full = format!("{}:{}", lib_name, fp_name);
+                                            let current_fp = assignable_indices
+                                                .get(state.assign_fp_selected_comp_idx)
+                                                .and_then(|&idx| state.schematic.components.get(idx))
+                                                .and_then(|c| c.props.footprint_name.as_deref())
+                                                .unwrap_or("");
+                                            let is_assigned_here = current_fp == full;
+                                            let resp = ui.selectable_label(
+                                                is_assigned_here,
+                                                RichText::new(format!("{:>3}  {}", i + 1, full))
+                                                    .monospace()
+                                                    .size(11.5),
+                                            );
+                                            if resp.clicked() || resp.double_clicked() {
+                                                if let Some(&comp_idx) =
+                                                    assignable_indices.get(state.assign_fp_selected_comp_idx)
+                                                {
+                                                    state.schematic.components[comp_idx]
+                                                        .props
+                                                        .footprint_name = Some(full);
+                                                    // Advance to next unassigned component automatically
+                                                    if let Some(next_pos) = assignable_indices
+                                                        .iter()
+                                                        .enumerate()
+                                                        .skip(state.assign_fp_selected_comp_idx + 1)
+                                                        .chain(
+                                                            assignable_indices
+                                                                .iter()
+                                                                .enumerate()
+                                                                .take(state.assign_fp_selected_comp_idx),
+                                                        )
+                                                        .find(|(_, &ci)| {
+                                                            state.schematic.components[ci]
+                                                                .props
+                                                                .footprint_name
+                                                                .as_deref()
+                                                                .unwrap_or("")
+                                                                .trim()
+                                                                .is_empty()
+                                                        })
+                                                        .map(|(p, _)| p)
+                                                    {
+                                                        state.assign_fp_selected_comp_idx = next_pos;
+                                                    } else if state.assign_fp_selected_comp_idx + 1
+                                                        < assignable_indices.len()
+                                                    {
+                                                        state.assign_fp_selected_comp_idx += 1;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    });
+                            });
+                    });
+                });
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let status_text = if missing_count == 0 {
+                        format!(
+                            "{} matching footprints | All {} component(s) assigned",
+                            filtered_footprints.len(),
+                            assignable_indices.len()
+                        )
+                    } else {
+                        format!(
+                            "{} matching footprints | {} component(s) missing footprint",
+                            filtered_footprints.len(),
+                            missing_count
+                        )
+                    };
+                    ui.label(
+                        RichText::new(status_text).color(if missing_count == 0 {
+                            Theme::ok_text()
+                        } else {
+                            Theme::warn_text()
+                        }),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Cancel").clicked() {
+                            state.assign_fp_then_to_pcb = false;
+                            state.assign_fp_warning_banner = false;
+                            close_now = true;
+                        }
+                        if ui.button("OK").clicked() {
+                            state.assign_fp_then_to_pcb = false;
+                            state.assign_fp_warning_banner = false;
+                            close_now = true;
+                        }
+                        let continue_label = if state.assign_fp_then_to_pcb {
+                            "Apply, Save & Go to PCB"
+                        } else {
+                            "Apply & Save Schematic"
+                        };
+                        if ui.button(continue_label).clicked() {
+                            if missing_count == 0 {
+                                state.assign_fp_warning_banner = false;
+                                if state.assign_fp_then_to_pcb {
+                                    trigger_to_pcb = true;
+                                }
+                                state.assign_fp_then_to_pcb = false;
+                                close_now = true;
+                            } else {
+                                state.assign_fp_warning_banner = true;
+                            }
+                        }
+                    });
+                });
+            });
+
+        if !open || close_now {
+            state.show_assign_footprints = false;
+            state.assign_fp_warning_banner = false;
+        }
+        if trigger_to_pcb {
+            state.switch_to_pcb_requested = true;
         }
     }
 

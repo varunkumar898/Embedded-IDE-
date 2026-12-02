@@ -60,24 +60,23 @@ impl MatteBlackTheme {
     // ------------------------------------------------------------------------
     // 3. Text Hierarchy (WCAG AA Compliant >= 4.5:1)
     // ------------------------------------------------------------------------
-    /// Primary text: #E6E6EA (WCAG contrast 14.0:1 on BG_0, 13.7:1 on BG_1, 12.8:1 on BG_2)
-    pub const TEXT_0: Color32 = Color32::from_rgb(0xE6, 0xE6, 0xEA);
+    /// Primary text: #ECEAE3 (Ivory Gray, WCAG contrast > 14:1 on BG_0/BG_1)
+    pub const TEXT_0: Color32 = Color32::from_rgb(0xEC, 0xEA, 0xE3);
     pub const TEXT_PRIMARY: Color32 = Self::TEXT_0;
     pub const TEXT_1_COLOR: Color32 = Self::TEXT_0;
 
-    /// Secondary text (labels, metadata): #B0B0B8 (WCAG contrast 8.2:1 on BG_0, 7.9:1 on BG_1, 7.4:1 on BG_2)
-    pub const TEXT_1: Color32 = Color32::from_rgb(0xB0, 0xB0, 0xB8);
+    /// Secondary text (labels, metadata): #B8B5AC (Warm Ivory Gray)
+    pub const TEXT_1: Color32 = Color32::from_rgb(0xB8, 0xB5, 0xAC);
     pub const TEXT_SECONDARY: Color32 = Self::TEXT_1;
     pub const TEXT_2_COLOR: Color32 = Self::TEXT_1;
 
-    /// Disabled hints and placeholders: #8E8E96 (WCAG contrast 5.86:1 on BG_1, 5.52:1 on BG_2, 4.71:1 on BG_4)
-    /// Exceeds WCAG AA 4.5:1 threshold across ALL workbench dark surfaces!
-    pub const TEXT_2: Color32 = Color32::from_rgb(0x8E, 0x8E, 0x96);
+    /// Disabled hints and placeholders: #8E8B82 (Muted Ivory Gray, > 4.5:1 on BG_4)
+    pub const TEXT_2: Color32 = Color32::from_rgb(0x8E, 0x8B, 0x82);
     pub const TEXT_DISABLED: Color32 = Self::TEXT_2;
     pub const TEXT_3: Color32 = Self::TEXT_2;
 
-    /// Hyperlink and reference text: #D4D4DC (neutral silver-white, WCAG contrast > 12:1 on BG_1)
-    pub const TEXT_LINK: Color32 = Color32::from_rgb(0xD4, 0xD4, 0xDC);
+    /// Hyperlink and reference text: #DFDDD4 (Ivory Gray)
+    pub const TEXT_LINK: Color32 = Color32::from_rgb(0xDF, 0xDD, 0xD4);
 
     // ------------------------------------------------------------------------
     // 4. Accent & Selection Tokens (WCAG AA/AAA Compliant - Black/Neutral)
@@ -278,12 +277,14 @@ impl MatteBlackTheme {
         visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Self::BORDER_STRONG);
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Self::TEXT_0);
         visuals.widgets.hovered.corner_radius = CornerRadius::same(Self::CORNER_RADIUS);
+        visuals.widgets.hovered.expansion = 1.0_f32;
 
         // Active / Pressed widgets
         visuals.widgets.active.bg_fill = Self::ACCENT;
         visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, Self::ACCENT);
         visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, Self::ON_ACCENT);
         visuals.widgets.active.corner_radius = CornerRadius::same(Self::CORNER_RADIUS);
+        visuals.widgets.active.expansion = -1.0_f32;
 
         // Open widgets (e.g. combo box open)
         visuals.widgets.open.bg_fill = Self::BG_4;
@@ -296,6 +297,9 @@ impl MatteBlackTheme {
         visuals.selection.stroke = Stroke::new(Self::FOCUS_WIDTH, Self::ACCENT);
 
         ctx.set_visuals(visuals);
+        ctx.style_mut(|s| {
+            s.animation_time = 0.12_f32;
+        });
     }
 
     /// Builds the dock style for `egui_dock` matching Matte Black
@@ -492,32 +496,32 @@ impl ThemeConfig {
 pub struct GlassTheme;
 
 impl GlassTheme {
-    // Glass base color tints (cool deep obsidian blue-grey)
-    pub const WINDOW_TINT: Color32 = Color32::from_rgb(0x0C, 0x0E, 0x14); // #0C0E14
-    pub const PANEL_TINT: Color32 = Color32::from_rgb(0x12, 0x15, 0x1E); // #12151E
-    pub const RAISED_TINT: Color32 = Color32::from_rgb(0x18, 0x18, 0x1C); // #18181C neutral tint
-    pub const SUNKEN_TINT: Color32 = Color32::from_rgb(0x0E, 0x10, 0x16); // #0E1016
+    // Glass base color tints (Metallic Black — zero blue)
+    pub const WINDOW_TINT: Color32 = Color32::from_rgb(0x0A, 0x0B, 0x0D); // #0A0B0D Metallic Black
+    pub const PANEL_TINT: Color32 = Color32::from_rgb(0x11, 0x12, 0x14); // #111214 Metallic Charcoal
+    pub const RAISED_TINT: Color32 = Color32::from_rgb(0x1A, 0x1B, 0x1E); // #1A1B1E Brushed Metallic
+    pub const SUNKEN_TINT: Color32 = Color32::from_rgb(0x0D, 0x0E, 0x10); // #0D0E10
 
-    // Glass opacities (alpha 0-255)
-    pub const ALPHA_WINDOW_BASE: u8 = 240; // 94.1%
-    pub const ALPHA_PANEL_BASE: u8 = 240; // 94.1%
-    pub const ALPHA_RAISED_BASE: u8 = 235; // 92.2%
-    pub const ALPHA_SUNKEN_BASE: u8 = 245; // 96.1%
+    // Glass opacities (alpha 0-255) for crisp frosted glassmorphism + WCAG AA >= 4.5:1
+    pub const ALPHA_WINDOW_BASE: u8 = 240;
+    pub const ALPHA_PANEL_BASE: u8 = 238;
+    pub const ALPHA_RAISED_BASE: u8 = 235;
+    pub const ALPHA_SUNKEN_BASE: u8 = 244;
 
-    // Glass borders and effects
-    pub const BORDER_GLASS: Color32 = Color32::from_rgba_premultiplied(30, 30, 30, 30);
-    pub const BORDER_STRONG_GLASS: Color32 = Color32::from_rgb(0x7D, 0x7D, 0x8C);
-    pub const HIGHLIGHT_GLASS: Color32 = Color32::from_rgba_premultiplied(45, 45, 45, 45);
-    pub const SHADOW_GLASS: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 140);
+    // Glass borders and specular ivory-gray highlights
+    pub const BORDER_GLASS: Color32 = Color32::from_rgba_premultiplied(235, 232, 224, 34);
+    pub const BORDER_STRONG_GLASS: Color32 = Color32::from_rgb(0x7E, 0x7C, 0x76);
+    pub const HIGHLIGHT_GLASS: Color32 = Color32::from_rgba_premultiplied(235, 232, 224, 48);
+    pub const SHADOW_GLASS: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 150);
 
-    // Tab fills
-    pub const TAB_ACTIVE: Color32 = Color32::from_rgba_premultiplied(28, 34, 48, 230);
-    pub const TAB_INACTIVE: Color32 = Color32::from_rgba_premultiplied(11, 13, 19, 180);
-    pub const TAB_HOVER: Color32 = Color32::from_rgba_premultiplied(39, 46, 65, 240);
+    // Tab fills (Metallic Black + Ivory Gray)
+    pub const TAB_ACTIVE: Color32 = Color32::from_rgba_premultiplied(36, 37, 40, 235);
+    pub const TAB_INACTIVE: Color32 = Color32::from_rgba_premultiplied(14, 15, 17, 190);
+    pub const TAB_HOVER: Color32 = Color32::from_rgba_premultiplied(48, 49, 53, 240);
 
-    // Button fills
-    pub const BUTTON_SECONDARY: Color32 = Color32::from_rgba_premultiplied(30, 36, 51, 220);
-    pub const BUTTON_HOVER: Color32 = Color32::from_rgba_premultiplied(44, 53, 75, 235);
+    // Button fills (Metallic Black + Ivory Gray)
+    pub const BUTTON_SECONDARY: Color32 = Color32::from_rgba_premultiplied(32, 33, 36, 225);
+    pub const BUTTON_HOVER: Color32 = Color32::from_rgba_premultiplied(48, 49, 53, 240);
 }
 
 // ----------------------------------------------------------------------------
@@ -870,12 +874,14 @@ impl Theme {
         visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Self::border_strong());
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Self::text_primary());
         visuals.widgets.hovered.corner_radius = CornerRadius::same(Self::CORNER_RADIUS);
+        visuals.widgets.hovered.expansion = 1.0_f32;
 
         // Active / Pressed widgets
         visuals.widgets.active.bg_fill = Self::accent();
         visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, Self::accent());
         visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, Self::on_accent());
         visuals.widgets.active.corner_radius = CornerRadius::same(Self::CORNER_RADIUS);
+        visuals.widgets.active.expansion = -1.0_f32;
 
         // Open widgets (e.g. combo box open)
         visuals.widgets.open.bg_fill = Self::overlay_bg();
@@ -888,6 +894,9 @@ impl Theme {
         visuals.selection.stroke = Stroke::new(MatteBlackTheme::FOCUS_WIDTH, Self::accent());
 
         ctx.set_visuals(visuals);
+        ctx.style_mut(|s| {
+            s.animation_time = 0.12_f32;
+        });
     }
 
     pub fn dock_style(ctx: &egui::Context) -> egui_dock::Style {

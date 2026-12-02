@@ -8,6 +8,7 @@
 
 use crate::icons::{icon_button, icon_menu_item, icon_toggle, IconKind};
 use crate::theme::{MatteBlackTheme, Theme};
+use crate::views::simulation_view::SimulationViewState;
 use core_pcb::{
     export_kicad_pcb, export_kicad_sch, sync_schematic_to_board_checked, AlignMode, BomDocument,
     CuratedLibrary, DistributeMode, DrcViolation, GerberParser, KiCadCli, KiCadStatus, PadShape,
@@ -524,6 +525,32 @@ impl PcbViewState {
 pub struct PcbView;
 
 impl PcbView {
+    /// Count non-power/non-ground components missing a footprint across all schematic sheets.
+    fn count_missing_footprints(state: &PcbViewState, sim_state: &SimulationViewState) -> usize {
+        use core_simulation::components::ComponentKind;
+        let is_missing = |c: &core_simulation::schematic::SchematicComponent| -> bool {
+            !matches!(c.kind, ComponentKind::Ground | ComponentKind::VoltageSource)
+                && c.props
+                    .footprint_name
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .is_empty()
+        };
+        let mut missing = sim_state
+            .schematic
+            .components
+            .iter()
+            .filter(|c| is_missing(c))
+            .count();
+        for (idx, s) in state.multi_sheet.sheets.iter().enumerate() {
+            if idx != state.active_sheet_idx {
+                missing += s.doc.components.iter().filter(|c| is_missing(c)).count();
+            }
+        }
+        missing
+    }
+
     /// Infer nominal voltage (V) from common power/ground net names
     fn infer_net_voltage(net: &str) -> f64 {
         let up = net.to_uppercase();
@@ -569,12 +596,25 @@ impl PcbView {
                 "Schematic (A4)",
             )
             .on_hover_text("KiCad-style A4 Schematic Editor & Symbol Placement");
-            ui.selectable_value(
-                &mut state.sub_mode,
-                PcbSubMode::Pcb,
-                "PCB Layout",
-            )
-            .on_hover_text("2D/3D PCB Layout, Copper Routing & Gerber Export");
+            if ui
+                .selectable_label(state.sub_mode == PcbSubMode::Pcb, "PCB Layout")
+                .on_hover_text("2D/3D PCB Layout, Copper Routing & Gerber Export")
+                .clicked()
+                && state.sub_mode != PcbSubMode::Pcb
+            {
+                let missing = Self::count_missing_footprints(state, sim_state);
+                if missing > 0 {
+                    sim_state.show_assign_footprints = true;
+                    sim_state.assign_fp_then_to_pcb = true;
+                    sim_state.assign_fp_warning_banner = true;
+                    state.status_message = format!(
+                        "Warning: {} component(s) missing footprints. Assign footprints before entering PCB Layout.",
+                        missing
+                    );
+                } else {
+                    state.sub_mode = PcbSubMode::Pcb;
+                }
+            }
             ui.separator();
 
             if state.sub_mode == PcbSubMode::Schematic {
@@ -655,35 +695,60 @@ impl PcbView {
                 }
                 if icon_button(
                     ui,
+                    IconKind::Grid,
+                    Some("Assign Footprints"),
+                    "Assign PCB Footprints to Schematic Symbols (KiCad CvPcb style)",
+                )
+                .clicked()
+                {
+                    sim_state.show_assign_footprints = true;
+                    sim_state.assign_fp_then_to_pcb = false;
+                    sim_state.assign_fp_warning_banner = false;
+                }
+                let to_pcb_clicked = icon_button(
+                    ui,
                     IconKind::Sync,
                     Some("To PCB ->"),
                     "Sync All Schematic Sheets to Single PCB Layout & Switch to PCB View",
                 )
-                .clicked()
-                {
-                    if let Some(active) = state.multi_sheet.sheets.get_mut(state.active_sheet_idx) {
-                        active.doc = sim_state.schematic.clone();
-                    }
-                    let mut combined_doc = sim_state.schematic.clone();
-                    for (idx, s) in state.multi_sheet.sheets.iter().enumerate() {
-                        if idx != state.active_sheet_idx {
-                            combined_doc.components.extend(s.doc.components.clone());
-                            combined_doc.wires.extend(s.doc.wires.clone());
+                .clicked();
+                let auto_to_pcb = std::mem::take(&mut sim_state.switch_to_pcb_requested);
+                if to_pcb_clicked || auto_to_pcb {
+                    let missing = Self::count_missing_footprints(state, sim_state);
+                    if missing > 0 {
+                        sim_state.show_assign_footprints = true;
+                        sim_state.assign_fp_then_to_pcb = true;
+                        sim_state.assign_fp_warning_banner = true;
+                        state.status_message = format!(
+                            "Warning: {} component(s) missing footprints. Assign footprints before switching to PCB Layout.",
+                            missing
+                        );
+                    } else {
+                        if let Some(active) = state.multi_sheet.sheets.get_mut(state.active_sheet_idx)
+                        {
+                            active.doc = sim_state.schematic.clone();
                         }
+                        let mut combined_doc = sim_state.schematic.clone();
+                        for (idx, s) in state.multi_sheet.sheets.iter().enumerate() {
+                            if idx != state.active_sheet_idx {
+                                combined_doc.components.extend(s.doc.components.clone());
+                                combined_doc.wires.extend(s.doc.wires.clone());
+                            }
+                        }
+                        let report = sync_schematic_to_board_checked(
+                            &combined_doc,
+                            &mut state.board,
+                            mcu_config,
+                        );
+                        state.needs_auto_fit = true;
+                        state.sub_mode = PcbSubMode::Pcb;
+                        state.status_message = format!(
+                            "Synced {} schematic sheet(s) -> 1 PCB ({} footprints, {} nets)",
+                            state.multi_sheet.sheets.len(),
+                            state.board.footprints.len(),
+                            report.pcb_net_count
+                        );
                     }
-                    let report = sync_schematic_to_board_checked(
-                        &combined_doc,
-                        &mut state.board,
-                        mcu_config,
-                    );
-                    state.needs_auto_fit = true;
-                    state.sub_mode = PcbSubMode::Pcb;
-                    state.status_message = format!(
-                        "Synced {} schematic sheet(s) -> 1 PCB ({} footprints, {} nets)",
-                        state.multi_sheet.sheets.len(),
-                        state.board.footprints.len(),
-                        report.pcb_net_count
-                    );
                 }
                 return;
             }
@@ -2464,14 +2529,39 @@ impl PcbView {
                     state.status_message = format!("Created schematic '{}'", title);
                 }
                 let mut jump_to: Option<usize> = None;
+                let mut delete_sheet_idx: Option<usize> = None;
                 for (idx, sheet) in state.multi_sheet.sheets.iter().enumerate() {
                     let is_active = state.active_sheet_idx == idx;
                     let label = format!("{} — {}", sheet.sheet_id, sheet.title);
-                    if ui
-                        .selectable_label(is_active, RichText::new(label).size(11.0))
-                        .clicked()
-                    {
+                    let resp = ui.selectable_label(is_active, RichText::new(label).size(11.0));
+                    if resp.clicked() {
                         jump_to = Some(idx);
+                    }
+                    if state.multi_sheet.sheets.len() > 1 {
+                        resp.context_menu(|ui| {
+                            if ui.button("Delete Sheet").clicked() {
+                                delete_sheet_idx = Some(idx);
+                                ui.close_menu();
+                            }
+                        });
+                        if is_active && ui.input(|i| i.key_pressed(Key::Delete)) {
+                            delete_sheet_idx = Some(idx);
+                        }
+                    }
+                }
+                if let Some(didx) = delete_sheet_idx {
+                    if state.multi_sheet.sheets.len() > 1 && didx < state.multi_sheet.sheets.len() {
+                        let removed = state.multi_sheet.sheets.remove(didx);
+                        state.active_sheet_idx = state
+                            .active_sheet_idx
+                            .min(state.multi_sheet.sheets.len() - 1);
+                        if let (Some(doc_mut), Some(next_sheet)) = (
+                            schematic_mut.as_deref_mut(),
+                            state.multi_sheet.sheets.get(state.active_sheet_idx),
+                        ) {
+                            *doc_mut = next_sheet.doc.clone();
+                        }
+                        state.status_message = format!("Deleted schematic '{}'", removed.title);
                     }
                 }
                 if let Some(idx) = jump_to {
@@ -2516,12 +2606,51 @@ impl PcbView {
             .id_salt("pcb_design_group")
             .default_open(true)
             .show(ui, |ui| {
-                if let Some(pcb_doc) = &state.studio_project.source_documents.pcb_document {
-                    ui.label(
-                        RichText::new(pcb_doc)
+                if let Some(pcb_doc) = state.studio_project.source_documents.pcb_document.clone() {
+                    let pcb_resp = ui.selectable_label(
+                        state.sub_mode == PcbSubMode::Pcb,
+                        RichText::new(&pcb_doc)
                             .color(MatteBlackTheme::OK_TEXT)
                             .size(11.0),
                     );
+                    if pcb_resp.clicked() {
+                        use core_simulation::components::ComponentKind;
+                        let is_missing = |c: &core_simulation::schematic::SchematicComponent| -> bool {
+                            !matches!(c.kind, ComponentKind::Ground | ComponentKind::VoltageSource)
+                                && c.props.footprint_name.as_deref().unwrap_or("").trim().is_empty()
+                        };
+                        let mut missing = schematic_mut
+                            .as_deref()
+                            .map(|d| d.components.iter().filter(|c| is_missing(c)).count())
+                            .unwrap_or(0);
+                        for (idx, s) in state.multi_sheet.sheets.iter().enumerate() {
+                            if idx != state.active_sheet_idx {
+                                missing += s.doc.components.iter().filter(|c| is_missing(c)).count();
+                            }
+                        }
+                        if missing > 0 {
+                            state.status_message = format!(
+                                "Warning: {} component(s) missing footprints. Click 'Assign Footprints' before entering PCB Layout.",
+                                missing
+                            );
+                        } else {
+                            state.sub_mode = PcbSubMode::Pcb;
+                        }
+                    }
+                    pcb_resp.context_menu(|ui| {
+                        if ui.button("Delete PCB Layout").clicked() {
+                            state.board = PcbBoard::new(100.0, 80.0);
+                            state.custom_shapes.clear();
+                            state.status_message = format!("Cleared PCB '{}'", pcb_doc);
+                            ui.close_menu();
+                        }
+                    });
+                    if state.sub_mode == PcbSubMode::Pcb && ui.input(|i| i.key_pressed(Key::Delete))
+                    {
+                        state.board = PcbBoard::new(100.0, 80.0);
+                        state.custom_shapes.clear();
+                        state.status_message = format!("Cleared PCB '{}'", pcb_doc);
+                    }
                 }
                 ui.horizontal(|ui| {
                     if ui.small_button("+ New PCB").clicked() {

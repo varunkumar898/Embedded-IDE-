@@ -89,7 +89,11 @@ pub fn icon_toggle(
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
 
     if ui.is_rect_visible(rect) {
-        let bg = if active {
+        let press_t = ui
+            .ctx()
+            .animate_bool_responsive(resp.id.with("press"), resp.is_pointer_button_down_on());
+        let draw_rect = rect.shrink(press_t * 1.2_f32);
+        let bg = if resp.is_pointer_button_down_on() || active {
             Theme::selection_bg()
         } else if resp.hovered() {
             Theme::raised_bg()
@@ -97,17 +101,18 @@ pub fn icon_toggle(
             Color32::TRANSPARENT
         };
         if bg != Color32::TRANSPARENT {
-            ui.painter().rect_filled(rect, CornerRadius::same(3), bg);
+            ui.painter()
+                .rect_filled(draw_rect, CornerRadius::same(3), bg);
         }
         if active {
             ui.painter().rect_stroke(
-                rect,
+                draw_rect,
                 CornerRadius::same(3),
                 Stroke::new(1.0_f32, Theme::border_strong()),
                 egui::StrokeKind::Inside,
             );
         }
-        let fg = if active {
+        let fg = if active || resp.is_pointer_button_down_on() {
             Theme::selection_fg()
         } else if resp.hovered() {
             Theme::text_primary()
@@ -115,7 +120,10 @@ pub fn icon_toggle(
             Theme::text_secondary()
         };
         let icon_rect = Rect::from_min_size(
-            pos2(rect.min.x + pad_x, rect.center().y - icon_sz * 0.5),
+            pos2(
+                draw_rect.min.x + pad_x,
+                draw_rect.center().y - icon_sz * 0.5,
+            ),
             vec2(icon_sz, icon_sz),
         );
         draw_icon(ui.painter(), icon_rect, kind, fg);
