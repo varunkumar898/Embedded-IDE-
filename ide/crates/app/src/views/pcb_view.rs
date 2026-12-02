@@ -3968,18 +3968,26 @@ impl PcbView {
             if response.drag_started_by(egui::PointerButton::Primary) {
                 match state.active_tool {
                     PcbTool::Select => {
+                        let drag_origin_mm = ui
+                            .input(|i| i.pointer.press_origin())
+                            .map(from_screen)
+                            .unwrap_or(mouse_mm);
                         let mut hit_fp = false;
                         for fp in &state.board.footprints {
-                            if Point2D::new(fp.pos_x, fp.pos_y).distance_to(mouse_mm) <= 8.0 {
+                            if Point2D::new(fp.pos_x, fp.pos_y).distance_to(drag_origin_mm) <= 12.0
+                            {
                                 state.dragging_footprint_id = Some(fp.id);
-                                state.drag_start_mouse_pos = Some(mouse_mm);
+                                state.drag_start_mouse_pos = Some(drag_origin_mm);
                                 state.drag_start_fp_pos = Some(Point2D::new(fp.pos_x, fp.pos_y));
                                 hit_fp = true;
                                 break;
                             }
                         }
                         if !hit_fp {
-                            if let Some(mpos) = ui.ctx().pointer_latest_pos() {
+                            let start_screen = ui
+                                .input(|i| i.pointer.press_origin())
+                                .or_else(|| ui.ctx().pointer_latest_pos());
+                            if let Some(mpos) = start_screen {
                                 state.pcb_marquee_start = Some(mpos);
                                 state.pcb_marquee_current = Some(mpos);
                             }
@@ -4010,12 +4018,18 @@ impl PcbView {
                     let dy = mouse_mm.y - start_m.y;
                     let target = Point2D::new(start_fp.x + dx, start_fp.y + dy);
                     let snapped = state.board.snap(target);
+                    let clamped_x = snapped
+                        .x
+                        .clamp(2.0, (state.board.outline.width - 2.0).max(2.0));
+                    let clamped_y = snapped
+                        .y
+                        .clamp(2.0, (state.board.outline.height - 2.0).max(2.0));
 
                     if let Some(fp) = state.board.footprints.iter_mut().find(|f| f.id == fp_id) {
-                        fp.pos_x = snapped.x;
-                        fp.pos_y = snapped.y;
-                        state.move_to_x = snapped.x;
-                        state.move_to_y = snapped.y;
+                        fp.pos_x = clamped_x;
+                        fp.pos_y = clamped_y;
+                        state.move_to_x = clamped_x;
+                        state.move_to_y = clamped_y;
                         state.board.update_ratsnest_connectivity();
                     }
                 } else if state.pcb_marquee_start.is_some() {

@@ -545,6 +545,7 @@ fn main() {
             .with_app_id("embedded-studio")
             .with_inner_size([width, height])
             .with_min_inner_size([1100.0, 680.0])
+            .with_transparent(true)
             .with_active(true)
             .with_visible(true),
         ..Default::default()

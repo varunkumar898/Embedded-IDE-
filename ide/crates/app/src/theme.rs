@@ -873,19 +873,20 @@ impl Theme {
         let alpha = (48.0 + cfg.glass_depth * 18.0).clamp(36.0, 140.0) as u8;
         Color32::from_rgba_premultiplied(0xFF, 0xFF, 0xFF, alpha)
     }
-    /// Draws `.glass-card::before` (top specular line) and `::after` (left specular line)
+    /// Draws liquid-glass top-left specular glint & subtle bottom-right rim reflection
     pub fn draw_glass_rim(painter: &egui::Painter, rect: egui::Rect) {
         let cfg = Self::config();
-        let top_a = (80.0 + cfg.glass_depth * 28.0).clamp(40.0, 210.0) as u8;
-        let left_a = (55.0 + cfg.glass_depth * 22.0).clamp(30.0, 165.0) as u8;
-        let top_col = Color32::from_rgba_premultiplied(0xFF, 0xFF, 0xFF, top_a);
-        let left_col = Color32::from_rgba_premultiplied(0xFF, 0xFF, 0xFF, left_a);
+        let top_a = (95.0 + cfg.glass_depth * 30.0).clamp(50.0, 225.0) as u8;
+        let left_a = (65.0 + cfg.glass_depth * 24.0).clamp(35.0, 175.0) as u8;
+        let top_col = Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, top_a);
+        let left_col = Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, left_a);
+        let bot_col = Color32::from_rgba_unmultiplied(0xE0, 0xE6, 0xEC, (left_a / 2).max(20));
         painter.line_segment(
             [
                 egui::pos2(rect.min.x + 2.0, rect.min.y + 1.0),
                 egui::pos2(rect.max.x - 2.0, rect.min.y + 1.0),
             ],
-            Stroke::new(1.0_f32, top_col),
+            Stroke::new(1.1_f32, top_col),
         );
         painter.line_segment(
             [
@@ -894,6 +895,58 @@ impl Theme {
             ],
             Stroke::new(1.0_f32, left_col),
         );
+        painter.line_segment(
+            [
+                egui::pos2(rect.min.x + 4.0, rect.max.y - 1.0),
+                egui::pos2(rect.max.x - 2.0, rect.max.y - 1.0),
+            ],
+            Stroke::new(0.8_f32, bot_col),
+        );
+    }
+
+    /// Paints a subtle brushed-silver/metallic ambient backdrop behind translucent glass panels.
+    pub fn paint_glass_backdrop(ctx: &egui::Context) {
+        if !Self::is_glass_active() {
+            return;
+        }
+        let cfg = Self::config();
+        let rect = ctx.screen_rect();
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
+        }
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let blur_scale = (0.65 + cfg.blur_value / 18.0).clamp(0.5, 1.8);
+        let opacity_scale = (cfg.glass_opacity * 6.0 * cfg.glass_intensity).clamp(0.15, 1.6);
+
+        // Two soft diffused metallic-pearl orbs (bottom-right & mid-left) like smoked chrome glass
+        let orbs = [
+            (
+                egui::pos2(
+                    rect.max.x - rect.width() * 0.18,
+                    rect.max.y - rect.height() * 0.22,
+                ),
+                rect.height().min(rect.width()) * 0.42 * blur_scale,
+            ),
+            (
+                egui::pos2(
+                    rect.min.x + rect.width() * 0.14,
+                    rect.min.y + rect.height() * 0.58,
+                ),
+                rect.height().min(rect.width()) * 0.30 * blur_scale,
+            ),
+        ];
+        for (center, max_r) in orbs {
+            for step in (1..=6).rev() {
+                let frac = step as f32 / 6.0;
+                let r = max_r * frac;
+                let alpha = ((1.0 - frac * 0.82) * 26.0 * opacity_scale).clamp(2.0, 48.0) as u8;
+                painter.circle_filled(
+                    center,
+                    r,
+                    Color32::from_rgba_unmultiplied(0xEC, 0xEA, 0xE3, alpha),
+                );
+            }
+        }
     }
 
     /// Triggers a short damped tactile shake animation on deletion across IDE/Simulation/PCB.

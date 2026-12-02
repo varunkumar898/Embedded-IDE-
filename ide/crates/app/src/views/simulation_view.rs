@@ -2948,30 +2948,32 @@ impl SimulationView {
             };
             let comp_size = vec2(comp_w * sym_zoom, comp_h * sym_zoom);
             let comp_rect = Rect::from_center_size(center_screen, comp_size);
-            let hit_rect = comp_rect.expand(8.0);
+            let hit_rect = comp_rect.expand(14.0);
+            let drag_origin = ui.input(|i| i.pointer.press_origin()).or(mouse_pos);
 
             if let Some(mpos) = mouse_pos {
-                if hit_rect.contains(mpos) {
-                    if response.clicked() {
-                        clicked_component_id = Some(c.id);
+                if hit_rect.contains(mpos) && response.clicked() {
+                    clicked_component_id = Some(c.id);
+                }
+            }
+            if let Some(origin) = drag_origin {
+                if hit_rect.contains(origin)
+                    && response.drag_started_by(egui::PointerButton::Primary)
+                    && state.active_tool == CanvasTool::Select
+                    && state.wiring_start_pin.is_none()
+                {
+                    state.dragging_component_id = Some(c.id);
+                    state.selected_component_id = Some(c.id);
+                    if !state.selected_component_ids.contains(&c.id) {
+                        state.selected_component_ids.clear();
+                        state.selected_component_ids.insert(c.id);
                     }
-                    if response.drag_started_by(egui::PointerButton::Primary)
-                        && state.active_tool == CanvasTool::Select
-                        && state.wiring_start_pin.is_none()
-                    {
-                        state.dragging_component_id = Some(c.id);
-                        state.selected_component_id = Some(c.id);
-                        if !state.selected_component_ids.contains(&c.id) {
-                            state.selected_component_ids.clear();
-                            state.selected_component_ids.insert(c.id);
-                        }
-                        state.marquee_start = None;
-                        state.marquee_current = None;
-                    }
+                    state.marquee_start = None;
+                    state.marquee_current = None;
                 }
             }
 
-            // Easy 1-click Drag component (or whole marquee-selected group)
+            // Easy 1-click Drag component (or whole marquee-selected group), clamped inside A4 sheet when active
             if state.dragging_component_id == Some(c.id)
                 && response.dragged_by(egui::PointerButton::Primary)
             {
@@ -2979,6 +2981,10 @@ impl SimulationView {
                 let dy = response.drag_delta().y / state.zoom;
                 c.pos_x += dx;
                 c.pos_y += dy;
+                if state.show_print_frame {
+                    c.pos_x = c.pos_x.clamp(24.0, 1164.0);
+                    c.pos_y = c.pos_y.clamp(24.0, 816.0);
+                }
             } else if let Some(drag_id) = state.dragging_component_id {
                 if drag_id != c.id
                     && state.selected_component_ids.contains(&drag_id)
@@ -2987,6 +2993,10 @@ impl SimulationView {
                 {
                     c.pos_x += response.drag_delta().x / state.zoom;
                     c.pos_y += response.drag_delta().y / state.zoom;
+                    if state.show_print_frame {
+                        c.pos_x = c.pos_x.clamp(24.0, 1164.0);
+                        c.pos_y = c.pos_y.clamp(24.0, 816.0);
+                    }
                 }
             }
             if response.drag_stopped() && state.dragging_component_id == Some(c.id) {
