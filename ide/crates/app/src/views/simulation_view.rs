@@ -2991,6 +2991,7 @@ impl SimulationView {
             }
             if response.drag_stopped() && state.dragging_component_id == Some(c.id) {
                 state.dragging_component_id = None;
+                Theme::trigger_delete_shake(ui.ctx());
             }
 
             // Draw component symbol with crisp high-contrast engineering colors (no black-on-black)

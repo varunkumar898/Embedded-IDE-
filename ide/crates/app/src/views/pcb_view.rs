@@ -4116,6 +4116,9 @@ impl PcbView {
                         }
                     }
                 }
+                if state.dragging_footprint_id.is_some() {
+                    Theme::trigger_delete_shake(ui.ctx());
+                }
                 state.dragging_footprint_id = None;
                 state.drag_start_mouse_pos = None;
                 state.drag_start_fp_pos = None;

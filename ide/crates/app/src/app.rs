@@ -3926,12 +3926,16 @@ impl eframe::App for EmbeddedIdeApp {
                             self.active_device = self.device_db.get(&part_num).cloned().ok();
                             self.available_cores = MultiCoreManager::cores_for_device(&part_num);
                             self.active_core_id = 0;
+                            self.active_device = None;
+                            self.target_unknown = false;
                             self.show_new_project_wizard = false;
                             self.handle_open_file("main.c");
                         }
                     }
                 });
-            self.show_new_project_wizard = open;
+            if !open {
+                self.show_new_project_wizard = false;
+            }
         }
 
         if self.show_license_viewer {
