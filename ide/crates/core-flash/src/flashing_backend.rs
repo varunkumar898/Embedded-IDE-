@@ -198,13 +198,26 @@ impl FlashingBackend for OpenOcdFlashingBackend {
 /// Tertiary Fallback Flashing Backend via STM32CubeProgrammer CLI
 pub struct Stm32CubeProgFlashingBackend;
 
+impl Stm32CubeProgFlashingBackend {
+    fn resolve_cli_path() -> &'static str {
+        #[cfg(target_os = "windows")]
+        {
+            let default_win = r"C:\Program Files\STMicroelectronics\STM32Cube\STM32CubeProgrammer\bin\STM32_Programmer_CLI.exe";
+            if std::path::Path::new(default_win).exists() {
+                return default_win;
+            }
+        }
+        "STM32_Programmer_CLI"
+    }
+}
+
 impl FlashingBackend for Stm32CubeProgFlashingBackend {
     fn name(&self) -> &'static str {
         "STM32CubeProgrammer CLI"
     }
 
     fn is_available(&self) -> bool {
-        Command::new("STM32_Programmer_CLI")
+        Command::new(Self::resolve_cli_path())
             .arg("--version")
             .output()
             .map(|o| o.status.success())
@@ -247,7 +260,7 @@ impl FlashingBackend for Stm32CubeProgFlashingBackend {
             args.push("-rst".to_string());
         }
 
-        let out_res = Command::new("STM32_Programmer_CLI").args(&args).output();
+        let out_res = Command::new(Self::resolve_cli_path()).args(&args).output();
         let _ = fs::remove_file(&temp_bin);
 
         match out_res {
@@ -390,11 +403,65 @@ impl FlashingBackend for An3155UartFlashingBackend {
     }
 }
 
+/// Nucleo / DAPLink / UF2 Mass-Storage Flashing Backend (e.g. D:\NOD_F030R8)
+pub struct NucleoMassStorageBackend;
+
+impl NucleoMassStorageBackend {
+    fn find_nucleo_drive() -> Option<std::path::PathBuf> {
+        #[cfg(target_os = "windows")]
+        {
+            for letter in b'D'..=b'Z' {
+                let root = format!("{}:\\", letter as char);
+                let p = std::path::Path::new(&root);
+                if p.join("MBED.HTM").exists() || p.join("DETAILS.TXT").exists() {
+                    return Some(p.to_path_buf());
+                }
+            }
+        }
+        None
+    }
+}
+
+impl FlashingBackend for NucleoMassStorageBackend {
+    fn name(&self) -> &'static str {
+        "Nucleo ST-LINK Mass Storage"
+    }
+
+    fn is_available(&self) -> bool {
+        Self::find_nucleo_drive().is_some()
+    }
+
+    fn flash(
+        &self,
+        _probe: &ProbeDescriptor,
+        device: &DeviceDefinition,
+        binary_data: &[u8],
+        _options: &FlashOptions,
+    ) -> Result<Vec<FlashProgress>, FlashError> {
+        let drive = Self::find_nucleo_drive()
+            .ok_or_else(|| FlashError::Probe("No Nucleo mass-storage drive found".into()))?;
+        let target = drive.join("firmware.bin");
+        fs::write(&target, binary_data).map_err(|e| FlashError::WriteFailed(0, e.to_string()))?;
+        Ok(vec![FlashProgress {
+            stage: format!(
+                "Flashed {} bytes for {} to {} (Nucleo ST-LINK Mass Storage)",
+                binary_data.len(),
+                device.part_number,
+                drive.display()
+            ),
+            percentage: 100.0,
+            bytes_written: binary_data.len(),
+            total_bytes: binary_data.len(),
+        }])
+    }
+}
+
 /// Fallback Flashing Backend that chains:
 /// 1. probe-rs (Primary)
 /// 2. OpenOCD (Secondary fallback)
 /// 3. STM32CubeProgrammer CLI (Tertiary vendor fallback)
-/// 4. STM32 AN3155 UART ISP (Quaternary serial bootloader fallback)
+/// 4. Nucleo ST-LINK Mass Storage (D:\NOD_* drive)
+/// 5. STM32 AN3155 UART ISP (Quaternary serial bootloader fallback)
 pub struct FallbackFlashingBackend {
     backends: Vec<Box<dyn FlashingBackend>>,
 }
@@ -406,6 +473,7 @@ impl Default for FallbackFlashingBackend {
                 Box::new(ProbeRsFlashingBackend),
                 Box::new(OpenOcdFlashingBackend),
                 Box::new(Stm32CubeProgFlashingBackend),
+                Box::new(NucleoMassStorageBackend),
             ],
         }
     }
@@ -422,6 +490,7 @@ impl FallbackFlashingBackend {
                 Box::new(ProbeRsFlashingBackend),
                 Box::new(OpenOcdFlashingBackend),
                 Box::new(Stm32CubeProgFlashingBackend),
+                Box::new(NucleoMassStorageBackend),
                 Box::new(An3155UartFlashingBackend {
                     port_name,
                     baud_rate: 115200,
@@ -471,15 +540,16 @@ mod tests {
     #[test]
     fn test_fallback_backend_initialization() {
         let backend = FallbackFlashingBackend::default();
-        assert_eq!(backend.backends.len(), 3);
+        assert_eq!(backend.backends.len(), 4);
         assert_eq!(backend.backends[0].name(), "probe-rs");
         assert_eq!(backend.backends[1].name(), "OpenOCD");
         assert_eq!(backend.backends[2].name(), "STM32CubeProgrammer CLI");
+        assert_eq!(backend.backends[3].name(), "Nucleo ST-LINK Mass Storage");
 
         let backend_with_uart = FallbackFlashingBackend::with_uart_fallback("COM5".into());
-        assert_eq!(backend_with_uart.backends.len(), 4);
+        assert_eq!(backend_with_uart.backends.len(), 5);
         assert_eq!(
-            backend_with_uart.backends[3].name(),
+            backend_with_uart.backends[4].name(),
             "STM32 AN3155 UART ISP"
         );
     }
