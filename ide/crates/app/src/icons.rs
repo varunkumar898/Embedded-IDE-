@@ -36,6 +36,7 @@ pub enum IconKind {
     NetLabel,
     Junction,
     Sync,
+    Footprint,
     View2d,
     View3d,
     Stackup,
@@ -57,6 +58,46 @@ pub enum IconKind {
     Plugin,
     NewFile,
     Reset,
+}
+
+pub fn icon_color(kind: IconKind, fallback: Color32) -> Color32 {
+    match kind {
+        IconKind::WireRoute
+        | IconKind::Via
+        | IconKind::Junction
+        | IconKind::Sync
+        | IconKind::Play => Theme::icon_green(),
+        IconKind::Delete | IconKind::Stop => Theme::icon_red(),
+        IconKind::Drc
+        | IconKind::Footprint
+        | IconKind::Rotate
+        | IconKind::MirrorH
+        | IconKind::MirrorV
+        | IconKind::Grid
+        | IconKind::Snap
+        | IconKind::AlignLeft
+        | IconKind::AlignRight
+        | IconKind::AlignTop
+        | IconKind::AlignBottom
+        | IconKind::AlignCenterH
+        | IconKind::AlignCenterV
+        | IconKind::DistributeH
+        | IconKind::DistributeV => Theme::icon_amber(),
+        IconKind::ZoomIn
+        | IconKind::ZoomOut
+        | IconKind::ZoomFit
+        | IconKind::ZoomSelection
+        | IconKind::NetLabel
+        | IconKind::ExportGerber => Theme::icon_cyan(),
+        IconKind::Select | IconKind::Save | IconKind::Print | IconKind::Undo | IconKind::Redo => {
+            if fallback == Theme::selection_fg() {
+                fallback
+            } else {
+                Theme::icon_ivory()
+            }
+        }
+        _ => fallback,
+    }
 }
 
 pub fn icon_button(ui: &mut Ui, kind: IconKind, label: Option<&str>, tooltip: &str) -> Response {
@@ -126,7 +167,8 @@ pub fn icon_toggle(
             ),
             vec2(icon_sz, icon_sz),
         );
-        draw_icon(ui.painter(), icon_rect, kind, fg);
+        let icon_fg = icon_color(kind, fg);
+        draw_icon(ui.painter(), icon_rect, kind, icon_fg);
 
         if let Some(txt) = label {
             ui.painter().text(
@@ -162,7 +204,8 @@ pub fn icon_menu_item(ui: &mut Ui, kind: IconKind, label: &str) -> Response {
             pos2(rect.min.x + pad_x, rect.center().y - icon_sz * 0.5),
             vec2(icon_sz, icon_sz),
         );
-        draw_icon(ui.painter(), icon_rect, kind, fg);
+        let icon_fg = icon_color(kind, fg);
+        draw_icon(ui.painter(), icon_rect, kind, icon_fg);
         ui.painter().text(
             pos2(icon_rect.max.x + 8.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
@@ -399,6 +442,27 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Col
                 for gy in [6.0, 12.0, 18.0] {
                     painter.circle_filled(p(gx, gy), 1.1, color);
                 }
+            }
+        }
+        IconKind::Footprint => {
+            // Minimalist IC footprint body + copper pads
+            painter.rect_stroke(
+                Rect::from_min_max(p(6.5, 5.5), p(17.5, 18.5)),
+                CornerRadius::same(1),
+                s,
+                egui::StrokeKind::Middle,
+            );
+            for py in [7.5, 12.0, 16.5] {
+                painter.rect_filled(
+                    Rect::from_center_size(p(4.0, py), vec2(2.6, 1.8)),
+                    CornerRadius::ZERO,
+                    color,
+                );
+                painter.rect_filled(
+                    Rect::from_center_size(p(20.0, py), vec2(2.6, 1.8)),
+                    CornerRadius::ZERO,
+                    color,
+                );
             }
         }
         IconKind::Snap => {

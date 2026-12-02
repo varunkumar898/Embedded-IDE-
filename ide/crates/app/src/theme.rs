@@ -813,6 +813,33 @@ impl Theme {
     pub fn err_text() -> Color32 {
         MatteBlackTheme::ERR_TEXT
     }
+    pub fn canvas_bg() -> Color32 {
+        Color32::from_rgb(0x2B, 0x2D, 0x31)
+    }
+    pub fn canvas_grid() -> Color32 {
+        Color32::from_rgb(0x39, 0x3C, 0x42)
+    }
+    pub fn icon_green() -> Color32 {
+        Color32::from_rgb(0x4A, 0xDE, 0x80)
+    }
+    pub fn icon_amber() -> Color32 {
+        Color32::from_rgb(0xF5, 0xB0, 0x41)
+    }
+    pub fn icon_red() -> Color32 {
+        Color32::from_rgb(0xF8, 0x71, 0x71)
+    }
+    pub fn icon_cyan() -> Color32 {
+        Color32::from_rgb(0x38, 0xBD, 0xF8)
+    }
+    pub fn icon_ivory() -> Color32 {
+        Color32::from_rgb(0xEC, 0xEA, 0xE3)
+    }
+    pub fn glass_component_fill() -> Color32 {
+        Color32::from_rgba_premultiplied(0x16, 0x18, 0x1D, 218)
+    }
+    pub fn glass_highlight() -> Color32 {
+        Color32::from_rgba_premultiplied(0xEC, 0xEA, 0xE3, 38)
+    }
     pub fn info() -> Color32 {
         MatteBlackTheme::INFO
     }
@@ -863,9 +890,12 @@ impl Theme {
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Self::text_secondary());
         visuals.widgets.noninteractive.corner_radius = CornerRadius::same(Self::CORNER_RADIUS);
 
-        // Inactive widgets (buttons, inputs idle)
-        visuals.widgets.inactive.bg_fill = Self::raised_bg();
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Self::border());
+        // Inactive widgets (buttons, inputs idle) - distinct metallic glass surface
+        visuals.widgets.inactive.bg_fill = Color32::from_rgba_premultiplied(0x26, 0x28, 0x2F, 228);
+        visuals.widgets.inactive.bg_stroke = Stroke::new(
+            1.0_f32,
+            Color32::from_rgba_premultiplied(0xEC, 0xEA, 0xE3, 46),
+        );
         visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, Self::text_primary());
         visuals.widgets.inactive.corner_radius = CornerRadius::same(Self::CORNER_RADIUS);
 

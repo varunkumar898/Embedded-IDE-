@@ -695,7 +695,7 @@ impl PcbView {
                 }
                 if icon_button(
                     ui,
-                    IconKind::Grid,
+                    IconKind::Footprint,
                     Some("Assign Footprints"),
                     "Assign PCB Footprints to Schematic Symbols (KiCad CvPcb style)",
                 )
@@ -1774,7 +1774,7 @@ impl PcbView {
         }
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(Theme::window_bg()))
+            .frame(egui::Frame::NONE.fill(Theme::canvas_bg()))
             .show_inside(ui, |ui| {
                 if state.view_3d_mode {
                     Self::render_3d_canvas(ui, state);
@@ -4370,14 +4370,123 @@ impl PcbView {
             MatteBlackTheme::TEXT_SECONDARY,
         );
 
-        // Orbit rotation controls
+        // Orbit rotation controls (supports full -89..+89 deg elevation for Bottom View!)
         if response.dragged_by(egui::PointerButton::Primary)
             || response.dragged_by(egui::PointerButton::Secondary)
         {
             let delta = response.drag_delta();
             state.orbit_azimuth = (state.orbit_azimuth + delta.x * 0.5) % 360.0;
-            state.orbit_elevation = (state.orbit_elevation - delta.y * 0.5).clamp(10.0, 85.0);
+            state.orbit_elevation = (state.orbit_elevation - delta.y * 0.5).clamp(-89.0, 89.0);
         }
+        if response.hovered() {
+            let scroll = ui.input(|i| i.raw_scroll_delta.y);
+            if scroll.abs() > 0.1 {
+                let factor = if scroll > 0.0 { 1.08 } else { 0.92 };
+                state.zoom_scale = (state.zoom_scale * factor).clamp(1.0, 25.0);
+            }
+        }
+
+        // Fusion 360-style 3D ViewCube + Quick Snap Buttons (Top-Right)
+        let cube_box = Rect::from_min_size(
+            pos2(canvas_rect.max.x - 108.0, canvas_rect.min.y + 68.0),
+            vec2(92.0, 114.0),
+        );
+        painter.rect_filled(cube_box, CornerRadius::same(6), Theme::panel_bg());
+        painter.rect_stroke(
+            cube_box,
+            CornerRadius::same(6),
+            Stroke::new(1.0_f32, Theme::border_strong()),
+            egui::StrokeKind::Outside,
+        );
+        let cube_center = pos2(cube_box.center().x, cube_box.min.y + 42.0);
+        let cube_r = 21.0_f32;
+        let az_r = state.orbit_azimuth.to_radians();
+        let el_r = state.orbit_elevation.to_radians();
+        let proj_cube = |cx: f32, cy: f32, cz: f32| -> Pos2 {
+            let rx = cx * az_r.cos() - cy * az_r.sin();
+            let ry = cx * az_r.sin() + cy * az_r.cos();
+            let sx = cube_center.x + rx * cube_r;
+            let sy = cube_center.y + (-ry * el_r.sin() - cz * el_r.cos()) * cube_r;
+            pos2(sx, sy)
+        };
+        let c_pts = [
+            proj_cube(-1.0, -1.0, -0.5),
+            proj_cube(1.0, -1.0, -0.5),
+            proj_cube(1.0, 1.0, -0.5),
+            proj_cube(-1.0, 1.0, -0.5),
+            proj_cube(-1.0, -1.0, 0.5),
+            proj_cube(1.0, -1.0, 0.5),
+            proj_cube(1.0, 1.0, 0.5),
+            proj_cube(-1.0, 1.0, 0.5),
+        ];
+        // Draw active primary face (TOP or BOT)
+        let active_face = if state.orbit_elevation >= 0.0 {
+            vec![c_pts[4], c_pts[5], c_pts[6], c_pts[7]]
+        } else {
+            vec![c_pts[0], c_pts[1], c_pts[2], c_pts[3]]
+        };
+        painter.add(egui::Shape::convex_polygon(
+            active_face,
+            Theme::glass_component_fill(),
+            Stroke::new(1.2_f32, Theme::icon_amber()),
+        ));
+        for (a, b) in [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 0),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ] {
+            painter.line_segment(
+                [c_pts[a], c_pts[b]],
+                Stroke::new(1.0_f32, Theme::icon_ivory()),
+            );
+        }
+        let face_lbl = if state.orbit_elevation >= 15.0 {
+            "TOP"
+        } else if state.orbit_elevation <= -15.0 {
+            "BOT"
+        } else {
+            "SIDE"
+        };
+        painter.text(
+            cube_center,
+            egui::Align2::CENTER_CENTER,
+            face_lbl,
+            egui::FontId::proportional(9.5),
+            Theme::icon_amber(),
+        );
+        // Interactive TOP / BOT / ISO snap buttons inside ViewCube card
+        ui.allocate_new_ui(
+            egui::UiBuilder::new().max_rect(Rect::from_min_max(
+                pos2(cube_box.min.x + 4.0, cube_box.max.y - 26.0),
+                pos2(cube_box.max.x - 4.0, cube_box.max.y - 4.0),
+            )),
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    if ui.small_button("TOP").clicked() {
+                        state.orbit_azimuth = 0.0;
+                        state.orbit_elevation = 85.0;
+                    }
+                    if ui.small_button("BOT").clicked() {
+                        state.orbit_azimuth = 180.0;
+                        state.orbit_elevation = -85.0;
+                    }
+                    if ui.small_button("ISO").clicked() {
+                        state.orbit_azimuth = 35.0;
+                        state.orbit_elevation = 45.0;
+                    }
+                });
+            },
+        );
 
         let center = canvas_rect.center() + vec2(0.0, 30.0);
         let scale = state.zoom_scale * 0.85;
@@ -4454,7 +4563,19 @@ impl PcbView {
             Stroke::new(1.5_f32, MatteBlackTheme::PCB_3D_SUBSTRATE_SIDE),
         );
 
-        // Top face fill (FR4 Solder Mask Green)
+        // Fill visible board face (Top when elevation >= 0, Bottom when elevation < 0)
+        let board_face = if state.orbit_elevation >= 0.0 {
+            vec![t0, t1, t2, t3]
+        } else {
+            vec![b0, b1, b2, b3]
+        };
+        painter.add(egui::Shape::convex_polygon(
+            board_face,
+            MatteBlackTheme::PCB_SUBSTRATE,
+            Stroke::new(1.5_f32, MatteBlackTheme::PCB_EDGE_CUTS),
+        ));
+
+        // Top face edge outline
         painter.line_segment(
             [t0, t1],
             Stroke::new(2.0_f32, MatteBlackTheme::PCB_EDGE_CUTS),

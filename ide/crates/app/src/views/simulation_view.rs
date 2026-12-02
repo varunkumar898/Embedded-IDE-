@@ -38,7 +38,7 @@ pub struct SimulationUiConfig {
 }
 
 fn default_scope_visible() -> bool {
-    true
+    false
 }
 
 fn default_scope_height() -> f32 {
@@ -52,7 +52,7 @@ fn default_right_panel_width() -> f32 {
 impl Default for SimulationUiConfig {
     fn default() -> Self {
         Self {
-            scope_visible: true,
+            scope_visible: false,
             scope_height: 260.0,
             right_panel_width: 360.0,
         }
@@ -248,6 +248,8 @@ pub struct SimulationViewState {
     pub sheet_date: String,
     pub sheet_rev: String,
     pub sheet_id_label: String,
+    pub sheet_company: String,
+    pub sheet_notes: String,
     pub show_sheet_setup: bool,
     pub a4_sheet_fitted: bool,
     pub pending_placement: Option<PendingSchematicPlacement>,
@@ -349,6 +351,8 @@ impl Default for SimulationViewState {
             sheet_date: "2026-11-29".into(),
             sheet_rev: "1.0".into(),
             sheet_id_label: "1/1".into(),
+            sheet_company: "Embedded Studio".into(),
+            sheet_notes: String::new(),
             show_sheet_setup: false,
             a4_sheet_fitted: false,
             pending_placement: None,
@@ -1111,10 +1115,11 @@ impl SimulationView {
                     });
                     ui.separator();
 
+                    let overhead = 56.0_f32;
                     let right_w = state
                         .right_panel_width
-                        .clamp(240.0, (total_avail_w - 420.0).max(240.0));
-                    let canvas_width = (total_avail_w - right_w - 52.0).max(320.0);
+                        .clamp(220.0, (total_avail_w - overhead - 260.0).max(220.0));
+                    let canvas_width = (total_avail_w - right_w - overhead).max(200.0);
 
                     ui.vertical(|ui| {
                         ui.set_width(canvas_width);
@@ -1426,6 +1431,24 @@ impl SimulationView {
                         }
                     });
                     ui.horizontal(|ui| {
+                        ui.label("Header:");
+                        if ui
+                            .text_edit_singleline(&mut state.sheet_company)
+                            .has_focus()
+                        {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Sheet:");
+                        if ui
+                            .text_edit_singleline(&mut state.sheet_id_label)
+                            .has_focus()
+                        {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
                         ui.label("File:");
                         if ui.text_edit_singleline(&mut state.sheet_file).has_focus() {
                             state.text_edit_focused = true;
@@ -1443,6 +1466,20 @@ impl SimulationView {
                             state.text_edit_focused = true;
                         }
                     });
+                    ui.label("Content / Notes:");
+                    if ui
+                        .add(
+                            egui::TextEdit::multiline(&mut state.sheet_notes)
+                                .desired_rows(2)
+                                .desired_width(f32::INFINITY)
+                                .hint_text(
+                                    "Type custom notes or content for the A4 title block...",
+                                ),
+                        )
+                        .has_focus()
+                    {
+                        state.text_edit_focused = true;
+                    }
                     ui.horizontal(|ui| {
                         ui.label("Id:");
                         if ui
@@ -1728,6 +1765,24 @@ impl SimulationView {
                         }
                     });
                     ui.horizontal(|ui| {
+                        ui.label("Header:");
+                        if ui
+                            .text_edit_singleline(&mut state.sheet_company)
+                            .has_focus()
+                        {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Sheet:");
+                        if ui
+                            .text_edit_singleline(&mut state.sheet_id_label)
+                            .has_focus()
+                        {
+                            state.text_edit_focused = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
                         ui.label("File:");
                         if ui.text_edit_singleline(&mut state.sheet_file).has_focus() {
                             state.text_edit_focused = true;
@@ -1745,6 +1800,20 @@ impl SimulationView {
                             state.text_edit_focused = true;
                         }
                     });
+                    ui.label("Content / Notes:");
+                    if ui
+                        .add(
+                            egui::TextEdit::multiline(&mut state.sheet_notes)
+                                .desired_rows(2)
+                                .desired_width(f32::INFINITY)
+                                .hint_text(
+                                    "Type custom notes or content for the A4 title block...",
+                                ),
+                        )
+                        .has_focus()
+                    {
+                        state.text_edit_focused = true;
+                    }
                     ui.horizontal(|ui| {
                         ui.label("Id:");
                         if ui
@@ -1936,6 +2005,19 @@ impl SimulationView {
 
             if icon_button(
                 ui,
+                IconKind::Footprint,
+                Some("Assign Footprints"),
+                "Assign PCB Footprints to Schematic Symbols",
+            )
+            .clicked()
+            {
+                state.show_assign_footprints = true;
+                state.assign_fp_then_to_pcb = false;
+                state.assign_fp_warning_banner = false;
+            }
+
+            if icon_button(
+                ui,
                 IconKind::Sync,
                 Some("To PCB"),
                 "Validate footprints & switch to PCB Editor",
@@ -1947,18 +2029,22 @@ impl SimulationView {
                     .components
                     .iter()
                     .filter(|c| {
-                        c.kind != ComponentKind::Ground
+                        !matches!(c.kind, ComponentKind::Ground | ComponentKind::VoltageSource)
                             && c.props
                                 .footprint_name
                                 .as_deref()
-                                .map(|s| s.trim().is_empty())
-                                .unwrap_or(false)
+                                .unwrap_or("")
+                                .trim()
+                                .is_empty()
                     })
                     .map(|c| c.ref_des.clone())
                     .collect();
                 if !missing.is_empty() {
+                    state.show_assign_footprints = true;
+                    state.assign_fp_then_to_pcb = true;
+                    state.assign_fp_warning_banner = true;
                     state.simulation_error = Some(format!(
-                        "Missing footprint assignment for: {}",
+                        "Assign footprints before PCB Layout (missing: {})",
                         missing.join(", ")
                     ));
                 } else {
@@ -2103,8 +2189,42 @@ impl SimulationView {
                         ];
                         for k in kinds {
                             if ui.selectable_label(false, k.display_name()).clicked() {
-                                let id = state.schematic.add_component(k, 180.0, 150.0);
-                                state.selected_component_id = Some(id);
+                                let tag = match k {
+                                    ComponentKind::Resistor => "Resistor",
+                                    ComponentKind::Capacitor => "Capacitor",
+                                    ComponentKind::Inductor => "Inductor",
+                                    ComponentKind::Diode => "Diode",
+                                    ComponentKind::VoltageSource => "VoltageSource",
+                                    ComponentKind::CurrentSource => "CurrentSource",
+                                    ComponentKind::CurrentProbe => "CurrentProbe",
+                                    ComponentKind::OpAmp => "OpAmp",
+                                    ComponentKind::VoltageRegulator => "VoltageRegulator",
+                                    ComponentKind::Bjt => "Bjt",
+                                    ComponentKind::Mosfet => "Mosfet",
+                                    ComponentKind::DcMotor => "DcMotor",
+                                    ComponentKind::Ground => "Ground",
+                                    ComponentKind::Microcontroller => "Microcontroller",
+                                    ComponentKind::Custom(_) => "Custom",
+                                };
+                                let sym = core_pcb::unified_component::UnifiedComponent {
+                                    id: format!("sim:{}", tag),
+                                    name: k.display_name().to_string(),
+                                    description: k.display_name().to_string(),
+                                    category: "Simulation".into(),
+                                    ref_prefix: "U".into(),
+                                    default_value: k.display_name().to_string(),
+                                    default_footprint: String::new(),
+                                    package: "Generic".into(),
+                                    package_height_mm: 1.5,
+                                    manufacturer: "Generic".into(),
+                                    mpn: k.display_name().to_string(),
+                                    datasheet_url: String::new(),
+                                    pin_count: 2,
+                                    sim_kind_tag: tag.into(),
+                                    spice_model: None,
+                                    source: core_pcb::unified_component::ComponentSource::CuratedLibrary,
+                                };
+                                state.pending_placement = Some(PendingSchematicPlacement::Symbol(Box::new(sym)));
                             }
                         }
 
@@ -2154,8 +2274,35 @@ impl SimulationView {
                                 ))
                                 .clicked()
                             {
-                                let id = state.schematic.add_component(kind, 180.0, 150.0);
-                                state.selected_component_id = Some(id);
+                                let tag = match kind {
+                                    ComponentKind::Resistor => "Resistor",
+                                    ComponentKind::Capacitor => "Capacitor",
+                                    ComponentKind::Inductor => "Inductor",
+                                    ComponentKind::Diode => "Diode",
+                                    ComponentKind::OpAmp => "OpAmp",
+                                    ComponentKind::VoltageRegulator => "VoltageRegulator",
+                                    ComponentKind::Microcontroller => "Microcontroller",
+                                    _ => "Resistor",
+                                };
+                                let item = core_pcb::unified_component::UnifiedComponent {
+                                    id: format!("kicad:{}", sym.name),
+                                    name: sym.name.clone(),
+                                    description: sym.description.clone(),
+                                    category: "KiCad".into(),
+                                    ref_prefix: sym.reference_prefix.clone(),
+                                    default_value: sym.name.clone(),
+                                    default_footprint: sym.default_footprint.clone(),
+                                    package: "KiCad".into(),
+                                    package_height_mm: 1.5,
+                                    manufacturer: "KiCad".into(),
+                                    mpn: sym.name.clone(),
+                                    datasheet_url: String::new(),
+                                    pin_count: sym.pins.len(),
+                                    sim_kind_tag: tag.into(),
+                                    spice_model: None,
+                                    source: core_pcb::unified_component::ComponentSource::CuratedLibrary,
+                                };
+                                state.pending_placement = Some(PendingSchematicPlacement::Symbol(Box::new(item)));
                             }
                         }
                         ui.label(
@@ -2244,11 +2391,16 @@ impl SimulationView {
 
         let painter = ui.painter_at(canvas_rect);
 
-        // Draw Canvas Background
+        // Draw Canvas Background: dark backdrop outside A4 in A4 mode, clean gray canvas in Simulation
+        let outer_bg = if state.show_print_frame {
+            Theme::window_bg()
+        } else {
+            Theme::canvas_bg()
+        };
         painter.rect_filled(
             canvas_rect,
             CornerRadius::same(Theme::CORNER_RADIUS),
-            Theme::window_bg(),
+            outer_bg,
         );
         painter.rect_stroke(
             canvas_rect,
@@ -2256,26 +2408,6 @@ impl SimulationView {
             Stroke::new(1.0_f32, Theme::border()),
             egui::StrokeKind::Outside,
         );
-
-        // Grid lines
-        let grid_size = 20.0;
-        let stroke_grid = Stroke::new(0.5_f32, Theme::border());
-        let mut x = canvas_rect.min.x + (state.pan_offset.x % grid_size);
-        while x < canvas_rect.max.x {
-            painter.line_segment(
-                [pos2(x, canvas_rect.min.y), pos2(x, canvas_rect.max.y)],
-                stroke_grid,
-            );
-            x += grid_size;
-        }
-        let mut y = canvas_rect.min.y + (state.pan_offset.y % grid_size);
-        while y < canvas_rect.max.y {
-            painter.line_segment(
-                [pos2(canvas_rect.min.x, y), pos2(canvas_rect.max.x, y)],
-                stroke_grid,
-            );
-            y += grid_size;
-        }
 
         let pan = state.pan_offset;
         let zoom = state.zoom;
@@ -2286,23 +2418,54 @@ impl SimulationView {
             )
         };
 
-        // KiCad-style World-Space A4 Schematic Sheet (297:210 -> 1188x840) with 1..6, A..D & Title Block
+        // Micro millimeter-level grid helper (fine 8px pitch, subtle gray)
+        let draw_micro_grid = |grid_painter: &egui::Painter, bounds: Rect| {
+            let grid_step = (8.0_f32 * zoom).clamp(6.0, 14.0);
+            let stroke_micro = Stroke::new(0.45_f32, Theme::canvas_grid());
+            let mut gx =
+                bounds.min.x + (pan.x - (bounds.min.x - canvas_rect.min.x)).rem_euclid(grid_step);
+            while gx < bounds.max.x {
+                grid_painter.line_segment(
+                    [pos2(gx, bounds.min.y), pos2(gx, bounds.max.y)],
+                    stroke_micro,
+                );
+                gx += grid_step;
+            }
+            let start_y =
+                bounds.min.y + (pan.y - (bounds.min.y - canvas_rect.min.y)).rem_euclid(grid_step);
+            let mut gy = start_y;
+            while gy < bounds.max.y {
+                grid_painter.line_segment(
+                    [pos2(bounds.min.x, gy), pos2(bounds.max.x, gy)],
+                    stroke_micro,
+                );
+                gy += grid_step;
+            }
+        };
+
+        if !state.show_print_frame {
+            draw_micro_grid(&painter, canvas_rect);
+        }
+
+        // KiCad-style World-Space A4 Schematic Sheet (297:210 -> 1188x840) with 1..6, A..D & Editable Title Block
         if state.show_print_frame {
             let sheet_paper =
                 Rect::from_min_max(to_screen(pos2(0.0, 0.0)), to_screen(pos2(1188.0, 840.0)));
             let sheet_rect = sheet_paper.shrink(18.0 * zoom);
             let inner_rect = sheet_rect.shrink(16.0 * zoom);
 
-            // Subtle A4 paper sheet backdrop & outer paper edge
-            painter.rect_filled(
-                sheet_paper,
-                CornerRadius::ZERO,
-                Theme::panel_bg().gamma_multiply(0.35),
-            );
+            // A4 paper sheet backdrop (clean contrast gray) & outer paper edge
+            painter.rect_filled(sheet_paper, CornerRadius::ZERO, Theme::canvas_bg());
+            // Micro millimeter grid strictly inside the A4 sheet (ZERO grid outside A4!)
+            let sheet_clip = sheet_paper.intersect(canvas_rect);
+            if sheet_clip.width() > 4.0 && sheet_clip.height() > 4.0 {
+                let sheet_painter = ui.painter_at(sheet_clip);
+                draw_micro_grid(&sheet_painter, sheet_clip);
+            }
             painter.rect_stroke(
                 sheet_paper,
                 CornerRadius::ZERO,
-                Stroke::new(1.0_f32, Theme::border_strong().gamma_multiply(0.55)),
+                Stroke::new(1.0_f32, Theme::border_strong()),
                 egui::StrokeKind::Outside,
             );
 
@@ -2416,21 +2579,30 @@ impl SimulationView {
                     let f_sm = egui::FontId::proportional((8.8 * zoom).clamp(5.5, 10.5));
                     let f_title = egui::FontId::proportional((10.0 * zoom).clamp(6.0, 12.0));
                     let pad_x = 8.0 * zoom;
+                    let header_text = if state.sheet_notes.trim().is_empty() {
+                        format!(
+                            "{}  |  Parts: {}  |  Wires: {}",
+                            state.sheet_company,
+                            state.schematic.components.len(),
+                            state.schematic.wires.len()
+                        )
+                    } else {
+                        format!("{}  |  {}", state.sheet_company, state.sheet_notes.trim())
+                    };
                     painter.text(
                         pos2(tb_rect.min.x + pad_x, tb_rect.min.y + tb_h * 0.125),
                         Align2::LEFT_CENTER,
-                        format!(
-                            "Embedded Studio  |  Parts: {}  |  Wires: {}",
-                            state.schematic.components.len(),
-                            state.schematic.wires.len()
-                        ),
+                        header_text,
                         f_sm.clone(),
                         Theme::text_secondary(),
                     );
                     painter.text(
                         pos2(tb_rect.min.x + pad_x, tb_rect.min.y + tb_h * 0.375),
                         Align2::LEFT_CENTER,
-                        format!("Sheet: /   |   File: {}", state.sheet_file),
+                        format!(
+                            "Sheet: {}   |   File: {}",
+                            state.sheet_id_label, state.sheet_file
+                        ),
                         f_sm.clone(),
                         Theme::text_secondary(),
                     );
@@ -2445,12 +2617,19 @@ impl SimulationView {
                         pos2(tb_rect.min.x + pad_x, tb_rect.min.y + tb_h * 0.875),
                         Align2::LEFT_CENTER,
                         format!(
-                            "Size: A4  |  Date: {}  |  Rev: {}  |  Id: {}",
-                            state.sheet_date, state.sheet_rev, state.sheet_id_label
+                            "Size: A4  |  Date: {}  |  Rev: {}  |  Click to Edit",
+                            state.sheet_date, state.sheet_rev
                         ),
                         f_sm,
-                        Theme::text_disabled(),
+                        Theme::icon_amber(),
                     );
+                }
+                if response.clicked() {
+                    if let Some(pointer_pos) = response.interact_pointer_pos() {
+                        if tb_rect.contains(pointer_pos) {
+                            state.show_sheet_setup = true;
+                        }
+                    }
                 }
             }
         }
@@ -2780,32 +2959,45 @@ impl SimulationView {
                     {
                         state.dragging_component_id = Some(c.id);
                         state.selected_component_id = Some(c.id);
-                        state.selected_component_ids.clear();
-                        state.selected_component_ids.insert(c.id);
+                        if !state.selected_component_ids.contains(&c.id) {
+                            state.selected_component_ids.clear();
+                            state.selected_component_ids.insert(c.id);
+                        }
                         state.marquee_start = None;
                         state.marquee_current = None;
                     }
                 }
             }
 
-            // Easy 1-click Drag component
+            // Easy 1-click Drag component (or whole marquee-selected group)
             if state.dragging_component_id == Some(c.id)
                 && response.dragged_by(egui::PointerButton::Primary)
             {
-                c.pos_x += response.drag_delta().x / state.zoom;
-                c.pos_y += response.drag_delta().y / state.zoom;
+                let dx = response.drag_delta().x / state.zoom;
+                let dy = response.drag_delta().y / state.zoom;
+                c.pos_x += dx;
+                c.pos_y += dy;
+            } else if let Some(drag_id) = state.dragging_component_id {
+                if drag_id != c.id
+                    && state.selected_component_ids.contains(&drag_id)
+                    && state.selected_component_ids.contains(&c.id)
+                    && response.dragged_by(egui::PointerButton::Primary)
+                {
+                    c.pos_x += response.drag_delta().x / state.zoom;
+                    c.pos_y += response.drag_delta().y / state.zoom;
+                }
             }
             if response.drag_stopped() && state.dragging_component_id == Some(c.id) {
                 state.dragging_component_id = None;
             }
 
-            // Draw component symbol
+            // Draw component symbol with crisp high-contrast engineering colors (no black-on-black)
             let body_stroke = Stroke::new(
-                if is_selected { 2.0_f32 } else { 1.5_f32 },
+                if is_selected { 2.2_f32 } else { 1.6_f32 },
                 if is_selected {
-                    MatteBlackTheme::ACCENT
+                    Theme::icon_amber()
                 } else {
-                    Theme::text_primary()
+                    Theme::icon_ivory()
                 },
             );
 
@@ -2815,7 +3007,18 @@ impl SimulationView {
                     let w = 24.0 * state.zoom;
                     let h = 10.0 * state.zoom;
                     let r_rect = Rect::from_center_size(center_screen, vec2(w, h));
-                    painter.rect_filled(r_rect, CornerRadius::same(2), Theme::panel_bg());
+                    painter.rect_filled(
+                        r_rect,
+                        CornerRadius::same(2),
+                        Theme::glass_component_fill(),
+                    );
+                    painter.line_segment(
+                        [
+                            pos2(r_rect.min.x + 1.0, r_rect.min.y + 1.0),
+                            pos2(r_rect.max.x - 1.0, r_rect.min.y + 1.0),
+                        ],
+                        Stroke::new(1.0_f32, Theme::glass_highlight()),
+                    );
                     painter.rect_stroke(
                         r_rect,
                         CornerRadius::same(2),
@@ -2981,7 +3184,18 @@ impl SimulationView {
                     let w = layout.symbol_width * sym_zoom;
                     let h = layout.symbol_height * sym_zoom;
                     let mcu_rect = Rect::from_center_size(center_screen, vec2(w, h));
-                    painter.rect_filled(mcu_rect, CornerRadius::same(4), Theme::panel_bg());
+                    painter.rect_filled(
+                        mcu_rect,
+                        CornerRadius::same(4),
+                        Theme::glass_component_fill(),
+                    );
+                    painter.line_segment(
+                        [
+                            pos2(mcu_rect.min.x + 2.0, mcu_rect.min.y + 1.5),
+                            pos2(mcu_rect.max.x - 2.0, mcu_rect.min.y + 1.5),
+                        ],
+                        Stroke::new(1.0_f32, Theme::glass_highlight()),
+                    );
                     painter.rect_stroke(
                         mcu_rect,
                         CornerRadius::same(4),
@@ -2992,7 +3206,7 @@ impl SimulationView {
                         mcu_rect.min.x + 8.0 * sym_zoom,
                         mcu_rect.min.y + 8.0 * sym_zoom,
                     );
-                    painter.circle_filled(dot_pos, 2.5 * sym_zoom, MatteBlackTheme::ACCENT);
+                    painter.circle_filled(dot_pos, 2.5 * sym_zoom, Theme::icon_amber());
 
                     // Central annotations with guaranteed zero label overlap
                     for label in &layout.center_labels {
@@ -3006,7 +3220,7 @@ impl SimulationView {
                                 Align2::CENTER_CENTER,
                                 &label.text,
                                 egui::FontId::proportional(11.5),
-                                MatteBlackTheme::ACCENT,
+                                Theme::icon_ivory(),
                             );
                         } else if label.id == "clock" {
                             let clock_rect = Rect::from_center_size(
@@ -3283,6 +3497,7 @@ impl SimulationView {
                                     "DcMotor" => ComponentKind::DcMotor,
                                     "Ground" => ComponentKind::Ground,
                                     "Microcontroller" => ComponentKind::Microcontroller,
+                                    "Custom" => ComponentKind::Custom(item.name.clone()),
                                     _ => ComponentKind::Resistor,
                                 }
                             };
@@ -3701,11 +3916,11 @@ impl SimulationView {
                 pos2(canvas_rect.max.x - map_w - 12.0, map_y),
                 vec2(map_w, map_h),
             );
-            painter.rect_filled(map_rect, CornerRadius::same(6), Theme::panel_bg());
+            painter.rect_filled(map_rect, CornerRadius::same(6), Theme::canvas_bg());
             painter.rect_stroke(
                 map_rect,
                 CornerRadius::same(6),
-                Stroke::new(1.0_f32, Theme::border()),
+                Stroke::new(1.0_f32, Theme::border_strong()),
                 egui::StrokeKind::Outside,
             );
             painter.text(
@@ -3713,7 +3928,7 @@ impl SimulationView {
                 Align2::LEFT_TOP,
                 "OVERVIEW",
                 egui::FontId::proportional(8.5),
-                Theme::text_secondary(),
+                Theme::text_primary(),
             );
 
             if let Some((min_x, min_y, max_x, max_y)) = state.compute_bounding_box() {
@@ -3730,6 +3945,29 @@ impl SimulationView {
                     )
                 };
 
+                for w in &state.schematic.wires {
+                    if let (Some(c1), Some(c2)) = (
+                        state
+                            .schematic
+                            .components
+                            .iter()
+                            .find(|c| c.id == w.from.component_id),
+                        state
+                            .schematic
+                            .components
+                            .iter()
+                            .find(|c| c.id == w.to.component_id),
+                    ) {
+                        painter.line_segment(
+                            [
+                                map_to_screen(c1.pos_x, c1.pos_y),
+                                map_to_screen(c2.pos_x, c2.pos_y),
+                            ],
+                            Stroke::new(1.0_f32, Theme::icon_green()),
+                        );
+                    }
+                }
+
                 for c in &state.schematic.components {
                     let cp = map_to_screen(c.pos_x, c.pos_y);
                     let is_mcu = c.kind == ComponentKind::Microcontroller;
@@ -3738,12 +3976,12 @@ impl SimulationView {
                             .clamp(vec2(7.0, 7.0), vec2(22.0, 22.0))
                     } else {
                         vec2(10.0 * map_scale, 8.0 * map_scale)
-                            .clamp(vec2(4.0, 4.0), vec2(14.0, 10.0))
+                            .clamp(vec2(5.0, 5.0), vec2(14.0, 10.0))
                     };
                     let col = if is_mcu {
-                        MatteBlackTheme::ACCENT
+                        Theme::icon_amber()
                     } else {
-                        Theme::text_secondary()
+                        Theme::icon_ivory()
                     };
                     painter.rect_filled(Rect::from_center_size(cp, sz), CornerRadius::same(1), col);
                 }
@@ -5039,15 +5277,6 @@ impl SimulationView {
                 AnalysisCommand::AcSweep { .. } => "Analysis: AC Sweep (.ac)",
             };
             ui.colored_label(MatteBlackTheme::TEXT_1, analysis_label);
-
-            ui.separator();
-            let speed_label = format!("Animation: {:.2}x", state.animation_speed);
-            ui.colored_label(MatteBlackTheme::TEXT_2, speed_label);
-
-            if let Some(ref msg) = state.status_message {
-                ui.separator();
-                ui.colored_label(MatteBlackTheme::OK_TEXT, msg);
-            }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let multi_count =
