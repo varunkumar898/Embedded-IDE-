@@ -7,14 +7,14 @@ project_dir = 'c:/Users/varun/Desktop/Embedded IDE/projects\stm32f401_app'
 workspace_mode = "ide"
 
 [target]
-device_key = "stm32f030r8"
+device_key = "stm32f401re"
 vendor = "stm32"
-family = "STM32F0"
-part_number = "STM32F030R8"
-core = "Cortex-M0"
-flash_bytes = 65536
-ram_bytes = 8192
-svd_file = "STM32F030.svd"
+family = "STM32F4"
+part_number = "STM32F401RE"
+core = "Cortex-M4"
+flash_bytes = 524288
+ram_bytes = 98304
+svd_file = "STM32F401.svd"
 
 [configs.Debug]
 name = "Debug"

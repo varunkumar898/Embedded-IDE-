@@ -1358,7 +1358,11 @@ src/main.c:35:13:MX_GPIO_Init	24	static
             }
         };
 
-        let fallback_dev = match self.active_device.clone() {
+        let fallback_dev = match self.active_device.clone().or_else(|| {
+            self.active_project
+                .as_ref()
+                .and_then(|p| self.device_db.get(&p.target.part_number).cloned().ok())
+        }) {
             Some(dev) => dev,
             None => {
                 self.flashing_in_progress = false;
@@ -3912,7 +3916,9 @@ impl eframe::App for EmbeddedIdeApp {
                         self.first_run_wizard_state.transaction_error = None;
                     }
                 });
-            self.show_first_run_wizard = open;
+            if !open {
+                self.show_first_run_wizard = false;
+            }
         }
 
         if self.show_new_project_wizard {
@@ -3933,7 +3939,6 @@ impl eframe::App for EmbeddedIdeApp {
                             self.active_device = self.device_db.get(&part_num).cloned().ok();
                             self.available_cores = MultiCoreManager::cores_for_device(&part_num);
                             self.active_core_id = 0;
-                            self.active_device = None;
                             self.target_unknown = false;
                             self.show_new_project_wizard = false;
                             self.handle_open_file("main.c");
