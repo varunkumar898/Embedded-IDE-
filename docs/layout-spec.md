@@ -1,4 +1,4 @@
-# Workbench Layout Specification: STM32CubeIDE Class (Matte Black)
+# Workbench Layout Specification: Professional Dark Workbench (Matte Black)
 
 ## 1. Architectural Principles
 - **100% Viewport Fill**: The layout strictly occupies `100vw × 100vh`. No window scrollbars; all scrolling is internal to individual dock panels.

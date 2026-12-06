@@ -541,6 +541,11 @@ add_custom_command(TARGET {name} POST_BUILD
         return Ok(());
     }
 
+    if is_cortex_m_core(&opts.target.core) {
+        write_cortex_m_project(opts, project_dir, src_dir, ext)?;
+        return Ok(());
+    }
+
     if is_blue_pill {
         let startup_file = src_dir.join("startup_stm32f103c8.s");
         let startup_code = r#"  .syntax unified
@@ -702,6 +707,232 @@ target_include_directories({name} PRIVATE
     Ok(())
 }
 
+fn is_cortex_m_core(core: &str) -> bool {
+    core.contains("Cortex-M")
+}
+
+fn cortex_m_cpu_directive(core: &str) -> &'static str {
+    if core.contains("Cortex-M0+") {
+        "cortex-m0plus"
+    } else if core.contains("Cortex-M0") {
+        "cortex-m0"
+    } else if core.contains("Cortex-M3") {
+        "cortex-m3"
+    } else if core.contains("Cortex-M7") {
+        "cortex-m7"
+    } else if core.contains("Cortex-M33") {
+        "cortex-m33"
+    } else {
+        "cortex-m4"
+    }
+}
+
+fn cortex_m_startup(core: &str) -> String {
+    let cpu = cortex_m_cpu_directive(core);
+    let mut external_vectors = String::new();
+    for _ in 0..96 {
+        external_vectors.push_str("  .word Default_Handler\n");
+    }
+    const TEMPLATE: &str = r#"  .syntax unified
+  .cpu __CPU__
+  .fpu softvfp
+  .thumb
+
+.global g_pfnVectors
+.global Default_Handler
+.global Reset_Handler
+
+  .section .text.Reset_Handler
+  .weak Reset_Handler
+  .type Reset_Handler, %function
+Reset_Handler:
+  ldr r0, =_estack
+  mov sp, r0
+  ldr r0, =_sdata
+  ldr r1, =_edata
+  ldr r2, =_sidata
+  movs r3, #0
+  b LoopCopyDataInit
+
+CopyDataInit:
+  ldr r4, [r2, r3]
+  str r4, [r0, r3]
+  adds r3, r3, #4
+
+LoopCopyDataInit:
+  adds r4, r0, r3
+  cmp r4, r1
+  bcc CopyDataInit
+
+  ldr r2, =_sbss
+  ldr r4, =_ebss
+  movs r3, #0
+  b LoopFillZerobss
+
+FillZerobss:
+  str  r3, [r2]
+  adds r2, r2, #4
+
+LoopFillZerobss:
+  cmp r2, r4
+  bcc FillZerobss
+
+  bl main
+  bx lr
+
+  .section .text.Default_Handler,"ax",%progbits
+Default_Handler:
+Infinite_Loop:
+  b Infinite_Loop
+
+  .section .isr_vector,"a",%progbits
+  .type g_pfnVectors, %object
+g_pfnVectors:
+  .word _estack
+  .word Reset_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word Default_Handler
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word Default_Handler
+  .word Default_Handler
+  .word 0
+  .word Default_Handler
+  .word Default_Handler
+__EXTERNAL_VECTORS__
+"#;
+    TEMPLATE
+        .replace("__CPU__", cpu)
+        .replace("__EXTERNAL_VECTORS__", &external_vectors)
+}
+
+fn cortex_m_linker(target: &TargetMcu) -> String {
+    let flash_kb = (target.flash_bytes / 1024).max(1);
+    let ram_kb = (target.ram_bytes / 1024).max(1);
+    let flash_origin: u64 = match target.vendor {
+        TargetVendor::Stm32 | TargetVendor::GigaDevice => 0x0800_0000,
+        TargetVendor::Nxp if target.family.contains("i.MX RT") => 0x6000_0000,
+        TargetVendor::Infineon => 0x0C00_0000,
+        _ => 0x0000_0000,
+    };
+    const TEMPLATE: &str = r#"/* Auto-generated linker script for a Cortex-M target. */
+ENTRY(Reset_Handler)
+
+MEMORY
+{
+    FLASH (rx)  : ORIGIN = __FLASH_ORIGIN__, LENGTH = __FLASH_KB__K
+    RAM   (xrw) : ORIGIN = 0x20000000, LENGTH = __RAM_KB__K
+}
+
+_estack = ORIGIN(RAM) + LENGTH(RAM);
+
+SECTIONS
+{
+    .isr_vector :
+    {
+        . = ALIGN(4);
+        KEEP(*(.isr_vector))
+        . = ALIGN(4);
+    } > FLASH
+
+    .text :
+    {
+        . = ALIGN(4);
+        *(.text)
+        *(.text*)
+        *(.rodata)
+        *(.rodata*)
+        . = ALIGN(4);
+        _etext = .;
+    } > FLASH
+
+    _sidata = LOADADDR(.data);
+
+    .data :
+    {
+        . = ALIGN(4);
+        _sdata = .;
+        *(.data)
+        *(.data*)
+        . = ALIGN(4);
+        _edata = .;
+    } > RAM AT> FLASH
+
+    .bss :
+    {
+        . = ALIGN(4);
+        _sbss = .;
+        __bss_start__ = _sbss;
+        *(.bss)
+        *(.bss*)
+        *(COMMON)
+        . = ALIGN(4);
+        _ebss = .;
+        __bss_end__ = _ebss;
+    } > RAM
+}
+"#;
+    TEMPLATE
+        .replace("__FLASH_ORIGIN__", &format!("{flash_origin:#010X}"))
+        .replace("__FLASH_KB__", &flash_kb.to_string())
+        .replace("__RAM_KB__", &ram_kb.to_string())
+}
+
+fn write_cortex_m_project(
+    opts: &ProjectTemplateOptions,
+    project_dir: &Utf8Path,
+    src_dir: &Utf8Path,
+    ext: &str,
+) -> Result<(), ProjectError> {
+    let startup_file = src_dir.join("startup_cortex_m.s");
+    fs::write(
+        startup_file.as_std_path(),
+        cortex_m_startup(&opts.target.core),
+    )?;
+
+    let ld_file = project_dir.join("linker.ld");
+    fs::write(ld_file.as_std_path(), cortex_m_linker(&opts.target))?;
+
+    let cmake_file = project_dir.join("CMakeLists.txt");
+    let cmake_content = format!(
+        r#"cmake_minimum_required(VERSION 3.20)
+project({name} LANGUAGES C CXX ASM)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
+
+add_executable({name}
+    src/main.{ext}
+    src/startup_cortex_m.s
+)
+
+target_include_directories({name} PRIVATE
+    src
+)
+
+target_link_options({name} PRIVATE
+    -T ${{CMAKE_CURRENT_SOURCE_DIR}}/linker.ld
+    -Wl,-Map=${{CMAKE_CURRENT_BINARY_DIR}}/{name}.map
+)
+
+add_custom_command(TARGET {name} POST_BUILD
+    COMMAND arm-none-eabi-objcopy -O binary $<TARGET_FILE:{name}> ${{CMAKE_CURRENT_BINARY_DIR}}/{name}.bin
+    COMMENT "Generating raw binary {name}.bin"
+)
+"#,
+        name = opts.name,
+        ext = ext
+    );
+    fs::write(cmake_file.as_std_path(), cmake_content)?;
+
+    Ok(())
+}
+
 fn generate_rust_skeleton(
     opts: &ProjectTemplateOptions,
     project_dir: &Utf8Path,
@@ -810,6 +1041,79 @@ mod tests {
         assert!(dir.path().join("src/main.c").exists());
         assert!(dir.path().join("CMakeLists.txt").exists());
         assert!(dir.path().join("test-c-proj.ide.toml").exists());
+
+        let startup = std::fs::read_to_string(dir.path().join("src/startup_cortex_m.s")).unwrap();
+        assert!(startup.contains(".cpu cortex-m4"));
+        assert!(startup.contains("g_pfnVectors"));
+        assert!(startup.contains("Reset_Handler"));
+
+        let linker = std::fs::read_to_string(dir.path().join("linker.ld")).unwrap();
+        assert!(linker.contains("ORIGIN = 0x08000000"));
+        assert!(linker.contains("LENGTH = 512K"));
+        assert!(linker.contains("LENGTH = 96K"));
+
+        let cmake = std::fs::read_to_string(dir.path().join("CMakeLists.txt")).unwrap();
+        assert!(cmake.contains("src/startup_cortex_m.s"));
+        assert!(cmake.contains("linker.ld"));
+        assert!(cmake.contains("arm-none-eabi-objcopy"));
+    }
+
+    #[test]
+    fn test_generate_cortex_m_project_for_non_stm32_vendor() {
+        let dir = tempdir().unwrap();
+        let target = TargetMcu {
+            device_key: Some("mimxrt1062".into()),
+            vendor: TargetVendor::Nxp,
+            family: "i.MX RT".into(),
+            part_number: "MIMXRT1062".into(),
+            core: "Cortex-M7".into(),
+            flash_bytes: 8192 * 1024,
+            ram_bytes: 1024 * 1024,
+            svd_file: None,
+        };
+
+        let opts = ProjectTemplateOptions {
+            name: "test-cortex-m-nxp".into(),
+            language: Language::C,
+            framework: Framework::Baremetal,
+            target,
+            output_dir: Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap(),
+        };
+
+        generate_project(&opts).expect("generate project");
+        let startup = std::fs::read_to_string(dir.path().join("src/startup_cortex_m.s")).unwrap();
+        assert!(startup.contains(".cpu cortex-m7"));
+        let linker = std::fs::read_to_string(dir.path().join("linker.ld")).unwrap();
+        assert!(linker.contains("ORIGIN = 0x60000000"));
+        assert!(linker.contains("LENGTH = 8192K"));
+    }
+
+    #[test]
+    fn test_generate_non_cortex_m_project_keeps_simple_cmake() {
+        let dir = tempdir().unwrap();
+        let target = TargetMcu {
+            device_key: Some("esp32".into()),
+            vendor: TargetVendor::Espressif,
+            family: "ESP32".into(),
+            part_number: "ESP32".into(),
+            core: "Dual Xtensa LX6".into(),
+            flash_bytes: 4 * 1024 * 1024,
+            ram_bytes: 520 * 1024,
+            svd_file: None,
+        };
+
+        let opts = ProjectTemplateOptions {
+            name: "test-esp32".into(),
+            language: Language::C,
+            framework: Framework::Baremetal,
+            target,
+            output_dir: Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap(),
+        };
+
+        generate_project(&opts).expect("generate project");
+        assert!(!dir.path().join("src/startup_cortex_m.s").exists());
+        let cmake = std::fs::read_to_string(dir.path().join("CMakeLists.txt")).unwrap();
+        assert!(cmake.contains("src/main.c"));
     }
 
     #[test]

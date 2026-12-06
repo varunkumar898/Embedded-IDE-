@@ -10,5 +10,6 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 core-device-db = { path = "../core-device-db" }
+core-serial = { path = "../core-serial" }
 core-transport = { path = "../core-transport" }
 core-winusb = { path = "../core-winusb" }

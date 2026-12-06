@@ -2006,51 +2006,18 @@ impl SimulationView {
 
             if icon_button(
                 ui,
-                IconKind::Footprint,
-                Some("Assign Footprints"),
-                "Assign PCB Footprints to Schematic Symbols",
-            )
-            .clicked()
-            {
-                state.show_assign_footprints = true;
-                state.assign_fp_then_to_pcb = false;
-                state.assign_fp_warning_banner = false;
-            }
-
-            if icon_button(
-                ui,
                 IconKind::Sync,
-                Some("To PCB"),
-                "Validate footprints & switch to PCB Editor",
+                Some("Add Symbol"),
+                "Choose & Place Schematic Symbol (A)",
             )
             .clicked()
             {
-                let missing: Vec<String> = state
-                    .schematic
-                    .components
-                    .iter()
-                    .filter(|c| {
-                        !matches!(c.kind, ComponentKind::Ground | ComponentKind::VoltageSource)
-                            && c.props
-                                .footprint_name
-                                .as_deref()
-                                .unwrap_or("")
-                                .trim()
-                                .is_empty()
-                    })
-                    .map(|c| c.ref_des.clone())
-                    .collect();
-                if !missing.is_empty() {
-                    state.show_assign_footprints = true;
-                    state.assign_fp_then_to_pcb = true;
-                    state.assign_fp_warning_banner = true;
-                    state.simulation_error = Some(format!(
-                        "Assign footprints before PCB Layout (missing: {})",
-                        missing.join(", ")
-                    ));
-                } else {
-                    state.switch_to_pcb_requested = true;
-                }
+                state.unified_catalog =
+                    core_pcb::unified_component::UnifiedComponentCatalog::build();
+                state.show_quick_add = true;
+                state.quick_add_query.clear();
+                state.quick_add_selected_idx = 0;
+                state.quick_add_just_opened = true;
             }
 
             if icon_button(
@@ -3017,52 +2984,80 @@ impl SimulationView {
             // Symbol representation
             match c.kind {
                 ComponentKind::Resistor => {
-                    let w = 24.0 * state.zoom;
-                    let h = 10.0 * state.zoom;
-                    let r_rect = Rect::from_center_size(center_screen, vec2(w, h));
-                    painter.rect_filled(
-                        r_rect,
-                        CornerRadius::same(2),
-                        Theme::glass_component_fill(),
-                    );
-                    Theme::draw_glass_rim(&painter, r_rect);
-                    painter.line_segment(
-                        [
-                            pos2(r_rect.min.x + 1.0, r_rect.min.y + 1.0),
-                            pos2(r_rect.max.x - 1.0, r_rect.min.y + 1.0),
-                        ],
-                        Stroke::new(1.0_f32, Theme::glass_highlight()),
-                    );
-                    painter.rect_stroke(
-                        r_rect,
-                        CornerRadius::same(2),
-                        body_stroke,
-                        egui::StrokeKind::Outside,
-                    );
+                    // Classic IEEE / NI Multisim zigzag resistor symbol
+                    let half_len = 15.0 * sym_zoom;
+                    let amp = 5.5 * sym_zoom;
+                    let horizontal = c.rotation_deg % 180 == 0;
+                    let mut pts = Vec::with_capacity(9);
+                    if horizontal {
+                        let cx = center_screen.x;
+                        let cy = center_screen.y;
+                        pts.push(pos2(cx - half_len, cy));
+                        pts.push(pos2(cx - half_len * 0.75, cy));
+                        for i in 0..5 {
+                            let x = cx - half_len * 0.55 + (i as f32) * (half_len * 1.1 / 4.0);
+                            let y = cy + if i % 2 == 0 { -amp } else { amp };
+                            pts.push(pos2(x, y));
+                        }
+                        pts.push(pos2(cx + half_len * 0.75, cy));
+                        pts.push(pos2(cx + half_len, cy));
+                    } else {
+                        let cx = center_screen.x;
+                        let cy = center_screen.y;
+                        pts.push(pos2(cx, cy - half_len));
+                        pts.push(pos2(cx, cy - half_len * 0.75));
+                        for i in 0..5 {
+                            let y = cy - half_len * 0.55 + (i as f32) * (half_len * 1.1 / 4.0);
+                            let x = cx + if i % 2 == 0 { -amp } else { amp };
+                            pts.push(pos2(x, y));
+                        }
+                        pts.push(pos2(cx, cy + half_len * 0.75));
+                        pts.push(pos2(cx, cy + half_len));
+                    }
+                    painter.add(egui::Shape::line(pts, body_stroke));
                 }
                 ComponentKind::Capacitor => {
-                    let h = 16.0 * state.zoom;
-                    let x1 = center_screen.x - 4.0 * state.zoom;
-                    let x2 = center_screen.x + 4.0 * state.zoom;
-                    painter.line_segment(
-                        [pos2(x1, center_screen.y - h), pos2(x1, center_screen.y + h)],
-                        body_stroke,
-                    );
-                    painter.line_segment(
-                        [pos2(x2, center_screen.y - h), pos2(x2, center_screen.y + h)],
-                        body_stroke,
-                    );
+                    let h = 13.0 * sym_zoom;
+                    let gap = 3.8 * sym_zoom;
+                    if c.rotation_deg % 180 == 0 {
+                        let x1 = center_screen.x - gap;
+                        let x2 = center_screen.x + gap;
+                        painter.line_segment(
+                            [pos2(x1, center_screen.y - h), pos2(x1, center_screen.y + h)],
+                            body_stroke,
+                        );
+                        painter.line_segment(
+                            [pos2(x2, center_screen.y - h), pos2(x2, center_screen.y + h)],
+                            body_stroke,
+                        );
+                    } else {
+                        let y1 = center_screen.y - gap;
+                        let y2 = center_screen.y + gap;
+                        painter.line_segment(
+                            [pos2(center_screen.x - h, y1), pos2(center_screen.x + h, y1)],
+                            body_stroke,
+                        );
+                        painter.line_segment(
+                            [pos2(center_screen.x - h, y2), pos2(center_screen.x + h, y2)],
+                            body_stroke,
+                        );
+                    }
                 }
                 ComponentKind::Inductor => {
-                    let w = 24.0 * state.zoom;
-                    let h = 12.0 * state.zoom;
-                    let l_rect = Rect::from_center_size(center_screen, vec2(w, h));
-                    painter.rect_stroke(
-                        l_rect,
-                        CornerRadius::same(6),
-                        body_stroke,
-                        egui::StrokeKind::Outside,
-                    );
+                    // Classic 4-loop coiled inductor symbol
+                    let total_w = 24.0 * sym_zoom;
+                    let r = total_w / 8.0;
+                    let start_x = center_screen.x - total_w * 0.5;
+                    let cy = center_screen.y;
+                    let mut pts = Vec::with_capacity(25);
+                    for loop_i in 0..4 {
+                        let lx = start_x + (loop_i as f32 * 2.0 + 1.0) * r;
+                        for step in 0..=6 {
+                            let angle = std::f32::consts::PI * (1.0 - (step as f32 / 6.0));
+                            pts.push(pos2(lx - r * angle.cos(), cy - r * 1.35 * angle.sin()));
+                        }
+                    }
+                    painter.add(egui::Shape::line(pts, body_stroke));
                 }
                 ComponentKind::Diode => {
                     let is_led = matches!(
@@ -4085,8 +4080,9 @@ impl SimulationView {
                 let is_mcu = state.schematic.components.iter().find(|c| c.id == id).map_or(false, |c| c.kind == ComponentKind::Microcontroller);
                 if is_mcu {
                     let reg = state.registry.clone();
-                    let comp = state.schematic.components.iter_mut().find(|c| c.id == id).unwrap();
-                    Self::render_mcu_config_panel(ui, &reg, &mut state.export_header_text, comp);
+                    if let Some(comp) = state.schematic.components.iter_mut().find(|c| c.id == id) {
+                        Self::render_mcu_config_panel(ui, &reg, &mut state.export_header_text, comp);
+                    }
                 } else {
                     let comp = state.schematic.components.iter_mut().find(|c| c.id == id);
                     if let Some(c) = comp {
@@ -4374,8 +4370,9 @@ impl SimulationView {
             egui::StrokeKind::Outside,
         );
 
-        let min_x = *x_points.first().unwrap();
-        let max_x = *x_points.last().unwrap();
+        let (Some(&min_x), Some(&max_x)) = (x_points.first(), x_points.last()) else {
+            return;
+        };
         let range_x = (max_x - min_x).max(1e-12);
 
         // Find min and max Y across all traces

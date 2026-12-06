@@ -492,6 +492,12 @@ impl FirstRunWizard {
                     if ui.selectable_label(state.vendor_filter == Some(TargetVendor::GigaDevice), "GD32").clicked() {
                         state.vendor_filter = Some(TargetVendor::GigaDevice);
                     }
+                    if ui.selectable_label(state.vendor_filter == Some(TargetVendor::SiliconLabs), "Silicon Labs").clicked() {
+                        state.vendor_filter = Some(TargetVendor::SiliconLabs);
+                    }
+                    if ui.selectable_label(state.vendor_filter == Some(TargetVendor::Infineon), "Infineon").clicked() {
+                        state.vendor_filter = Some(TargetVendor::Infineon);
+                    }
                 });
 
                 ui.add_space(6.0);

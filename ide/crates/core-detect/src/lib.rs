@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+pub mod unified;
+pub use unified::{CommunicationPath, UnifiedDetectedDevice, UnifiedDetector};
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProbeKind {
     StLinkV2,

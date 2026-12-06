@@ -8,3 +8,4 @@ license.workspace = true
 thiserror = { workspace = true }
 serde = { workspace = true }
 core-winusb = { path = "../core-winusb" }
+probe-rs = { workspace = true }

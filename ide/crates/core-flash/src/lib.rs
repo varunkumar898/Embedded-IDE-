@@ -8,8 +8,8 @@ pub mod uf2;
 
 pub use esp_uart::{EspBootloaderError, EspChipModel, EspUartProtocol};
 pub use flashing_backend::{
-    An3155UartFlashingBackend, FallbackFlashingBackend, FlashingBackend, OpenOcdFlashingBackend,
-    ProbeRsFlashingBackend, Stm32CubeProgFlashingBackend,
+    An3155UartFlashingBackend, EsptoolFlashingBackend, FallbackFlashingBackend, FlashingBackend,
+    OpenOcdFlashingBackend, ProbeRsFlashingBackend, Stm32CubeProgFlashingBackend,
 };
 pub use option_bytes::{RdpLevel, Stm32OptionBytes};
 pub use stm32_uart::{An3155Command, BootloaderError, Stm32UartProtocol};

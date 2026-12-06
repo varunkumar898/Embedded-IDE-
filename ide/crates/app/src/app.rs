@@ -4,7 +4,6 @@ use crate::views::{
     build_analyzer::{BuildAnalyzerTab, BuildAnalyzerView},
     console_view::{ConsoleAction, ConsoleChannel, ConsoleView, ConsoleViewState},
     debug_config_dialog::DebugConfigDialog,
-    debug_view::DebugSubTab,
     disasm_view::{DisasmAction, DisassemblyView, DisassemblyViewState},
     driver_helper_view::DriverHelperView,
     editor::{EditorAction, EditorTab, EditorView, EditorViewState},
@@ -22,8 +21,9 @@ use core_build::{
     LinkerMapReport, MemorySection, RemoteBuildConfig, StackUsageParser, StackUsageRecord,
 };
 use core_debug::{
-    Breakpoint, CoreDescriptor, CoreRegister, DebugConfiguration, FaultDiagnosis, LiveExpression,
-    MultiCoreManager, RtosInspector, RtosKind, RtosTask, SvdPeripheral, SvdTreeGenerator,
+    Breakpoint, CoreDescriptor, CoreRegister, DebugAttachRequest, DebugConfiguration, DebugSession,
+    FaultDiagnosis, LiveExpression, MultiCoreManager, RegisterSnapshot, RtosInspector, RtosKind,
+    RtosTask, SvdPeripheral, SvdTreeGenerator,
 };
 use core_device_db::{
     ChipFamilyRegistry, DeviceDatabase, DeviceDefinition, HardwareValidationStatus,
@@ -32,7 +32,10 @@ use core_disasm::{
     AsmDiffEngine, BuildDiffSummary, DisassembledInstruction, DisassemblyEngine, DisassemblyMode,
     DwarfLineTable,
 };
-use core_flash::{FallbackFlashingBackend, FlashOptions, FlashProgress, Stm32OptionBytes};
+use core_flash::{
+    An3155UartFlashingBackend, FallbackFlashingBackend, FlashOptions, FlashProgress,
+    FlashingBackend, FlashingProtocol, Stm32OptionBytes,
+};
 use core_lsp::{LspManager, LspServerKind};
 use core_project::{generate_project, Framework, Language, ProjectConfig, TargetMcu, TargetVendor};
 use core_re::{
@@ -76,6 +79,16 @@ pub struct DebugThreadInfo {
     pub name: String,
     pub state: String,
     pub frames: Vec<DebugCallFrame>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum DebugSubTab {
+    RegistersAndMemory,
+    SvdPeripherals,
+    LiveExpressions,
+    FaultAnalyzer,
+    RtosTasks,
 }
 
 #[allow(dead_code)]
@@ -153,6 +166,10 @@ pub struct EmbeddedIdeApp {
     pub fault_diagnosis: Option<FaultDiagnosis>,
     pub debug_threads: Vec<DebugThreadInfo>,
     pub debug_last_interaction: Option<std::time::Instant>,
+    /// The one live transport for this debug session. `None` means disconnected.
+    pub debug_session: Option<DebugSession>,
+    /// Linked ELF from the last successful build, used for real source breakpoints.
+    pub last_artifact_path: Option<std::path::PathBuf>,
 
     // Multi-Core & RTOS Awareness (Phase 6)
     pub available_cores: Vec<CoreDescriptor>,
@@ -176,6 +193,11 @@ pub struct EmbeddedIdeApp {
     pub flash_rdp_confirmation_text: String,
     pub flash_status_msg: Option<String>,
     pub allow_all_mcu_flashing: bool,
+    /// Explicit, visible per-family override for the Phase gate. Keyed by
+    /// upper-case family name (e.g. "STM32F1"). Empty by default so an
+    /// unverified family can only be flashed after the user deliberately
+    /// opts that one family in via Settings.
+    pub allow_unverified_family_flash: HashSet<String>,
 
     // Disassembly State (Phase 5)
     pub current_pc: u64,
@@ -230,6 +252,9 @@ pub struct EmbeddedIdeApp {
     // Universal Serial Bridge & Hardware Driver Management
     pub detected_serial_bridges: Vec<core_serial::bridge::VcpDeviceStatus>,
     pub active_driver_installer_modal: Option<core_serial::bridge::DriverInstallerInfo>,
+    pub detected_devices: Vec<core_detect::UnifiedDetectedDevice>,
+    pub show_connect_modal: bool,
+    pub connect_status_msg: Option<String>,
 
     // Docker / Remote Build & Local Toolchain
     pub build_server_detector: BuildServerDetector,
@@ -368,6 +393,8 @@ impl EmbeddedIdeApp {
             fault_diagnosis: None,
             debug_threads: Vec::new(),
             debug_last_interaction: None,
+            debug_session: None,
+            last_artifact_path: None,
             available_cores: Vec::new(),
             active_core_id: 0,
             rtos_tasks: Vec::new(),
@@ -384,7 +411,8 @@ impl EmbeddedIdeApp {
             flash_progress_history: Vec::new(),
             flash_rdp_confirmation_text: String::new(),
             flash_status_msg: None,
-            allow_all_mcu_flashing: true,
+            allow_all_mcu_flashing: false,
+            allow_unverified_family_flash: HashSet::new(),
             current_pc: 0x08000100,
             disassembly: Vec::new(),
             disasm_mode: DisassemblyMode::SideBySide,
@@ -442,6 +470,9 @@ impl EmbeddedIdeApp {
             memory_browser_base_addr: 0x20000000,
             detected_serial_bridges: Vec::new(),
             active_driver_installer_modal: None,
+            detected_devices: Vec::new(),
+            show_connect_modal: false,
+            connect_status_msg: None,
             build_server_detector: BuildServerDetector::new(10),
             use_local_toolchain: true,
             local_gcc_version: None,
@@ -826,9 +857,26 @@ src/main.c:35:13:MX_GPIO_Init	24	static
         )
     }
 
+    /// Phase gate: a family may be flashed if it is hardware-verified, the
+    /// global test override is on, or the user explicitly opted that one
+    /// family in through Settings. The per-family set is the normal way to
+    /// run a first hardware test without reopening the gate for every family.
+    pub fn family_flash_permitted(
+        &self,
+        family_name: &str,
+        hw_status: HardwareValidationStatus,
+    ) -> bool {
+        hw_status == HardwareValidationStatus::Verified
+            || self.allow_all_mcu_flashing
+            || self
+                .allow_unverified_family_flash
+                .contains(&family_name.to_uppercase())
+    }
+
     pub fn force_reset_debug_state(&mut self) {
         self.is_building = false;
         self.flashing_in_progress = false;
+        self.debug_session = None;
         self.debug_execution_state = "Disconnected".into();
         self.debug_threads.clear();
         self.debug_registers.clear();
@@ -862,7 +910,7 @@ src/main.c:35:13:MX_GPIO_Init	24	static
             );
         }
         let (family_name, hw_status) = self.active_family_hardware_status();
-        if !self.allow_all_mcu_flashing && hw_status != HardwareValidationStatus::Verified {
+        if !self.family_flash_permitted(&family_name, hw_status) {
             return Some(format!(
                 "Debug disabled: Flashing {} is not enabled yet: hardware verification (Phase gate) has not passed. (Phase 0). See docs/phase0-hardware-runbook.md.",
                 family_name
@@ -908,7 +956,7 @@ src/main.c:35:13:MX_GPIO_Init	24	static
             );
         }
         let (family_name, hw_status) = self.active_family_hardware_status();
-        if !self.allow_all_mcu_flashing && hw_status != HardwareValidationStatus::Verified {
+        if !self.family_flash_permitted(&family_name, hw_status) {
             return Some(format!(
                 "Run disabled: Flashing {} is not enabled yet: hardware verification (Phase gate) has not passed. (Phase 0). See docs/phase0-hardware-runbook.md.",
                 family_name
@@ -951,7 +999,7 @@ src/main.c:35:13:MX_GPIO_Init	24	static
             );
         }
         let (family_name, hw_status) = self.active_family_hardware_status();
-        if !self.allow_all_mcu_flashing && hw_status != HardwareValidationStatus::Verified {
+        if !self.family_flash_permitted(&family_name, hw_status) {
             return Some(format!(
                 "Flash disabled: Flashing {} is not enabled yet: hardware verification (Phase gate) has not passed. (Phase 0). See docs/phase0-hardware-runbook.md.",
                 family_name
@@ -1300,7 +1348,7 @@ src/main.c:35:13:MX_GPIO_Init	24	static
         }
 
         let (family_name, hw_status) = self.active_family_hardware_status();
-        if !self.allow_all_mcu_flashing && hw_status != HardwareValidationStatus::Verified {
+        if !self.family_flash_permitted(&family_name, hw_status) {
             self.flashing_in_progress = false;
             let msg = format!("Flash disabled: Flashing {} is not enabled yet: hardware verification (Phase gate) has not passed. (Phase 0). See docs/phase0-hardware-runbook.md.", family_name);
             self.flash_status_msg = Some(msg.clone());
@@ -1335,8 +1383,21 @@ src/main.c:35:13:MX_GPIO_Init	24	static
             }
         }
 
+        let was_serial_connected = self.serial_connected;
+        if self.serial_connected {
+            self.serial_connected = false;
+            self.serial_connected_at = None;
+            self.serial_port_state = SerialPortState::Closed;
+            self.telemetry_buffer.push_line(format!(
+                "[FLASH] Released serial port {} before upload...",
+                self.serial_config.port_name
+            ));
+        }
+
         self.flashing_in_progress = true;
         self.flash_status_msg = Some("Flashing target firmware...".into());
+
+        let protocol = self.flash_options.protocol;
 
         let target_probe = match self
             .active_probe
@@ -1344,6 +1405,13 @@ src/main.c:35:13:MX_GPIO_Init	24	static
             .or_else(|| self.available_probes.first().cloned())
         {
             Some(probe) => probe,
+            None if protocol == FlashingProtocol::Stm32UartTtl => core_transport::ProbeDescriptor {
+                probe_type: core_transport::ProbeType::StLinkV2,
+                identifier: "UART bootloader (no debug probe required)".into(),
+                serial_number: None,
+                description: "STM32 AN3155 UART ISP".into(),
+                requires_driver_fix: false,
+            },
             None if self.allow_all_mcu_flashing => core_transport::ProbeDescriptor {
                 probe_type: core_transport::ProbeType::StLinkV2,
                 identifier: "Auto-Fallback Programmer".into(),
@@ -1434,9 +1502,16 @@ src/main.c:35:13:MX_GPIO_Init	24	static
             }
         };
 
-        // Try direct native Windows WinUSB ST-LINK flashing first if probe is connected and bound
+        // Try direct native Windows WinUSB ST-LINK flashing first if probe is
+        // connected and bound. Only for SWD/JTAG: a UART/ESP/UF2 session must
+        // never silently attempt an ST-LINK first.
         #[cfg(target_os = "windows")]
-        if let Ok(stlinks) = core_winusb::enumerate_stlink_devices() {
+        if !matches!(
+            protocol,
+            FlashingProtocol::SwdProbe | FlashingProtocol::JtagProbe
+        ) {
+            // Not a debug-probe session; skip native ST-LINK.
+        } else if let Ok(stlinks) = core_winusb::enumerate_stlink_devices() {
             if let Some(dev) = stlinks.iter().find(|d| d.is_winusb_bound) {
                 if let Ok(winusb_dev) = core_winusb::WinUsbDevice::open(&dev.device_path, dev.model)
                 {
@@ -1473,6 +1548,124 @@ src/main.c:35:13:MX_GPIO_Init	24	static
                     }
                 }
             }
+        }
+
+        if protocol == FlashingProtocol::EspRomUart {
+            let esp_port = if self.flash_selected_port.is_empty()
+                || self.flash_selected_port == "No serial port"
+            {
+                self.serial_config.port_name.clone()
+            } else {
+                self.flash_selected_port.clone()
+            };
+            if esp_port.is_empty() || esp_port == "No serial port" {
+                self.flashing_in_progress = false;
+                let msg = "Communication Error (ESP32): No COM port selected. Click Connect and pick the ESP32/USB-UART port.".to_string();
+                self.flash_status_msg = Some(msg.clone());
+                self.build_logs.push(BuildLogEntry::error(msg));
+                return;
+            }
+            let esp_backend = core_flash::EsptoolFlashingBackend {
+                port_name: esp_port.clone(),
+                baud_rate: 460_800,
+            };
+            match esp_backend.flash(
+                &target_probe,
+                target_device,
+                &binary_data,
+                &self.flash_options,
+            ) {
+                Ok(progress) => {
+                    let msg = progress
+                        .last()
+                        .map(|p| p.stage.clone())
+                        .unwrap_or_else(|| "ESP32 flash completed via esptool.".into());
+                    self.flash_status_msg = Some(msg.clone());
+                    self.build_logs
+                        .push(BuildLogEntry::info(format!("[ESP32 FLASH] {}", msg)));
+                    self.telemetry_buffer
+                        .push_line(format!("[FLASH] \u{2713} {}", msg));
+                    self.flash_progress_history = progress;
+                }
+                Err(e) => {
+                    let msg = format!("Communication Error (ESP32 on {}): {}", esp_port, e);
+                    self.flash_status_msg = Some(msg.clone());
+                    self.build_logs.push(BuildLogEntry::error(msg.clone()));
+                    self.telemetry_buffer
+                        .push_line(format!("[FLASH] \u{2717} {}", msg));
+                }
+            }
+            if was_serial_connected {
+                self.serial_connected = true;
+                self.serial_port_state = SerialPortState::Opened {
+                    port: self.serial_config.port_name.clone(),
+                    baud: self.serial_config.baud_rate,
+                };
+            }
+            self.flashing_in_progress = false;
+            return;
+        }
+
+        // An explicit "UART Flash" choice must go straight to AN3155. It must
+        // not try probe-rs / OpenOCD / STM32CubeProgrammer / MSD first.
+        if protocol == FlashingProtocol::Stm32UartTtl {
+            // Prefer the explicit UART-flash port chosen in Connect; fall back
+            // to the serial monitor's selected port so the normal serial
+            // dropdown is enough if the user did not use Connect.
+            let uart_port = if self.flash_selected_port.is_empty()
+                || self.flash_selected_port == "No serial port"
+            {
+                self.serial_config.port_name.clone()
+            } else {
+                self.flash_selected_port.clone()
+            };
+            if uart_port.is_empty() || uart_port == "No serial port" {
+                self.flashing_in_progress = false;
+                let msg = "Flash failed: UART bootloader selected but no serial port is selected. Click Connect and choose the adapter's UART flash path, or pick its COM port.".to_string();
+                self.flash_status_msg = Some(msg.clone());
+                self.build_logs.push(BuildLogEntry::error(msg));
+                return;
+            }
+
+            let backend = An3155UartFlashingBackend {
+                port_name: uart_port,
+                baud_rate: 115200,
+            };
+            match backend.flash(
+                &target_probe,
+                target_device,
+                &binary_data,
+                &self.flash_options,
+            ) {
+                Ok(progress) => {
+                    let msg = progress
+                        .last()
+                        .map(|p| p.stage.clone())
+                        .unwrap_or_else(|| "UART flash completed.".into());
+                    self.flash_status_msg = Some(msg.clone());
+                    self.build_logs
+                        .push(BuildLogEntry::info(format!("[UART FLASH] {}", msg)));
+                    self.telemetry_buffer
+                        .push_line(format!("[FLASH] \u{2713} {}", msg));
+                    self.flash_progress_history = progress;
+                }
+                Err(e) => {
+                    let msg = format!("Flash failed: {}", e);
+                    self.flash_status_msg = Some(msg.clone());
+                    self.build_logs.push(BuildLogEntry::error(msg.clone()));
+                    self.telemetry_buffer
+                        .push_line(format!("[FLASH] \u{2717} {}", msg));
+                }
+            }
+            if was_serial_connected {
+                self.serial_connected = true;
+                self.serial_port_state = SerialPortState::Opened {
+                    port: self.serial_config.port_name.clone(),
+                    baud: self.serial_config.baud_rate,
+                };
+            }
+            self.flashing_in_progress = false;
+            return;
         }
 
         let backend = if !self.flash_selected_port.is_empty()
@@ -1526,7 +1719,7 @@ src/main.c:35:13:MX_GPIO_Init	24	static
         }
 
         let (family_name, hw_status) = self.active_family_hardware_status();
-        if !self.allow_all_mcu_flashing && hw_status != HardwareValidationStatus::Verified {
+        if !self.family_flash_permitted(&family_name, hw_status) {
             let msg = format!("Run disabled: Flashing {} is not enabled yet: hardware verification (Phase gate) has not passed. (Phase 0). See docs/phase0-hardware-runbook.md.", family_name);
             self.flash_status_msg = Some(msg.clone());
             self.build_logs.push(BuildLogEntry::error(msg.clone()));
@@ -1836,6 +2029,20 @@ src/main.c:35:13:MX_GPIO_Init	24	static
         }
     }
 
+    pub fn trigger_connect(&mut self) {
+        self.available_probes = core_transport::DeviceDiscovery::scan_probes();
+        self.available_serial_ports = core_transport::DeviceDiscovery::scan_serial_ports();
+        self.detected_serial_bridges = core_serial::bridge::scan_serial_bridge_devices();
+        self.detected_devices = core_detect::UnifiedDetector::scan(&self.family_registry);
+        self.connect_status_msg = Some(format!(
+            "Detected {} device(s) ({} probe(s), {} serial port(s))",
+            self.detected_devices.len(),
+            self.available_probes.len(),
+            self.available_serial_ports.len()
+        ));
+        self.show_connect_modal = true;
+    }
+
     pub fn trigger_debug(&mut self) {
         if self.is_building {
             let msg = "Build in progress. Wait for build to complete before debugging.".to_string();
@@ -1853,7 +2060,7 @@ src/main.c:35:13:MX_GPIO_Init	24	static
         }
 
         let (family_name, hw_status) = self.active_family_hardware_status();
-        if !self.allow_all_mcu_flashing && hw_status != HardwareValidationStatus::Verified {
+        if !self.family_flash_permitted(&family_name, hw_status) {
             let msg = format!("Debug disabled: Flashing {} is not enabled yet: hardware verification (Phase gate) has not passed. (Phase 0). See docs/phase0-hardware-runbook.md.", family_name);
             self.debug_status_msg = Some(msg.clone());
             self.build_logs.push(BuildLogEntry::error(msg));
@@ -1895,170 +2102,129 @@ src/main.c:35:13:MX_GPIO_Init	24	static
         self.debug_status_msg = None;
         self.debug_last_interaction = Some(std::time::Instant::now());
 
-        // Populate STM Studio-style Live Peripheral & Core Registers for active MCU family
-        let fam_upper = family_name.to_uppercase();
-        let family_regs: Vec<(&str, u32)> = if fam_upper.contains("ESP") {
-            vec![
-                ("GPIO_OUT_REG", 0x0000_0004),
-                ("GPIO_ENABLE_REG", 0x0000_0004),
-                ("RTC_CNTL_CLK_CONF", 0x8000_0000),
-                ("TIMG0_T0CONFIG", 0x4000_0000),
-                ("UART0_CLKDIV", 0x0000_02B6),
-            ]
-        } else if fam_upper.contains("RP2040") || fam_upper.contains("RP2350") {
-            vec![
-                ("SIO_GPIO_OUT", 0x0200_0000),
-                ("SIO_GPIO_OE", 0x0200_0000),
-                ("IO_BANK0_GPIO25_CTRL", 0x0000_0005),
-                ("RESETS_RESET_DONE", 0x01FF_FFFF),
-                ("CLK_SYS_CTRL", 0x0000_0001),
-            ]
-        } else if fam_upper.contains("NRF") {
-            vec![
-                ("P0_DIR", 0x0000_2000),
-                ("P0_OUT", 0x0000_2000),
-                ("CLOCK_HFCLKSTAT", 0x0001_0000),
-                ("TIMER0_CC0", 0x0000_03E8),
-            ]
-        } else if fam_upper.contains("AVR") {
-            vec![
-                ("DDRB", 0x0000_0020),
-                ("PORTB", 0x0000_0020),
-                ("TCCR0A", 0x0000_0000),
-                ("SREG", 0x0000_0080),
-            ]
-        } else {
-            vec![
-                ("RCC_AHBENR", 0x0002_0014),
-                ("GPIOA_MODER", 0x2800_0400),
-                ("GPIOA_ODR", 0x0000_0020),
-                ("GPIOA_BSRR", 0x0000_0020),
-                ("SYSTICK_CSR", 0x0000_0007),
-                ("SYSTICK_RVR", 0x0000_BB7F),
-            ]
-        };
-        for (rname, rval) in family_regs {
-            self.debug_registers
-                .entry(rname.to_string())
-                .or_insert(CoreRegister {
-                    name: rname.to_string(),
-                    value: rval,
-                    changed: false,
-                });
-        }
-
-        let mut stlink_found = false;
-
-        #[cfg(target_os = "windows")]
-        if let Ok(stlinks) = core_winusb::enumerate_stlink_devices() {
-            if let Some(dev) = stlinks.iter().find(|d| d.is_winusb_bound) {
-                stlink_found = true;
-                if let Ok(winusb_dev) = core_winusb::WinUsbDevice::open(&dev.device_path, dev.model)
-                {
-                    let mut proto = core_debug::StLinkProtocol::new(winusb_dev);
-                    if proto.enter_swd().is_ok() && proto.halt().is_ok() {
-                        self.debug_execution_state = "Halted".into();
-                        if let Ok(regs) = proto.read_core_registers() {
-                            for (k, v) in regs {
-                                let prev = self.debug_registers.get(&k).map(|cr| cr.value);
-                                let changed = prev.map(|pv| pv != v).unwrap_or(false);
-                                self.debug_registers.insert(
-                                    k.clone(),
-                                    CoreRegister {
-                                        name: k,
-                                        value: v,
-                                        changed,
-                                    },
-                                );
-                            }
-                            if let Some(pc_reg) = self.debug_registers.get("PC") {
-                                self.current_pc = pc_reg.value as u64;
-                            }
-                        }
-
-                        let mem_addr =
-                            if self.current_pc >= 0x08000000 && self.current_pc < 0x08100000 {
-                                (self.current_pc as u32) & !0xF
-                            } else {
-                                0x20000000
-                            };
-                        self.memory_browser_base_addr = mem_addr;
-                        if let Ok(mem) = proto.read_mem32(mem_addr, 64) {
-                            self.memory_browser_data = mem;
-                        }
-
-                        self.debug_threads.clear();
-                        let core_name = self
-                            .active_project
-                            .as_ref()
-                            .map(|p| p.target.core.clone())
-                            .unwrap_or_else(|| "Cortex-M4".into());
-                        self.debug_threads.push(DebugThreadInfo {
-                            id: 1,
-                            name: format!("Thread #1 [Core 0: {}]", core_name),
-                            state: format!("Suspended at 0x{:08X}", self.current_pc),
-                            frames: vec![DebugCallFrame {
-                                level: 0,
-                                function: "main".into(),
-                                source_file: "src/main.c".into(),
-                                line: 28,
-                                address: self.current_pc,
-                            }],
-                        });
-
-                        self.build_logs.push(BuildLogEntry {
-                            kind: BuildLogKind::Info,
-                            message: format!(
-                                "[DEBUG] Target halted @ PC=0x{:08X}. Registers and memory read.",
-                                self.current_pc
-                            ),
-                        });
-                        let _ = proto.exit_debug();
-                        return;
-                    }
-                    let _ = proto.exit_debug();
-                }
-            } else if !stlinks.is_empty() {
-                self.debug_status_msg = Some(
-                    "ST-LINK detected but driver needed. Check Driver Helper to bind WinUSB."
-                        .into(),
-                );
+        let (chip, family, core_name) = match self.active_project.as_ref() {
+            Some(proj) => (
+                proj.target.part_number.clone(),
+                proj.target.family.clone(),
+                proj.target.core.clone(),
+            ),
+            None => {
+                let msg =
+                    "Debug requires an active project so the target chip is known.".to_string();
+                self.debug_status_msg = Some(msg.clone());
                 self.debug_execution_state = "Disconnected".into();
+                self.build_logs.push(BuildLogEntry::error(msg));
                 return;
+            }
+        };
+
+        let request = DebugAttachRequest {
+            chip,
+            family,
+            probe_selector: if self.debug_config.probe_identifier.trim().is_empty() {
+                None
+            } else {
+                Some(self.debug_config.probe_identifier.trim().to_string())
+            },
+            protocol: self.debug_config.interface,
+            speed_khz: self.debug_config.speed_khz,
+            connect_under_reset: self.debug_config.connect_under_reset,
+            reset_type: self.debug_config.reset_type,
+            preference: self.debug_config.transport,
+        };
+
+        // Load the linked ELF produced by the last successful build so gutter
+        // breakpoints resolve to real instruction addresses instead of guesses.
+        if let Some(path) = self.last_artifact_path.clone() {
+            match DwarfLineTable::from_elf_path(&path) {
+                Ok(table) => self.disasm_dwarf_table = table,
+                Err(e) => self.build_logs.push(BuildLogEntry::warning(format!(
+                    "[DEBUG] Could not read debug info from {}: {e}",
+                    path.display()
+                ))),
             }
         }
 
-        if !stlink_found {
-            self.debug_status_msg =
-                Some("No ST-LINK probe found. Plug in the ST-LINK and check Driver Helper.".into());
+        let mut session = match DebugSession::start(&request) {
+            Ok(session) => session,
+            Err(e) => {
+                let msg = format!("Debug attach failed: {e}");
+                self.debug_status_msg = Some(msg.clone());
+                self.debug_execution_state = "Disconnected".into();
+                self.build_logs.push(BuildLogEntry::error(msg));
+                return;
+            }
+        };
+
+        if let Err(e) = session.transport.halt() {
+            let msg = format!("Debug attach succeeded but halt failed: {e}");
+            self.debug_status_msg = Some(msg.clone());
             self.debug_execution_state = "Disconnected".into();
-            self.build_logs.push(BuildLogEntry {
-                kind: BuildLogKind::Warning,
-                message:
-                    "[DEBUG] No ST-LINK probe found. Plug in the ST-LINK and check Driver Helper."
-                        .into(),
-            });
+            self.build_logs.push(BuildLogEntry::error(msg));
+            return;
         }
+
+        let transport_label = session.transport.kind().label();
+        self.debug_session = Some(session);
+        self.debug_execution_state = "Halted".into();
+        self.apply_register_snapshot_from_session();
+
+        // Program breakpoints the editor already contains against the live target
+        // and adopt the session's stable ids so later removal reaches hardware.
+        let mut assigned_ids: Vec<(usize, u32)> = Vec::new();
+        if let Some(session) = self.debug_session.as_mut() {
+            for (index, breakpoint) in self.debug_breakpoints.iter().enumerate() {
+                match session.add_breakpoint(breakpoint.address) {
+                    Ok(id) => assigned_ids.push((index, id)),
+                    Err(e) => self.build_logs.push(BuildLogEntry::warning(format!(
+                        "[DEBUG] Could not set breakpoint at 0x{:08X}: {e}",
+                        breakpoint.address
+                    ))),
+                }
+            }
+        }
+        for (index, id) in assigned_ids {
+            if let Some(breakpoint) = self.debug_breakpoints.get_mut(index) {
+                breakpoint.id = id;
+            }
+        }
+
+        self.debug_threads.clear();
+        self.debug_threads.push(DebugThreadInfo {
+            id: 1,
+            name: format!("Thread #1 [Core 0: {core_name}]"),
+            state: format!("Suspended at 0x{:08X}", self.current_pc),
+            frames: vec![DebugCallFrame {
+                level: 0,
+                function: "<unknown>".into(),
+                source_file: String::new(),
+                line: 0,
+                address: self.current_pc,
+            }],
+        });
+
+        self.build_logs.push(BuildLogEntry::info(format!(
+            "[DEBUG] Attached via {transport_label}; target halted @ PC=0x{:08X}.",
+            self.current_pc
+        )));
     }
 
     pub fn debug_halt_core(&mut self) {
         core_transport::log_hardware_event("DEBUG", "HALT", "Target core halt requested by user");
-        #[cfg(target_os = "windows")]
-        if let Ok(stlinks) = core_winusb::enumerate_stlink_devices() {
-            if let Some(dev) = stlinks.iter().find(|d| d.is_winusb_bound) {
-                if let Ok(winusb_dev) = core_winusb::WinUsbDevice::open(&dev.device_path, dev.model)
-                {
-                    let mut proto = core_debug::StLinkProtocol::new(winusb_dev);
-                    if proto.enter_swd().is_ok() && proto.halt().is_ok() {
-                        self.debug_execution_state = "Halted".into();
-                        self.refresh_registers_with_proto(&mut proto);
-                    }
-                    let _ = proto.exit_debug();
-                    return;
-                }
+        let result = match self.debug_session.as_mut() {
+            Some(session) => session.transport.halt(),
+            None => {
+                self.report_no_debug_session("halt");
+                return;
             }
+        };
+        match result {
+            Ok(()) => {
+                self.debug_execution_state = "Halted".into();
+                self.apply_register_snapshot_from_session();
+            }
+            Err(e) => self.report_debug_action_error("halt", e),
         }
-        self.debug_execution_state = "Halted".into();
     }
 
     pub fn debug_resume_core(&mut self) {
@@ -2067,61 +2233,54 @@ src/main.c:35:13:MX_GPIO_Init	24	static
             "RESUME",
             "Target core resume requested by user",
         );
-        #[cfg(target_os = "windows")]
-        if let Ok(stlinks) = core_winusb::enumerate_stlink_devices() {
-            if let Some(dev) = stlinks.iter().find(|d| d.is_winusb_bound) {
-                if let Ok(winusb_dev) = core_winusb::WinUsbDevice::open(&dev.device_path, dev.model)
-                {
-                    let mut proto = core_debug::StLinkProtocol::new(winusb_dev);
-                    if proto.enter_swd().is_ok() && proto.run().is_ok() {
-                        self.debug_execution_state = "Running".into();
-                        let _ = proto.exit_debug();
-                        return;
-                    }
-                    let _ = proto.exit_debug();
-                }
+        let result = match self.debug_session.as_mut() {
+            Some(session) => session.transport.resume(),
+            None => {
+                self.report_no_debug_session("resume");
+                return;
             }
+        };
+        match result {
+            Ok(()) => self.debug_execution_state = "Running".into(),
+            Err(e) => self.report_debug_action_error("resume", e),
         }
-        self.debug_execution_state = "Running".into();
     }
 
     pub fn debug_step_core(&mut self) {
         core_transport::log_hardware_event("DEBUG", "STEP", "Target core step requested by user");
-        #[cfg(target_os = "windows")]
-        if let Ok(stlinks) = core_winusb::enumerate_stlink_devices() {
-            if let Some(dev) = stlinks.iter().find(|d| d.is_winusb_bound) {
-                if let Ok(winusb_dev) = core_winusb::WinUsbDevice::open(&dev.device_path, dev.model)
-                {
-                    let mut proto = core_debug::StLinkProtocol::new(winusb_dev);
-                    if proto.enter_swd().is_ok() && proto.step().is_ok() {
-                        self.debug_execution_state = "Halted".into();
-                        self.refresh_registers_with_proto(&mut proto);
-                    }
-                    let _ = proto.exit_debug();
-                    return;
-                }
+        let result = match self.debug_session.as_mut() {
+            Some(session) => session.transport.step_instruction(),
+            None => {
+                self.report_no_debug_session("single-step");
+                return;
             }
+        };
+        match result {
+            Ok(pc) => {
+                self.current_pc = pc as u64;
+                self.debug_execution_state = "Halted".into();
+                self.apply_register_snapshot_from_session();
+            }
+            Err(e) => self.report_debug_action_error("single-step", e),
         }
-        self.current_pc += 2;
-        self.debug_execution_state = "Halted".into();
     }
 
     pub fn debug_reset_core(&mut self) {
         core_transport::log_hardware_event("DEBUG", "RESET", "Target core reset requested by user");
-        #[cfg(target_os = "windows")]
-        if let Ok(stlinks) = core_winusb::enumerate_stlink_devices() {
-            if let Some(dev) = stlinks.iter().find(|d| d.is_winusb_bound) {
-                if let Ok(winusb_dev) = core_winusb::WinUsbDevice::open(&dev.device_path, dev.model)
-                {
-                    let mut proto = core_debug::StLinkProtocol::new(winusb_dev);
-                    if proto.enter_swd().is_ok() && proto.reset().is_ok() {
-                        self.debug_execution_state = "Halted".into();
-                        self.refresh_registers_with_proto(&mut proto);
-                    }
-                    let _ = proto.exit_debug();
-                    return;
-                }
+        let reset = self.debug_config.reset_type;
+        let result = match self.debug_session.as_mut() {
+            Some(session) => session.transport.reset(reset),
+            None => {
+                self.report_no_debug_session("reset");
+                return;
             }
+        };
+        match result {
+            Ok(()) => {
+                self.debug_execution_state = "Halted".into();
+                self.apply_register_snapshot_from_session();
+            }
+            Err(e) => self.report_debug_action_error("reset", e),
         }
     }
 
@@ -2131,14 +2290,11 @@ src/main.c:35:13:MX_GPIO_Init	24	static
             "STOP",
             "Debug session stopped, probe released",
         );
-        #[cfg(target_os = "windows")]
-        if let Ok(stlinks) = core_winusb::enumerate_stlink_devices() {
-            if let Some(dev) = stlinks.iter().find(|d| d.is_winusb_bound) {
-                if let Ok(winusb_dev) = core_winusb::WinUsbDevice::open(&dev.device_path, dev.model)
-                {
-                    let mut proto = core_debug::StLinkProtocol::new(winusb_dev);
-                    let _ = proto.exit_debug();
-                }
+        if let Some(mut session) = self.debug_session.take() {
+            if let Err(e) = session.transport.detach() {
+                self.build_logs.push(BuildLogEntry::warning(format!(
+                    "[DEBUG] Probe detach reported: {e}"
+                )));
             }
         }
         self.debug_execution_state = "Disconnected".into();
@@ -2154,82 +2310,217 @@ src/main.c:35:13:MX_GPIO_Init	24	static
         });
     }
 
-    fn refresh_registers_with_proto<T: core_debug::ProbeTransport>(
-        &mut self,
-        proto: &mut core_debug::StLinkProtocol<T>,
-    ) {
-        if let Ok(regs) = proto.read_core_registers() {
-            for (k, v) in regs {
-                let prev = self.debug_registers.get(&k).map(|cr| cr.value);
-                let changed = prev.map(|pv| pv != v).unwrap_or(false);
+    fn apply_register_snapshot_from_session(&mut self) {
+        let snapshot = match self.debug_session.as_mut() {
+            Some(session) => session.transport.read_registers(),
+            None => return,
+        };
+        match snapshot {
+            Ok(snapshot) => self.apply_register_snapshot(snapshot),
+            Err(e) => self.report_debug_action_error("read registers", e),
+        }
+    }
+
+    fn apply_register_snapshot(&mut self, snapshot: RegisterSnapshot) {
+        for name in &snapshot.order {
+            if let Some(register) = snapshot.registers.get(name) {
+                let previous = self.debug_registers.get(name).map(|r| r.value);
+                let changed = previous
+                    .map(|value| value != register.value)
+                    .unwrap_or(false);
                 self.debug_registers.insert(
-                    k.clone(),
+                    name.clone(),
                     CoreRegister {
-                        name: k,
-                        value: v,
+                        name: name.clone(),
+                        value: register.value,
                         changed,
                     },
                 );
             }
-            if let Some(pc_reg) = self.debug_registers.get("PC") {
-                self.current_pc = pc_reg.value as u64;
+        }
+        self.current_pc = snapshot.pc as u64;
+
+        // Read a small real memory window around the PC (or RAM when the PC is
+        // not in flash) so the memory browser shows the target, not a placeholder.
+        let mem_addr = if (0x0800_0000..0x0810_0000).contains(&snapshot.pc) {
+            snapshot.pc & !0xF
+        } else {
+            0x2000_0000
+        };
+        self.memory_browser_base_addr = mem_addr;
+        if let Some(session) = self.debug_session.as_mut() {
+            if let Ok(memory) = session.transport.read_memory(mem_addr, 64) {
+                self.memory_browser_data = memory;
             }
         }
+    }
+
+    fn report_no_debug_session(&mut self, action: &str) {
+        let msg = format!(
+            "Cannot {action}: no active debug session. Start debugging first so a real transport is attached."
+        );
+        self.debug_status_msg = Some(msg.clone());
+        self.build_logs
+            .push(BuildLogEntry::warning(format!("[DEBUG] {msg}")));
+    }
+
+    fn report_debug_action_error(&mut self, action: &str, error: core_debug::DebugError) {
+        let msg = format!("Debug {action} failed: {error}");
+        self.debug_status_msg = Some(msg.clone());
+        self.build_logs
+            .push(BuildLogEntry::error(format!("[DEBUG] {msg}")));
     }
 
     pub fn refresh_debug_registers(&mut self) {
-        #[cfg(target_os = "windows")]
-        if let Ok(stlinks) = core_winusb::enumerate_stlink_devices() {
-            if let Some(dev) = stlinks.first() {
-                if dev.is_winusb_bound {
-                    if let Ok(winusb_dev) =
-                        core_winusb::WinUsbDevice::open(&dev.device_path, dev.model)
-                    {
-                        let mut proto = core_debug::StLinkProtocol::new(winusb_dev);
-                        if proto.enter_swd().is_ok() {
-                            if let Ok(regs) = proto.read_core_registers() {
-                                for (k, v) in regs {
-                                    let prev = self.debug_registers.get(&k).map(|cr| cr.value);
-                                    let changed = prev.map(|pv| pv != v).unwrap_or(false);
-                                    self.debug_registers.insert(
-                                        k.clone(),
-                                        CoreRegister {
-                                            name: k,
-                                            value: v,
-                                            changed,
-                                        },
-                                    );
-                                }
-                                if let Some(pc_reg) = self.debug_registers.get("PC") {
-                                    self.current_pc = pc_reg.value as u64;
-                                }
-                            }
-                            let _ = proto.exit_debug();
-                        }
-                    }
-                }
-            }
-        }
+        self.apply_register_snapshot_from_session();
     }
 
     pub fn refresh_memory_browser(&mut self) {
-        #[cfg(target_os = "windows")]
-        if let Ok(stlinks) = core_winusb::enumerate_stlink_devices() {
-            if let Some(dev) = stlinks.first() {
-                if dev.is_winusb_bound {
-                    if let Ok(winusb_dev) =
-                        core_winusb::WinUsbDevice::open(&dev.device_path, dev.model)
-                    {
-                        let mut proto = core_debug::StLinkProtocol::new(winusb_dev);
-                        if proto.enter_swd().is_ok() {
-                            if let Ok(mem) = proto.read_mem32(self.memory_browser_base_addr, 64) {
-                                self.memory_browser_data = mem;
-                            }
-                            let _ = proto.exit_debug();
-                        }
-                    }
+        let address = self.memory_browser_base_addr;
+        let memory = match self.debug_session.as_mut() {
+            Some(session) => session.transport.read_memory(address, 64),
+            None => {
+                self.report_no_debug_session("read memory");
+                return;
+            }
+        };
+        match memory {
+            Ok(memory) => self.memory_browser_data = memory,
+            Err(e) => self.report_debug_action_error("read memory", e),
+        }
+    }
+
+    /// Toggle a source-line breakpoint for the active editor tab.
+    ///
+    /// The address comes from the linked ELF's DWARF line table. When debug info
+    /// is missing the request is refused with an explanation instead of writing
+    /// a guessed address into hardware.
+    pub fn toggle_source_breakpoint(&mut self, line: u32) {
+        let Some(tab) = self.open_editor_tabs.get(self.active_editor_tab_idx) else {
+            let msg = "No active editor tab to place a breakpoint on.".to_string();
+            self.debug_status_msg = Some(msg.clone());
+            self.build_logs
+                .push(BuildLogEntry::warning(format!("[DEBUG] {msg}")));
+            return;
+        };
+
+        let lookup_path = tab
+            .full_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|| tab.file_name.clone());
+        let display_path = lookup_path.clone();
+
+        if let Some(pos) = self
+            .debug_breakpoints
+            .iter()
+            .position(|b| b.line == Some(line) && b.file.as_deref() == Some(display_path.as_str()))
+        {
+            let id = self.debug_breakpoints[pos].id;
+            if let Some(session) = self.debug_session.as_mut() {
+                if let Err(e) = session.remove_breakpoint(id) {
+                    self.report_debug_action_error("clear breakpoint", e);
+                    return;
                 }
             }
+            self.debug_breakpoints.remove(pos);
+            self.build_logs.push(BuildLogEntry::info(format!(
+                "[DEBUG] Breakpoint cleared at {display_path}:{line}"
+            )));
+            return;
+        }
+
+        let Some(address) = self
+            .disasm_dwarf_table
+            .first_address_for_source(&lookup_path, line)
+        else {
+            let msg = format!(
+                "No debug info for {display_path}:{line}. Build the firmware with debug symbols so the linked ELF contains a line table."
+            );
+            self.debug_status_msg = Some(msg.clone());
+            self.build_logs
+                .push(BuildLogEntry::warning(format!("[DEBUG] {msg}")));
+            return;
+        };
+        let address = address as u32;
+
+        let id = match self.debug_session.as_mut() {
+            Some(session) => match session.add_breakpoint(address) {
+                Ok(id) => id,
+                Err(e) => {
+                    self.report_debug_action_error("set breakpoint", e);
+                    return;
+                }
+            },
+            None => {
+                self.debug_breakpoints
+                    .iter()
+                    .map(|b| b.id)
+                    .max()
+                    .unwrap_or(0)
+                    + 1
+            }
+        };
+
+        self.debug_breakpoints.push(Breakpoint {
+            id,
+            address,
+            file: Some(display_path.clone()),
+            line: Some(line),
+            enabled: true,
+            hit_count: 0,
+        });
+        self.build_logs.push(BuildLogEntry::info(format!(
+            "[DEBUG] Breakpoint set at {display_path}:{line} -> 0x{address:08X}"
+        )));
+    }
+
+    /// Toggle a breakpoint at a disassembly address.
+    pub fn toggle_disassembly_breakpoint(&mut self, address: u64) {
+        let address = address as u32;
+        let already_set = self.disasm_breakpoints.contains(&(address as u64));
+
+        if already_set {
+            if let Some(session) = self.debug_session.as_mut() {
+                if let Err(e) = session.remove_breakpoint_at(address) {
+                    self.report_debug_action_error("clear breakpoint", e);
+                    return;
+                }
+            }
+            self.disasm_breakpoints.retain(|&a| a != address as u64);
+            self.debug_breakpoints.retain(|b| b.address != address);
+            return;
+        }
+
+        let id = match self.debug_session.as_mut() {
+            Some(session) => match session.add_breakpoint(address) {
+                Ok(id) => Some(id),
+                Err(e) => {
+                    self.report_debug_action_error("set breakpoint", e);
+                    return;
+                }
+            },
+            None => None,
+        };
+
+        let id = id.unwrap_or_else(|| {
+            self.debug_breakpoints
+                .iter()
+                .map(|b| b.id)
+                .max()
+                .unwrap_or(0)
+                + 1
+        });
+        self.disasm_breakpoints.push(address as u64);
+        if !self.debug_breakpoints.iter().any(|b| b.address == address) {
+            self.debug_breakpoints.push(Breakpoint {
+                id,
+                address,
+                file: None,
+                line: None,
+                enabled: true,
+                hit_count: 0,
+            });
         }
     }
 
@@ -2566,29 +2857,7 @@ impl<'a> egui_dock::TabViewer for WorkbenchTabViewer<'a> {
                             self.app.active_editor_tab_idx = idx;
                         }
                         EditorAction::ToggleBreakpoint(line) => {
-                            if let Some(pos) = self
-                                .app
-                                .debug_breakpoints
-                                .iter()
-                                .position(|b| b.line == Some(line))
-                            {
-                                self.app.debug_breakpoints.remove(pos);
-                            } else {
-                                self.app.debug_breakpoints.push(Breakpoint {
-                                    id: self.app.debug_breakpoints.len() as u32 + 1,
-                                    address: (0x08000100 + (line * 4)),
-                                    file: Some(
-                                        self.app
-                                            .open_editor_tabs
-                                            .get(self.app.active_editor_tab_idx)
-                                            .map(|t| t.file_name.clone())
-                                            .unwrap_or_else(|| "main.c".into()),
-                                    ),
-                                    line: Some(line),
-                                    enabled: true,
-                                    hit_count: 0,
-                                });
-                            }
+                            self.app.toggle_source_breakpoint(line);
                         }
                     }
                 }
@@ -3255,22 +3524,21 @@ impl<'a> egui_dock::TabViewer for WorkbenchTabViewer<'a> {
                 if let Some(act) = action {
                     match act {
                         DisasmAction::StepInstruction => {
-                            self.app.current_pc += 2;
+                            self.app.debug_step_core();
                         }
                         DisasmAction::ToggleBreakpoint(addr) => {
-                            if let Some(pos) =
-                                self.app.disasm_breakpoints.iter().position(|&a| a == addr)
-                            {
-                                self.app.disasm_breakpoints.remove(pos);
-                            } else {
-                                self.app.disasm_breakpoints.push(addr);
-                            }
+                            self.app.toggle_disassembly_breakpoint(addr);
                         }
                         DisasmAction::SelectSourceLine(line) => {
                             self.app.disasm_selected_source_line = Some(line);
                         }
-                        DisasmAction::JumpToAddress(addr) => {
-                            self.app.current_pc = addr;
+                        DisasmAction::JumpToAddress(_addr) => {
+                            // Navigation only. Moving the highlighted line must
+                            // not pretend the target's PC changed.
+                            self.app.debug_status_msg = Some(
+                                "Jump-to-address is view-only; the target PC is changed only by halt, step, or reset."
+                                    .into(),
+                            );
                         }
                     }
                 }
@@ -3737,6 +4005,25 @@ impl eframe::App for EmbeddedIdeApp {
                         self.map_report = res.map_report.clone();
                         self.diagnostics = res.diagnostics;
 
+                        // Remember the exact linked ELF so the next debug launch
+                        // can resolve source breakpoints from real DWARF data.
+                        if let Some(ref relative) = res.artifact_path {
+                            let project_dir = self
+                                .active_project
+                                .as_ref()
+                                .and_then(|p| p.project_dir.as_ref())
+                                .map(|p| p.as_std_path().to_path_buf());
+                            let candidate = match project_dir {
+                                Some(base) => base.join(relative),
+                                None => std::path::PathBuf::from(relative),
+                            };
+                            self.last_artifact_path = if candidate.exists() {
+                                Some(candidate)
+                            } else {
+                                Some(std::path::PathBuf::from(relative))
+                            };
+                        }
+
                         if let Some(ref rep) = res.map_report {
                             self.footprint = Some(BuildFootprint {
                                 text_bytes: rep.flash_region.used_bytes,
@@ -3820,7 +4107,7 @@ impl eframe::App for EmbeddedIdeApp {
             }
         }
 
-        // Global Keyboard Shortcuts (CubeIDE Standards)
+        // Global Keyboard Shortcuts (standard IDE conventions)
         if ctx.input(|i| i.key_pressed(Key::F11)) {
             self.active_perspective = Perspective::Debug;
         }
@@ -4006,6 +4293,157 @@ impl eframe::App for EmbeddedIdeApp {
                 action
             {
                 self.show_workspace_picker = false;
+            }
+        }
+
+        if self.show_connect_modal {
+            let mut open = self.show_connect_modal;
+            let mut rescan = false;
+            let mut select_probe: Option<core_transport::ProbeDescriptor> = None;
+            let mut select_uart_flash: Option<(String, String)> = None;
+            let mut select_serial_mon: Option<(String, u32)> = None;
+            let mut select_chip: Option<String> = None;
+            let mut install_driver: Option<core_serial::bridge::DriverInstallerInfo> = None;
+
+            egui::Window::new("Connect to Any Microcontroller")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .default_size(egui::vec2(640.0, 400.0))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button("🔄 Rescan Hardware").clicked() {
+                            rescan = true;
+                        }
+                        if let Some(ref msg) = self.connect_status_msg {
+                            ui.label(RichText::new(msg).color(Theme::text_secondary()));
+                        }
+                    });
+                    ui.separator();
+
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        if self.detected_devices.is_empty() {
+                            ui.label(
+                                RichText::new("No hardware detected. Plug in an ST-LINK, Nucleo, ESP32, RP2040, or USB-UART bridge and click Rescan.")
+                                    .color(Theme::warn_text()),
+                            );
+                        }
+                        for dev in &self.detected_devices {
+                            egui::Frame::group(ui.style())
+                                .fill(Theme::panel_bg())
+                                .inner_margin(8.0_f32)
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(&dev.display_name).strong().color(Theme::text_primary()));
+                                        if let (Some(v), Some(p)) = (dev.vid, dev.pid) {
+                                            ui.label(
+                                                RichText::new(format!("VID:{:04X} PID:{:04X}", v, p))
+                                                    .monospace()
+                                                    .size(11.0)
+                                                    .color(Theme::text_secondary()),
+                                            );
+                                        }
+                                    });
+                                    let chip_line = match (&dev.inferred_family, &dev.inferred_chip) {
+                                        (Some(fam), Some(chip)) => format!("Target: {} ({}) — {}", chip, fam, dev.inference_reason),
+                                        (Some(fam), None) => format!("Family: {} — {}", fam, dev.inference_reason),
+                                        _ => dev.inference_reason.clone(),
+                                    };
+                                    ui.label(RichText::new(chip_line).size(11.5).color(Theme::text_secondary()));
+
+                                    if let Some(ref drv) = dev.driver_missing {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!("⚠ Driver missing for {}", drv.vendor_name))
+                                                    .color(Theme::warn_text()),
+                                            );
+                                            if ui.button("Install Driver...").clicked() {
+                                                install_driver = Some(drv.clone());
+                                            }
+                                        });
+                                    }
+
+                                    ui.horizontal_wrapped(|ui| {
+                                        for path in &dev.available_paths {
+                                            match path {
+                                                core_detect::CommunicationPath::SwdJtagDebug { probe, .. } => {
+                                                    if ui.button(format!("🐞 {}", path.short_label())).clicked() {
+                                                        select_probe = Some(probe.clone());
+                                                        if let Some(ref c) = dev.inferred_chip {
+                                                            select_chip = Some(c.clone());
+                                                        }
+                                                    }
+                                                }
+                                                core_detect::CommunicationPath::UartBootloaderFlash { port_name, protocol_hint } => {
+                                                    if ui.button(format!("⚡ {}", path.short_label())).clicked() {
+                                                        select_uart_flash = Some((port_name.clone(), protocol_hint.clone()));
+                                                        if let Some(ref c) = dev.inferred_chip {
+                                                            select_chip = Some(c.clone());
+                                                        }
+                                                    }
+                                                }
+                                                core_detect::CommunicationPath::SerialMonitor { port_name, default_baud } => {
+                                                    if ui.button(format!("📟 {}", path.short_label())).clicked() {
+                                                        select_serial_mon = Some((port_name.clone(), *default_baud));
+                                                    }
+                                                }
+                                                core_detect::CommunicationPath::MassStorageFlash { drive_path, board_label } => {
+                                                    ui.label(
+                                                        RichText::new(format!("💾 MSD: {} ({})", board_label, drive_path))
+                                                            .size(11.0)
+                                                            .color(Theme::ok_text()),
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    });
+                                });
+                            ui.add_space(4.0_f32);
+                        }
+                    });
+                });
+
+            if !open {
+                self.show_connect_modal = false;
+            }
+            if rescan {
+                self.trigger_connect();
+            }
+            if let Some(chip) = select_chip {
+                if let Ok(def) = self.device_db.get(&chip) {
+                    self.active_device = Some(def.clone());
+                }
+            }
+            if let Some(probe) = select_probe {
+                self.active_probe = Some(probe.clone());
+                self.flash_selected_probe = probe.description.clone();
+                self.connect_status_msg =
+                    Some(format!("Selected debug probe: {}", probe.description));
+                self.show_connect_modal = false;
+            }
+            if let Some((port, proto)) = select_uart_flash {
+                self.flash_selected_port = port.clone();
+                self.serial_config.port_name = port.clone();
+                if proto.contains("ESP") {
+                    self.flash_options.protocol = core_flash::FlashingProtocol::EspRomUart;
+                } else {
+                    self.flash_options.protocol = core_flash::FlashingProtocol::Stm32UartTtl;
+                }
+                self.connect_status_msg =
+                    Some(format!("Selected UART flash path: {} ({})", port, proto));
+                self.show_connect_modal = false;
+            }
+            if let Some((port, baud)) = select_serial_mon {
+                self.serial_config.port_name = port.clone();
+                self.serial_config.baud_rate = baud;
+                self.active_perspective = Perspective::Monitor;
+                self.connect_status_msg =
+                    Some(format!("Serial Monitor bound to {} @ {} baud", port, baud));
+                self.show_connect_modal = false;
+            }
+            if let Some(drv) = install_driver {
+                self.active_driver_installer_modal = Some(drv);
             }
         }
 
@@ -4213,6 +4651,25 @@ impl eframe::App for EmbeddedIdeApp {
                                 Theme::set_config(cfg);
                                 Theme::apply(ctx);
                             }
+
+                            ui.separator();
+                            let (active_family, _) = self.active_family_hardware_status();
+                            let family_key = active_family.to_uppercase();
+                            let mut family_allowed =
+                                self.allow_unverified_family_flash.contains(&family_key);
+                            if ui
+                                .checkbox(
+                                    &mut family_allowed,
+                                    format!("Allow flashing unverified family: {}", active_family),
+                                )
+                                .changed()
+                            {
+                                if family_allowed {
+                                    self.allow_unverified_family_flash.insert(family_key);
+                                } else {
+                                    self.allow_unverified_family_flash.remove(&family_key);
+                                }
+                            }
                         });
 
                         ui.menu_button("View", |ui| {
@@ -4230,7 +4687,7 @@ impl eframe::App for EmbeddedIdeApp {
                                 if ui
                                     .radio(
                                         cfg.mode == ThemeMode::MatteBlack,
-                                        "Matte Black (CubeIDE)",
+                                        "Matte Black (Classic)",
                                     )
                                     .clicked()
                                 {
@@ -4488,7 +4945,7 @@ impl eframe::App for EmbeddedIdeApp {
                                     if ui
                                         .radio(
                                             cfg.mode == ThemeMode::MatteBlack,
-                                            "Matte Black (CubeIDE)",
+                                            "Matte Black (Classic)",
                                         )
                                         .clicked()
                                     {
@@ -4675,6 +5132,18 @@ impl eframe::App for EmbeddedIdeApp {
                         );
                         core_transport::log_hardware_event("GATE", "EVALUATION", &log_msg);
                         eprintln!("{}", log_msg);
+                    }
+
+                    // Unified Connect to Any Microcontroller
+                    if crate::icons::icon_button(
+                        ui,
+                        crate::icons::IconKind::Sync,
+                        Some("Connect"),
+                        "Scan & connect to any plugged-in microcontroller (SWD/JTAG, UART Bootloader, USB-CDC)",
+                    )
+                    .clicked()
+                    {
+                        self.trigger_connect();
                     }
 
                     // Build & Cancel Build
@@ -5566,9 +6035,17 @@ CMAKE_MAKE_PROGRAM:FILEPATH=C:/nonexistent/deleted/nmake.exe
         assert_eq!(app.debug_threads.len(), 1);
         assert_eq!(app.debug_threads[0].frames[0].line, 28);
 
-        // 3. Resume target
+        // 3. Resume without a live transport must be refused honestly, never faked.
         app.debug_resume_core();
-        assert_eq!(app.debug_execution_state, "Running");
+        assert_eq!(
+            app.debug_execution_state, "Halted",
+            "No-session resume must not fabricate a Running target"
+        );
+        assert!(app
+            .debug_status_msg
+            .as_deref()
+            .unwrap_or("")
+            .contains("no active debug session"));
 
         // 4. Stop debug session: completely cleans state
         app.debug_stop_session();

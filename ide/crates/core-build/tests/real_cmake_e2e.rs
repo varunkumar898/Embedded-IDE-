@@ -1,7 +1,7 @@
 use core_build::{BuildLogEntry, CMakeBuildRunner};
 use core_project::{Framework, Language, ProjectConfig, TargetMcu, TargetVendor};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
@@ -251,6 +251,94 @@ fn test_projects_stm32f401_blink_cleans_stale_nmake_cache() {
         !content.contains("CMAKE_GENERATOR:INTERNAL=NMake Makefiles"),
         "CMakeCache.txt must NOT contain NMake Makefiles"
     );
+}
+
+#[test]
+fn test_relative_project_dir_resolves_absolute_toolchain_file() {
+    // Regression: the app passes a workspace-relative project_dir. CMake
+    // interprets a relative CMAKE_TOOLCHAIN_FILE relative to the build dir,
+    // which produced "Could not find toolchain file". The runner must anchor
+    // the path before invoking CMake.
+    let rel_dir = PathBuf::from("target").join(format!(
+        "relative_toolchain_regression_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&rel_dir);
+    fs::create_dir_all(&rel_dir).expect("Failed to create relative project dir");
+    fs::write(
+        rel_dir.join("CMakeLists.txt"),
+        "cmake_minimum_required(VERSION 3.20)\nproject(test_relative NONE)\n",
+    )
+    .expect("Failed to write CMakeLists.txt");
+
+    assert!(
+        !rel_dir.is_absolute(),
+        "This test must exercise a relative project path"
+    );
+
+    let target = TargetMcu {
+        device_key: None,
+        vendor: TargetVendor::Stm32,
+        family: "STM32F4".into(),
+        part_number: "STM32F401RE".into(),
+        core: "Cortex-M4".into(),
+        flash_bytes: 512 * 1024,
+        ram_bytes: 96 * 1024,
+        svd_file: None,
+    };
+    let mut project =
+        ProjectConfig::default_for("test_relative", target, Language::C, Framework::Baremetal);
+    project.active_config = "Debug".into();
+
+    let runner = CMakeBuildRunner;
+    let mut captured_logs = Vec::new();
+    let result = runner.build_with_options(
+        &project,
+        &rel_dir,
+        Arc::new(AtomicBool::new(false)),
+        Duration::from_secs(60),
+        |entry: BuildLogEntry| {
+            captured_logs.push(entry);
+        },
+    );
+
+    let res = result.expect("build_with_options should execute without I/O error");
+    let all_messages: Vec<String> = res.logs.iter().map(|l| l.message.clone()).collect();
+    println!(
+        "Captured relative-path Build Logs:\n{}",
+        all_messages.join("\n")
+    );
+
+    assert!(
+        !all_messages
+            .iter()
+            .any(|m| m.contains("Could not find toolchain file")),
+        "CMake must find the generated toolchain file. Logs:\n{}",
+        all_messages.join("\n")
+    );
+    assert_eq!(
+        res.exit_code,
+        0,
+        "CMake configure must succeed for a relative project path. Logs:\n{}",
+        all_messages.join("\n")
+    );
+
+    let toolchain_line = all_messages
+        .iter()
+        .find(|m| m.contains("using toolchain file"))
+        .expect("Build logs must report the toolchain file path");
+    let toolchain_path = toolchain_line
+        .split("using toolchain file '")
+        .nth(1)
+        .and_then(|rest| rest.split('\'').next())
+        .expect("Toolchain log line must quote the path");
+    assert!(
+        Path::new(toolchain_path).is_absolute(),
+        "Toolchain path passed to CMake must be absolute, got: {}",
+        toolchain_path
+    );
+
+    let _ = fs::remove_dir_all(&rel_dir);
 }
 
 #[test]

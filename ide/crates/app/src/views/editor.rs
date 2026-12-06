@@ -318,12 +318,19 @@ impl EditorView {
                             tab.is_dirty = true;
                         }
 
-                        // Update cursor line/col
+                        // Update cursor line/col (char-safe without panicking on UTF-8 boundaries)
                         if let Some(cursor_range) = output.cursor_range {
                             let idx = cursor_range.primary.ccursor.index;
-                            let prefix = &tab.content[..idx.min(tab.content.len())];
-                            let line = prefix.lines().count().max(1);
-                            let col = prefix.lines().last().map(|l| l.len() + 1).unwrap_or(1);
+                            let mut line = 1usize;
+                            let mut col = 1usize;
+                            for ch in tab.content.chars().take(idx) {
+                                if ch == '\n' {
+                                    line += 1;
+                                    col = 1;
+                                } else {
+                                    col += 1;
+                                }
+                            }
                             tab.selected_line = line;
                             tab.cursor_col = col;
                         }

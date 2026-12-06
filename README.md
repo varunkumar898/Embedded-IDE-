@@ -1,18 +1,63 @@
-# Embedded IDE for Windows on ARM (Cortex-M / STM32)
+# Embedded Studio for Windows on ARM
 
-A cross-platform embedded development environment natively compiled for **Windows on ARM64** (`aarch64-pc-windows-gnullvm`), with in-process WinUSB hardware debugging, remote containerized compilation, and targeted hardware support for the **STM32F103C8 Blue Pill** and **STM32 NUCLEO** series.
+A native desktop embedded development environment written in Rust and built on `egui` / `egui_dock`. It targets **Windows on ARM64** (`aarch64-pc-windows-gnullvm`) and combines firmware editing and building, in-process WinUSB flashing and debugging, SPICE circuit simulation, and PCB design in a single workbench. Toolchains run locally — there is no Docker, WSL, or remote build server dependency.
 
 ---
 
 ## 🌟 Key Features
 
-- **Dynamic Board Target Detection**: Reads `DBGMCU_IDCODE` (e.g., `0x410` for STM32F103 Medium-Density) directly over SWD, maps to `core-device-db`, and auto-configures project target, flash bytes, and RAM bytes.
-- **Blue Pill Clone Awareness**: Automatically checks the flash size register (`0x1FFFF7E0`) and chip ID. Warns if a clone is detected without disabling the IDE. Unknown chips are cleanly identified and blocked from corrupted flashing.
-- **Zero-Toolchain Host Remote Build**: Compiles C and Rust embedded code in a containerized ARM64 Linux container (`linux/arm64`) running under Docker Desktop, returning ELF, BIN, HEX, and map size reports.
-- **In-Process ST-LINK Flasher & Debugger**: Native WinUSB implementation with fallback to `probe-rs`, `OpenOCD`, `STM32CubeProgrammer CLI`, and `AN3155 UART ISP`.
-- **Hardware Debugger**: Halts the target core, reads live ARM Cortex-M core registers (`R0-R12`, `SP`, `LR`, `PC`, `xPSR`), memory blocks, and single-steps instructions.
-- **Real Serial Terminal**: Native Win32 COM port monitoring with timestamped TX/RX hex dumps, line endings (`None`, `LF`, `CR`, `CRLF`), and baud rates up to 115200.
-- **Modern Project Explorer**: Full file tree with context menus, inline rename (`F2`), delete with confirmation, and drag-and-drop within the tree and from Windows Explorer.
+### Workspaces
+- **Embedded Firmware (IDE)**: device selection, project wizard, editor, build, flash, debug, serial monitor, and analysis views.
+- **Circuit Simulation**: schematic capture, ngspice-backed transient / AC / DC analysis, waveform results, and known-answer validation.
+- **PCB Design & Layout**: schematic-to-board netlist sync, footprint assignment, placement and routing, DRC, and fabrication output.
+
+### Build and toolchains
+- **One multi-vendor MCU selector**: a single searchable list over the full device database (STMicroelectronics, NXP, Espressif, Raspberry Pi, Nordic, Microchip, TI, Renesas, GigaDevice, WCH, Silicon Labs, and Infineon). Selecting a part sets the vendor, family, core, memory sizes, and default framework automatically.
+- **Self-contained local toolchain**: resolves binaries from `toolchains/<family>/<version>/bin/<binary>` first, then standard install locations, then `PATH`. Supported family checks cover STM32, ESP32, RP2040, and PIC.
+- **Complete Cortex-M project generation**: every Cortex-M selection gets startup assembly, a linker script sized from the chosen part, and an objcopy step, so the project links to an ELF and a raw binary.
+- **CMake and Cargo runners**: builds C/C++ projects through CMake and Rust projects through Cargo, with live build logs and diagnostics.
+- **Build Analyzer**: memory-region and section usage (`.text`, `.rodata`, `.data`, `.bss`), largest-symbol breakdown, and overflow warnings.
+- **Static analysis views**: `.su` stack-usage parsing, call-depth and recursion hazards, and cyclomatic-complexity scoring.
+- **Problems view**: real compiler diagnostics with error / warning / info filtering.
+
+### Hardware and flashing
+- **Dynamic target detection**: reads `DBGMCU_IDCODE` over SWD, maps the result through the device database, and configures the project target, flash size, and RAM size.
+- **Clone and unknown-chip awareness**: checks the flash-size register and chip identity, warns on clone parts, and blocks flashing for unknown targets.
+- **Layered flashing backends**: native in-process WinUSB ST-LINK first, then `probe-rs`, `OpenOCD`, `STM32CubeProgrammer` CLI, Nucleo / DAPLink mass storage, and AN3155 UART ISP when a serial port is selected. A failed flash lists every backend that was attempted or skipped and why.
+- **Multi-vendor flash, unified debug transport**: ARM Cortex-M parts can be built and flashed through the external backends. Interactive debug runs over one `DebugTransport`: the native ST-LINK/SWD path is the STM32 baseline, and probe-rs (linked in-process, Apache-2.0/MIT) serves chips it has a built-in target for. OpenOCD is only ever driven as a separately installed binary, never linked or bundled.
+- **STM32 option bytes**: RDP level selection with explicit confirmation safeguards for irreversible settings.
+
+### Debugging and inspection
+- **On-chip debug**: halt, resume, reset, read `R0-R12`, `SP`, `LR`, `PC`, and `xPSR`, inspect memory, set breakpoints, and single-step through the active transport. Source breakpoints resolve through the linked ELF's DWARF line table; addresses are never guessed. The native ST-LINK/SWD transport does not implement hardware breakpoints, so select probe-rs for those.
+- **Debug transport status**: hardware evidence is tracked per family, not assumed from target-database coverage.
+
+| Family | Transport | Halt / registers / step | Hardware breakpoints | Board evidence |
+|---|---|---|---|---|
+| STM32 | native ST-LINK/SWD (`Auto`); probe-rs selectable | Working on the native baseline | probe-rs only; **Hardware-unverified** | Nucleo-F030R8 — probe-rs path awaiting live confirmation |
+| NXP (i.MX RT, LPC, MCX) | probe-rs | Hardware-unverified | Hardware-unverified | No board connected |
+| Nordic (nRF51/52/53/54/91) | probe-rs | Hardware-unverified | Hardware-unverified | No board connected |
+| Microchip (SAM D/E) | probe-rs | Hardware-unverified | Hardware-unverified | No board connected |
+| Renesas (RA) | probe-rs | Hardware-unverified | Hardware-unverified | No board connected |
+| TI (MSP432 / MSPM0 / CC26xx) | probe-rs | Hardware-unverified | Hardware-unverified | No board connected |
+| Espressif (ESP32 / C3 / C6) | none | Blocked | Blocked | No board; probe-rs has no ESP target or ESP USB-JTAG driver, and OpenOCD is not installed |
+
+“Hardware-unverified” means probe-rs has a built-in target and the selection logic resolves it, but the path has not been confirmed on real silicon. “Blocked” means no available transport can serve the part.
+- **Peripheral and expression views**: SVD-driven register tree, live expressions, memory browser, SWV / ITM trace, and a Cortex-M fault analyzer (CFSR / HFSR / MMFAR / BFAR).
+- **RTOS awareness**: FreeRTOS and Embassy task states, priorities, runtime share, and stack high-water marks.
+- **Disassembly and reverse engineering**: DWARF source-to-assembly mapping, linked-ELF disassembly, `-O0` vs `-O3` build diff, vector-table recovery, prologue scanning, Shannon entropy, FLIRT signatures, and an optional Ghidra headless bridge.
+
+### Simulation and PCB
+- **SPICE simulation**: schematic documents, hierarchical sheets, netlist generation, ngspice discovery (bundled, standard install locations, or `PATH`), and transient / AC-sweep / DC operating-point results.
+- **PCB layout**: board outline, layers, stackup, nets, traces, vias, ratsnest, and alignment / distribution tools.
+- **Footprints and libraries**: IPC-7351 footprint synthesis, MCU footprint generation, curated component library, and KiCad `.kicad_mod`, `.kicad_sym`, and `.kicad_pcb` parsing.
+- **KiCad process integration**: export `.kicad_pcb` / `.kicad_sch` / project files, run real `kicad-cli pcb drc`, and export RS-274X Gerber and Excellon drill files.
+- **Fabrication output**: BOM generation, Gerber parsing, and 3D board visualization.
+
+### Workbench
+- **Project Explorer**: recursive disk tree, context menus, inline rename (`F2`), delete confirmation, and drag-and-drop within the tree and from Windows Explorer.
+- **Tabbed editor**: dirty indicators, syntax coloring for C/C++/Rust, gutter breakpoints, and diagnostic badges.
+- **Serial terminal**: native Win32 COM monitoring, timestamped TX/RX, hex or ASCII display, selectable line endings, and a real-time plotter.
+- **Driver helper**: WinUSB INF generation and device-status assessment without a third-party kernel driver.
 
 ---
 
@@ -34,12 +79,11 @@ A cross-platform embedded development environment natively compiled for **Window
 ## 🚀 Quick Start Guide
 
 ### 1. Prerequisites
-1. **Docker Desktop on Windows ARM64**: Required for remote builds.
-   - If Docker is offline, the IDE displays a guided banner: `"Build server not running. Start Docker Desktop, then click Retry."`
-2. **ST-LINK Debug Probe**:
-   - Ensure **WinUSB** driver is bound to **Interface 0 only** using Zadig. Never bind to mass-storage or COM interfaces.
-3. **USB-TTL Adapter**:
-   - CH340, CP2102, or FTDI adapter for USART1 serial monitor.
+1. **A local ARM toolchain**: either place `arm-none-eabi-gcc` under `toolchains/stm32/<version>/bin/`, install the Arm GNU Toolchain, or add it to `PATH`. The Toolchain view reports which family, version, and origin (Bundled or Local) was found.
+2. **ST-LINK Debug Probe**: bind **WinUSB** to **Interface 0 only** using Zadig. Never bind the mass-storage or COM interfaces.
+3. **USB-TTL Adapter** (optional): CH340, CP2102, or FTDI for the USART1 serial monitor and AN3155 UART ISP flashing.
+4. **KiCad CLI** (optional, PCB workspace): install `kicad-cli` to enable real DRC and Gerber / drill export.
+5. **ngspice** (optional, Simulation workspace): bundled under `toolchains/ngspice/`, installed system-wide, or on `PATH`.
 
 ### 2. Launching the IDE
 Run the PowerShell launcher script:
@@ -53,7 +97,7 @@ Or start the compiled executable directly:
 
 ### 3. Blue Pill Project Templates
 Shipped under `projects/templates/`:
-- **Bare-metal C (`stm32f103c8_baremetal`)**: Register-level C firmware citing RM0008 sections, startup assembly (`startup_stm32f103c8.s`), linker script (`linker.ld`, 64 KB Flash, 20 KB RAM), blinking PC13 at 1 Hz, transmitting `"HELLO\r\n"`, and echoing `"PING"` → `"PONG\r\n"`.
+- **Bare-metal C (`stm32f103c8_baremetal`)**: register-level C firmware citing RM0008 sections, startup assembly (`startup_stm32f103c8.s`), linker script (`linker.ld`, 64 KB Flash, 20 KB RAM), blinking PC13 at 1 Hz, transmitting `"HELLO\r\n"`, and echoing `"PING"` → `"PONG\r\n"`.
 - **Rust (`stm32f103c8_rust`)**: `thumbv7m-none-eabi` target with `cortex-m-rt`, `stm32f1xx-hal`, and pinned `Cargo.lock`.
 
 ---
@@ -62,10 +106,10 @@ Shipped under `projects/templates/`:
 
 | Action | Toolbar Button | Menu Path | Shortcut | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| **Build** | `🔨 Build` | `Project ▸ Build` | `Ctrl+B` or `F7` | Compiles source files remotely or locally |
+| **Build** | `🔨 Build` | `Project ▸ Build` | `Ctrl+B` or `F7` | Compiles source files with the local toolchain |
 | **Run** | `▶ Run` | `Run ▸ Run` | `Ctrl+F5` | Auto-builds, flashes, resets, and opens Monitor |
 | **Flash** | `⚡ Flash` | `Run ▸ Flash Target` | `F5` | Writes firmware via probe or UART bootloader |
-| **Debug** | `🐞 Debug` | `Run ▸ Start Debugging` | `F11` | Halts core, loads registers, and opens Debug view |
+| **Debug** | `🐞 Debug` | `Run ▸ Start Debugging` | `F11` | Attaches the selected transport, halts the core, loads real registers, and opens Debug view |
 | **Save** | `💾 Save` | `File ▸ Save` | `Ctrl+S` | Saves active editor buffer to disk |
 | **New Project** | `✨ New▾` | `File ▸ New Project` | `Ctrl+N` | Opens MCU Project Wizard |
 | **Detach** | `⏏ Detach` | `Hardware ▸ Detach` | — | Safely releases USB and COM handles before unplugging |
@@ -74,13 +118,20 @@ Shipped under `projects/templates/`:
 
 ## 🧪 Verification & Acceptance Tests
 
-All 12 crates in the workspace are validated with automated test suites:
+The workspace contains 18 crates under `ide/crates/`, validated with automated test suites:
+
 ```powershell
 cargo test --workspace
+cargo clippy --workspace -- -D warnings
+cargo fmt --all -- --check
 ```
-- `core-detect`: Validates `DBGMCU_IDCODE` decoders for F0, F1, F3, F4, L4, and G4.
-- `core-build`: Validates target triples (`M3` → `thumbv7m-none-eabi`, `M0` → `thumbv6m-none-eabi`, `M4/M7` → `thumbv7em-none-eabihf`).
-- `core-project`: Validates schema v2 auto-migration, relative `project_dir` resolution, and template generation.
-- `core-debug`: Validates ST-LINK protocol packet framing, register extraction (`DCRSR`/`DCRDR`), and flash algorithms.
-- `core-flash`: Validates multi-tier fallback chains.
-- `core-serial`: Validates Windows Registry COM port enumeration and telemetry buffer formatting.
+
+Representative coverage:
+- `core-detect`: `DBGMCU_IDCODE` decoders for F0, F1, F3, F4, L4, and G4.
+- `core-build`: target triples (`M3` → `thumbv7m-none-eabi`, `M0` → `thumbv6m-none-eabi`, `M4/M7` → `thumbv7em-none-eabihf`) and local-build execution without WSL or Docker.
+- `core-project`: schema migration, relative `project_dir` resolution, and template generation.
+- `core-debug`: transport selection (native ST-LINK, probe-rs, blocked OpenOCD), register snapshots, real hardware breakpoints through probe-rs, ST-LINK packet framing (`DCRSR` / `DCRDR`), and hardware tests that skip when no probe is attached.
+- `core-flash`: layered backend selection and AN3155 / ESP / UF2 protocol handling.
+- `core-pcb`: IPC-7351 synthesis, KiCad parsing and export, DRC integration, and Gerber / Excellon output.
+- `core-simulation`: ngspice discovery, netlist generation, and known-answer numerical validation.
+- `core-serial`: Windows COM port enumeration and telemetry buffer formatting.

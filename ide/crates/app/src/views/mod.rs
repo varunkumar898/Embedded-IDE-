@@ -3,7 +3,6 @@
 pub mod build_analyzer;
 pub mod console_view;
 pub mod debug_config_dialog;
-pub mod debug_view;
 pub mod disasm_view;
 pub mod driver_helper_view;
 pub mod editor;

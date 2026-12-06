@@ -8,3 +8,5 @@ license.workspace = true
 thiserror = { workspace = true }
 serde = { workspace = true }
 core-project = { path = "../core-project" }
+gimli = { workspace = true }
+object = { workspace = true }

@@ -350,6 +350,47 @@ impl CMakeOrchestrator {
         ))
     }
 
+    /// Reads the C compiler pinned by an existing CMakeCache.txt, if present.
+    pub fn cached_c_compiler(build_dir: &Path) -> Option<String> {
+        let content = std::fs::read_to_string(build_dir.join("CMakeCache.txt")).ok()?;
+        content.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix("CMAKE_C_COMPILER:")
+                .and_then(|rest| rest.split_once('='))
+                .map(|(_, value)| value.trim().to_string())
+        })
+    }
+
+    /// Cleans the cache when it pins a different C compiler than the one the
+    /// generated toolchain file specifies. CMake keeps the cached compiler even
+    /// when CMAKE_TOOLCHAIN_FILE changes, which silently builds with a host
+    /// compiler such as cc.exe instead of arm-none-eabi-gcc.
+    pub fn clean_cache_if_compiler_mismatch(build_dir: &Path, expected: &Path) -> Option<String> {
+        let cached = Self::cached_c_compiler(build_dir)?;
+        if Self::same_tool_path(Path::new(&cached), expected) {
+            return None;
+        }
+        Self::clean_stale_cache(
+            build_dir,
+            &format!(
+                "C compiler mismatch: cached '{cached}', expected '{}'",
+                expected.display()
+            ),
+        )
+        .ok()
+    }
+
+    fn same_tool_path(a: &Path, b: &Path) -> bool {
+        if let (Ok(canonical_a), Ok(canonical_b)) =
+            (std::fs::canonicalize(a), std::fs::canonicalize(b))
+        {
+            return canonical_a == canonical_b;
+        }
+        a.to_string_lossy()
+            .replace('\\', "/")
+            .eq_ignore_ascii_case(&b.to_string_lossy().replace('\\', "/"))
+    }
+
     /// Prepares build directory: verifies generator, auto-regenerates if cache is stale, and returns log messages
     pub fn prepare_build_directory_with_logs(
         build_dir: &Path,
@@ -679,6 +720,52 @@ mod tests {
             "CMakeFiles directory must be deleted"
         );
         assert!(msg.contains("Cleaned stale CMake cache"));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_clean_cache_if_compiler_mismatch() {
+        let temp_dir = std::env::temp_dir().join("test_compiler_mismatch_cache");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(temp_dir.join("CMakeFiles")).unwrap();
+        let cache_file = temp_dir.join("CMakeCache.txt");
+        std::fs::write(
+            &cache_file,
+            "CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_C_COMPILER:STRING=C:/msys64/ucrt64/bin/cc.exe\n",
+        )
+        .unwrap();
+
+        let expected = PathBuf::from(
+            "C:/Program Files (x86)/Arm GNU Toolchain arm-none-eabi/14.2 rel1/bin/arm-none-eabi-gcc.exe",
+        );
+        let msg = CMakeOrchestrator::clean_cache_if_compiler_mismatch(&temp_dir, &expected);
+        assert!(
+            msg.is_some(),
+            "A host-compiler cache must be cleaned before configure"
+        );
+        assert!(!cache_file.exists(), "CMakeCache.txt must be deleted");
+        assert!(
+            !temp_dir.join("CMakeFiles").exists(),
+            "CMakeFiles directory must be deleted"
+        );
+
+        // A matching compiler with different slash direction must be preserved.
+        std::fs::create_dir_all(temp_dir.join("CMakeFiles")).unwrap();
+        std::fs::write(
+            &cache_file,
+            format!(
+                "CMAKE_C_COMPILER:STRING={}\n",
+                expected.display().to_string().replace('/', "\\")
+            ),
+        )
+        .unwrap();
+        let msg = CMakeOrchestrator::clean_cache_if_compiler_mismatch(&temp_dir, &expected);
+        assert!(
+            msg.is_none(),
+            "A matching compiler must not clean the cache"
+        );
+        assert!(cache_file.exists());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

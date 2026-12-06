@@ -38,6 +38,16 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 camino = { version = "1.1", features = ["serde1"] }
 regex = "1.11"
 crossbeam-channel = "0.5"
+probe-rs = { version = "0.32", default-features = false, features = [
+    "builtin-targets",
+    "cmsisdap_v1",
+] }
+gimli = "0.34"
+object = { version = "0.41", default-features = false, features = [
+    "read_core",
+    "elf",
+    "std",
+] }
 
 [workspace.metadata.dist]
 cargo-dist-version = "0.28.0"

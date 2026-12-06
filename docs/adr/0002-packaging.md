@@ -40,7 +40,7 @@ One of the most persistent complaints with embedded tools on Windows is driver m
 ## Consequences
 
 ### Positive
-- Ultra-compact binary distribution: entire IDE is under 30MB packaged (compared to 300MB+ for Eclipse/CubeIDE or VS Code).
+- Ultra-compact binary distribution: the entire IDE packages under 30MB.
 - Instant startup (< 200ms cold start) compared to Java- or Electron-based IDEs.
 - Painless driver installation through guided WinUSB generation and udev rules.
 - Fully functional in air-gapped lab environments with bundled SVDs and device definitions.

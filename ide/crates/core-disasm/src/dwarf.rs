@@ -55,13 +55,27 @@ impl DwarfLineTable {
             .map(|entry| (entry.file.as_str(), entry.line))
     }
 
-    /// Look up all instruction addresses originating from a source line
+    /// Look up all instruction addresses originating from a source line.
+    ///
+    /// DWARF normally stores the path that the compiler saw (often an absolute
+    /// path), while the editor only knows the tab's file name. Match on the
+    /// full path, a path suffix, or the base name so a normal editor gutter
+    /// click resolves without the user re-typing build paths.
     pub fn source_to_addresses(&self, file: &str, line: u32) -> Vec<u64> {
-        self.line_entries
+        let mut addresses: Vec<u64> = self
+            .line_entries
             .iter()
-            .filter(|e| e.file == file && e.line == line)
+            .filter(|e| e.line == line && file_matches(&e.file, file))
             .map(|e| e.address)
-            .collect()
+            .collect();
+        addresses.sort_unstable();
+        addresses.dedup();
+        addresses
+    }
+
+    /// Lowest real address for a source line, suitable for a hardware breakpoint.
+    pub fn first_address_for_source(&self, file: &str, line: u32) -> Option<u64> {
+        self.source_to_addresses(file, line).into_iter().next()
     }
 
     /// Find containing function for an address
@@ -120,6 +134,32 @@ impl DwarfLineTable {
     }
 }
 
+/// Does a DWARF-stored path refer to the editor's `wanted` file?
+///
+/// Handles absolute DWARF paths, Windows separators, and case-insensitive
+/// file systems, without letting `main.c` match `not_main.c`.
+fn file_matches(stored: &str, wanted: &str) -> bool {
+    let stored = stored.replace('\\', "/");
+    let wanted = wanted.replace('\\', "/");
+
+    if stored.eq_ignore_ascii_case(&wanted) {
+        return true;
+    }
+
+    let stored_lower = stored.to_ascii_lowercase();
+    let wanted_lower = wanted.to_ascii_lowercase();
+
+    if wanted_lower.contains('/') {
+        stored_lower.ends_with(&format!("/{wanted_lower}"))
+    } else {
+        base_name(&stored_lower) == wanted_lower
+    }
+}
+
+fn base_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +174,19 @@ mod tests {
 
         let addrs = table.source_to_addresses("src/main.c", 24);
         assert_eq!(addrs, vec![0x08000116, 0x08000118]);
+        assert_eq!(
+            table.source_to_addresses("src\\main.c", 24),
+            vec![0x08000116, 0x08000118]
+        );
+        assert_eq!(
+            table.source_to_addresses("main.c", 24),
+            vec![0x08000116, 0x08000118]
+        );
+        assert!(table.source_to_addresses("not_main.c", 24).is_empty());
+        assert_eq!(
+            table.first_address_for_source("main.c", 24),
+            Some(0x08000116)
+        );
 
         let func = table.find_function(0x08000108).unwrap();
         assert_eq!(func.name, "main");

@@ -70,6 +70,51 @@ impl DeviceDiscovery {
             }
         }
 
+        // probe-rs sees probes the WinUSB-only ST-LINK scan cannot: J-Link,
+        // CMSIS-DAP/DAPLink, FTDI, Black Magic, WCH-Link, ...
+        for info in probe_rs::probe::list::Lister::new().list_all() {
+            let duplicate = info.serial_number.as_ref().is_some_and(|serial| {
+                probes.iter().any(|p| {
+                    p.serial_number
+                        .as_deref()
+                        .is_some_and(|existing| existing.eq_ignore_ascii_case(serial))
+                })
+            });
+            if duplicate {
+                continue;
+            }
+
+            let name = info.identifier.to_ascii_lowercase();
+            let probe_type = if name.contains("st-link") || name.contains("stlink") {
+                ProbeType::StLinkV3
+            } else if name.contains("j-link") || name.contains("jlink") {
+                ProbeType::JLink
+            } else if name.contains("cmsis") || name.contains("dap") {
+                ProbeType::CmsisDapV1
+            } else if name.contains("ftdi") {
+                ProbeType::Ftdi
+            } else if name.contains("esp") {
+                ProbeType::EspUsbJtag
+            } else {
+                ProbeType::UsbSerial
+            };
+
+            let serial = info.serial_number.clone();
+            let identifier = serial
+                .clone()
+                .unwrap_or_else(|| format!("{:04x}:{:04x}", info.vendor_id, info.product_id));
+            probes.push(ProbeDescriptor {
+                probe_type,
+                identifier,
+                serial_number: serial,
+                description: format!(
+                    "{} [{:04X}:{:04X}]",
+                    info.identifier, info.vendor_id, info.product_id
+                ),
+                requires_driver_fix: false,
+            });
+        }
+
         probes
     }
 

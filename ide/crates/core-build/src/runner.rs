@@ -85,6 +85,11 @@ impl CMakeBuildRunner {
     where
         F: FnMut(BuildLogEntry),
     {
+        // CMake resolves a relative CMAKE_TOOLCHAIN_FILE against the build
+        // directory, not against the process working directory. Anchor the
+        // project path before deriving the build and toolchain paths so a
+        // workspace-relative project_dir cannot produce a missing file.
+        let project_dir = std::path::absolute(project_dir)?;
         let build_dir = project_dir.join("build").join(&project.active_config);
         std::fs::create_dir_all(&build_dir)?;
 
@@ -190,6 +195,17 @@ impl CMakeBuildRunner {
             });
         }
 
+        // CMake keeps the cached compiler even when the toolchain file changes.
+        // If a previous build used a host compiler (for example cc.exe), drop the
+        // cache so this configure actually uses arm-none-eabi-gcc.
+        if let Some(clean_msg) =
+            crate::cmake::CMakeOrchestrator::clean_cache_if_compiler_mismatch(&build_dir, &gcc_path)
+        {
+            let clean_entry = BuildLogEntry::warning(clean_msg);
+            line_callback(clean_entry.clone());
+            logs.push(clean_entry);
+        }
+
         let info_entry = BuildLogEntry::info(format!(
             "Configuring CMake with generator '{}' for STM32 target {} ({}) using toolchain file '{}'...",
             generator.name(),
@@ -207,7 +223,7 @@ impl CMakeBuildRunner {
             .arg("-B")
             .arg(&build_dir)
             .arg("-S")
-            .arg(project_dir)
+            .arg(&project_dir)
             .arg("-G")
             .arg(generator.name())
             .arg(format!("-DCMAKE_TOOLCHAIN_FILE={}", toolchain_file_str))
@@ -356,7 +372,7 @@ impl CMakeBuildRunner {
                             BuildLogEntry::info(format!("[VALIDATION] {}", proof_msg));
                         line_callback(proof_entry.clone());
                         logs.push(proof_entry);
-                        let rel = art_path.strip_prefix(project_dir).unwrap_or(art_path);
+                        let rel = art_path.strip_prefix(&project_dir).unwrap_or(art_path);
                         final_artifact_rel = Some(rel.to_string_lossy().replace('\\', "/"));
                     }
                     Err(fail_msg) => {

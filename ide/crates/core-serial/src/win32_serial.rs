@@ -98,8 +98,12 @@ mod windows_impl {
                 StopBits::Two => TWOSTOPBITS,
             };
 
-            // Enable binary transfer (bit 0 of _bitfield)
+            // Enable binary transfer (bit 0) and parity checking (bit 1) when
+            // a parity mode is selected. AN3155 needs EVEN parity on the wire.
             dcb._bitfield |= 1;
+            if config.parity != Parity::None {
+                dcb._bitfield |= 1 << 1;
+            }
 
             if unsafe { SetCommState(handle, &dcb) }.is_err() {
                 unsafe {

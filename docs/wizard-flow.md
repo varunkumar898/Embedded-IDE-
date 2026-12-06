@@ -1,6 +1,6 @@
 # First-Launch Welcome & New Embedded Project Wizard Flow
 
-This document specifies the exact flow and architecture of the STM32CubeIDE-class First-Launch & New Embedded Project Wizard in **Embedded IDE**.
+This document specifies the exact flow and architecture of the First-Launch & New Embedded Project Wizard in **Embedded IDE**.
 
 ---
 
