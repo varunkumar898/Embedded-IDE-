@@ -13,18 +13,26 @@ pub struct NewProjectWizardState {
     pub selected_language: Language,
     pub selected_framework: Framework,
     pub output_dir: String,
+    pub use_custom_linker: bool,
+    pub custom_linker_path: String,
+    pub custom_flash_kb: u32,
+    pub custom_ram_kb: u32,
 }
 
 impl Default for NewProjectWizardState {
     fn default() -> Self {
         Self {
-            project_name: "stm32f401-blink".into(),
+            project_name: "my_embedded_app".into(),
             selected_vendor: TargetVendor::Stm32,
             selected_part: "STM32F401RE".into(),
             mcu_filter: String::new(),
             selected_language: Language::C,
             selected_framework: Framework::Stm32CubeHal,
             output_dir: "c:/Users/varun/Desktop/Embedded IDE/projects".into(),
+            use_custom_linker: false,
+            custom_linker_path: String::new(),
+            custom_flash_kb: 64,
+            custom_ram_kb: 8,
         }
     }
 }
@@ -199,12 +207,46 @@ impl NewProjectWizard {
                     });
             });
 
+            ui.add_space(6.0);
+
+            ui.group(|ui| {
+                ui.checkbox(
+                    &mut state.use_custom_linker,
+                    "Custom Board / Custom Linker Script (.ld)",
+                );
+                if state.use_custom_linker {
+                    egui::Grid::new("wizard_custom_linker_grid")
+                        .min_col_width(130.0)
+                        .show(ui, |ui| {
+                            ui.label("Linker Script (.ld):");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut state.custom_linker_path)
+                                    .hint_text("Optional path to custom .ld (or leave blank to generate)"),
+                            );
+                            ui.end_row();
+
+                            if state.custom_linker_path.trim().is_empty() {
+                                ui.label("Custom Flash / RAM (KB):");
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::DragValue::new(&mut state.custom_flash_kb).range(4..=16384).suffix(" KB Flash"));
+                                    ui.add(egui::DragValue::new(&mut state.custom_ram_kb).range(2..=4096).suffix(" KB RAM"));
+                                });
+                                ui.end_row();
+                            }
+                        });
+                }
+            });
+
             ui.add_space(ObsidianTokens::SPACE_12);
 
             ui.horizontal(|ui| {
                 if GlassPrimitives::glass_button(ui, "🚀 Create & Initialize Project").clicked() {
                     if let Ok(dev) = db.get(&state.selected_part) {
-                        let target_mcu = dev.to_target_mcu();
+                        let mut target_mcu = dev.to_target_mcu();
+                        if state.use_custom_linker && state.custom_linker_path.trim().is_empty() {
+                            target_mcu.flash_bytes = u64::from(state.custom_flash_kb) * 1024;
+                            target_mcu.ram_bytes = u64::from(state.custom_ram_kb) * 1024;
+                        }
                         let proj_path = camino::Utf8PathBuf::from(&state.output_dir).join(&state.project_name);
                         created_opts = Some(ProjectTemplateOptions {
                             name: state.project_name.clone(),

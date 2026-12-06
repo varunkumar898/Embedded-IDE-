@@ -355,10 +355,9 @@ impl FirstRunWizard {
         }
     }
 
-    fn render_wizard_header(ui: &mut Ui, state: &FirstRunWizardState, db: &DeviceDatabase) {
-        let family_display = Self::resolve_family(state, db);
+    fn render_wizard_header(ui: &mut Ui, state: &FirstRunWizardState, _db: &DeviceDatabase) {
         ui.horizontal(|ui| {
-            let header_title = format!("Embedded IDE — {} Board & Target Setup", family_display);
+            let header_title = "Embedded IDE — Target & Framework Setup";
             ui.heading(
                 RichText::new(header_title)
                     .color(MatteBlackTheme::TEXT_0)

@@ -11,6 +11,22 @@ pub struct ProjectTemplateOptions {
     pub output_dir: Utf8PathBuf,
 }
 
+pub fn generate_project_with_linker(
+    opts: &ProjectTemplateOptions,
+    custom_linker_path: Option<&str>,
+) -> Result<ProjectConfig, ProjectError> {
+    let config = generate_project(opts)?;
+    if let Some(custom_path) = custom_linker_path {
+        let trimmed = custom_path.trim();
+        if !trimmed.is_empty() {
+            let content = fs::read_to_string(trimmed)?;
+            let ld_file = opts.output_dir.join("linker.ld");
+            fs::write(ld_file.as_std_path(), content)?;
+        }
+    }
+    Ok(config)
+}
+
 pub fn generate_project(opts: &ProjectTemplateOptions) -> Result<ProjectConfig, ProjectError> {
     let project_dir = &opts.output_dir;
     fs::create_dir_all(project_dir.as_std_path())?;

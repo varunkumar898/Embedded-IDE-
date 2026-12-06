@@ -37,7 +37,7 @@ use core_flash::{
     FlashingBackend, FlashingProtocol, Stm32OptionBytes,
 };
 use core_lsp::{LspManager, LspServerKind};
-use core_project::{generate_project, Framework, Language, ProjectConfig, TargetMcu, TargetVendor};
+use core_project::{Framework, Language, ProjectConfig, TargetMcu, TargetVendor};
 use core_re::{
     CortexMVectorTable, DecompiledFunction, DecompilerEngine, DiscoveredFunction, EntropyAnalyzer,
     EntropyProfile, ExtractedString, FlirtMatcher, FunctionPrologueScanner, GhidraHeadlessBridge,
@@ -1073,13 +1073,25 @@ src/main.c:35:13:MX_GPIO_Init	24	static
         let family_name = new_proj.target.family.clone();
         let framework = new_proj.framework;
 
-        // 1. Update active project & clear previous project's stale build/flash state
+        // 1. Update active project & clear previous project's stale build/flash/analysis state
         self.active_project = Some(new_proj.clone());
         self.build_logs.clear();
         self.build_status = "IDLE".into();
         self.last_artifact_path = None;
         self.flash_status_msg = None;
         self.target_unknown = false;
+        self.stack_records.clear();
+        self.complexity_records.clear();
+        self.disassembly.clear();
+        self.disasm_dwarf_table = DwarfLineTable::default();
+        self.disasm_compiler_output.clear();
+        self.rtos_tasks.clear();
+        self.svd_peripherals.clear();
+        self.re_vectors = None;
+        self.re_entropy_profile.blocks.clear();
+        self.re_functions.clear();
+        self.re_decompiled_functions.clear();
+        self.re_flirt_matches.clear();
 
         // Auto-bind serial monitor & flash port if a matching device is already connected
         let scanned = core_detect::UnifiedDetector::scan(&self.family_registry);
@@ -4273,7 +4285,14 @@ impl eframe::App for EmbeddedIdeApp {
                         &mut self.new_project_wizard_state,
                         &self.device_db,
                     ) {
-                        if let Ok(new_proj) = generate_project(&opts) {
+                        let custom_ld = if self.new_project_wizard_state.use_custom_linker {
+                            Some(self.new_project_wizard_state.custom_linker_path.as_str())
+                        } else {
+                            None
+                        };
+                        if let Ok(new_proj) =
+                            core_project::generate_project_with_linker(&opts, custom_ld)
+                        {
                             let lang = new_proj.language;
                             self.apply_target_changed(new_proj, lang);
                             self.show_new_project_wizard = false;
