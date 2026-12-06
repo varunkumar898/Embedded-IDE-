@@ -1073,8 +1073,41 @@ src/main.c:35:13:MX_GPIO_Init	24	static
         let family_name = new_proj.target.family.clone();
         let framework = new_proj.framework;
 
-        // 1. Update active project
+        // 1. Update active project & clear previous project's stale build/flash state
         self.active_project = Some(new_proj.clone());
+        self.build_logs.clear();
+        self.build_status = "IDLE".into();
+        self.last_artifact_path = None;
+        self.flash_status_msg = None;
+        self.target_unknown = false;
+
+        // Auto-bind serial monitor & flash port if a matching device is already connected
+        let scanned = core_detect::UnifiedDetector::scan(&self.family_registry);
+        if let Some(port) = scanned.iter().find_map(|d| {
+            let matches_chip = d.inferred_chip.as_deref() == Some(part_num.as_str());
+            let matches_fam = d.inferred_family.as_deref() == Some(family_name.as_str());
+            if matches_chip || matches_fam || scanned.len() == 1 {
+                d.available_paths.iter().find_map(|p| match p {
+                    core_detect::CommunicationPath::SerialMonitor { port_name, .. }
+                    | core_detect::CommunicationPath::UartBootloaderFlash { port_name, .. } => {
+                        Some(port_name.clone())
+                    }
+                    _ => None,
+                })
+            } else {
+                None
+            }
+        }) {
+            self.serial_config.port_name = port.clone();
+            self.flash_selected_port = port;
+        } else if self.serial_config.port_name == "No serial port"
+            || self.serial_config.port_name.is_empty()
+        {
+            if let Some(first_port) = self.available_serial_ports.first() {
+                self.serial_config.port_name = first_port.port_name.clone();
+                self.flash_selected_port = first_port.port_name.clone();
+            }
+        }
 
         // 2. Update active device definition (if in DB)
         self.active_device = self.device_db.get(&part_num).cloned().ok();
@@ -4241,14 +4274,9 @@ impl eframe::App for EmbeddedIdeApp {
                         &self.device_db,
                     ) {
                         if let Ok(new_proj) = generate_project(&opts) {
-                            let part_num = new_proj.target.part_number.clone();
-                            self.active_project = Some(new_proj);
-                            self.active_device = self.device_db.get(&part_num).cloned().ok();
-                            self.available_cores = MultiCoreManager::cores_for_device(&part_num);
-                            self.active_core_id = 0;
-                            self.target_unknown = false;
+                            let lang = new_proj.language;
+                            self.apply_target_changed(new_proj, lang);
                             self.show_new_project_wizard = false;
-                            self.handle_open_file("main.c");
                         }
                     }
                 });
