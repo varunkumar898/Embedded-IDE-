@@ -553,8 +553,10 @@ impl EmbeddedIdeApp {
 
         match next {
             core_project::WorkspaceMode::PcbDesign => {
-                // Sync active Simulation schematic netlist into PCB board on mode switch
-                if !self.simulation_view_state.schematic.components.is_empty() {
+                // Sync active Simulation schematic netlist into PCB board on mode switch only when coupled
+                if self.couple_all_environments
+                    && !self.simulation_view_state.schematic.components.is_empty()
+                {
                     let mcu_cfg = self
                         .simulation_view_state
                         .schematic
