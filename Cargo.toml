@@ -40,6 +40,7 @@ regex = "1.11"
 crossbeam-channel = "0.5"
 probe-rs = { version = "0.32", default-features = false, features = [
     "builtin-targets",
+    "builtin-formats",
     "cmsisdap_v1",
 ] }
 gimli = "0.34"

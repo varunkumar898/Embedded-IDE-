@@ -21,15 +21,11 @@ pub struct ProbeRsFlashingBackend;
 
 impl FlashingBackend for ProbeRsFlashingBackend {
     fn name(&self) -> &'static str {
-        "probe-rs"
+        "probe-rs (in-process)"
     }
 
     fn is_available(&self) -> bool {
-        Command::new("probe-rs")
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+        !probe_rs::probe::list::Lister::new().list_all().is_empty()
     }
 
     fn flash(
@@ -42,7 +38,7 @@ impl FlashingBackend for ProbeRsFlashingBackend {
         let mut progress = Vec::new();
         progress.push(FlashProgress {
             stage: format!(
-                "Connecting to {} via probe-rs ({:?})...",
+                "Attaching to {} via in-process probe-rs ({})...",
                 device.part_number, probe.identifier
             ),
             percentage: 15.0,
@@ -50,64 +46,95 @@ impl FlashingBackend for ProbeRsFlashingBackend {
             total_bytes: binary_data.len(),
         });
 
-        // Stage binary in temporary file
-        let temp_bin = std::env::temp_dir().join(format!("fw_flash_{}.bin", std::process::id()));
-        fs::write(&temp_bin, binary_data).map_err(|e| FlashError::WriteFailed(0, e.to_string()))?;
-
-        let mut cmd = Command::new("probe-rs");
-        cmd.arg("download")
-            .arg("--chip")
-            .arg(&device.part_number)
-            .arg(&temp_bin);
-
-        if let Some(ref sn) = probe.serial_number {
-            cmd.arg("--probe").arg(sn);
+        let lister = probe_rs::probe::list::Lister::new();
+        let all_probes = lister.list_all();
+        if all_probes.is_empty() {
+            return Err(FlashError::Probe(
+                "No debug probe found by probe-rs. Check USB connection and WinUSB driver binding."
+                    .into(),
+            ));
         }
 
-        if options.verify {
-            cmd.arg("--verify");
+        let chosen = if let Some(ref sn) = probe.serial_number {
+            all_probes
+                .iter()
+                .find(|p| p.serial_number.as_deref() == Some(sn.as_str()))
+                .unwrap_or(&all_probes[0])
+        } else {
+            &all_probes[0]
+        };
+
+        let probe_handle = chosen
+            .open()
+            .map_err(|e| FlashError::Probe(format!("Failed to open probe: {}", e)))?;
+
+        let mut session = probe_handle
+            .attach(&device.part_number, probe_rs::Permissions::default())
+            .map_err(|e| {
+                FlashError::Probe(format!(
+                    "Failed to attach to target '{}': {}",
+                    device.part_number, e
+                ))
+            })?;
+
+        let mut dl_opts = probe_rs::flashing::DownloadOptions::default();
+        dl_opts.verify = options.verify;
+
+        let is_elf = binary_data.starts_with(b"\x7fELF");
+        if is_elf {
+            let temp_elf = std::env::temp_dir()
+                .join(format!("embedded_ide_probe_rs_{}.elf", std::process::id()));
+            std::fs::write(&temp_elf, binary_data).map_err(|e| {
+                FlashError::WriteFailed(0, format!("Failed to stage temp ELF: {}", e))
+            })?;
+            let res = probe_rs::flashing::download_file_with_options(
+                &mut session,
+                &temp_elf,
+                probe_rs::flashing::ElfLoader(probe_rs::flashing::ElfOptions::default()),
+                dl_opts,
+            );
+            let _ = std::fs::remove_file(&temp_elf);
+            res.map_err(|e| FlashError::WriteFailed(0, format!("ELF flash failed: {}", e)))?;
+        } else {
+            let base = if options.target_base_address == 0 {
+                0x0800_0000
+            } else {
+                options.target_base_address
+            };
+            let mut loader = session.target().flash_loader();
+            loader
+                .add_data(base, binary_data)
+                .map_err(|e| FlashError::WriteFailed(base, format!("BIN load error: {}", e)))?;
+            loader.commit(&mut session, dl_opts).map_err(|e| {
+                FlashError::WriteFailed(base, format!("Flash commit failed: {}", e))
+            })?;
         }
 
-        let out_res = cmd.output();
-        let _ = fs::remove_file(&temp_bin);
+        progress.push(FlashProgress {
+            stage: format!(
+                "probe-rs programmed{} {} bytes to {} successfully.",
+                if options.verify { " & verified" } else { "" },
+                binary_data.len(),
+                device.part_number
+            ),
+            percentage: 90.0,
+            bytes_written: binary_data.len(),
+            total_bytes: binary_data.len(),
+        });
 
-        match out_res {
-            Ok(out) if out.status.success() => {
-                progress.push(FlashProgress {
-                    stage: format!(
-                        "probe-rs programmed & verified {} bytes successfully.",
-                        binary_data.len()
-                    ),
-                    percentage: 90.0,
-                    bytes_written: binary_data.len(),
-                    total_bytes: binary_data.len(),
-                });
-
-                if options.reset_after_flash {
-                    let mut reset_cmd = Command::new("probe-rs");
-                    reset_cmd
-                        .arg("reset")
-                        .arg("--chip")
-                        .arg(&device.part_number);
-                    let _ = reset_cmd.output();
-                    progress.push(FlashProgress {
-                        stage: "Target reset executed. Firmware running!".into(),
-                        percentage: 100.0,
-                        bytes_written: binary_data.len(),
-                        total_bytes: binary_data.len(),
-                    });
-                }
-                Ok(progress)
+        if options.reset_after_flash {
+            if let Ok(mut core) = session.core(0) {
+                let _ = core.reset();
             }
-            Ok(out) => {
-                let err = String::from_utf8_lossy(&out.stderr);
-                Err(FlashError::Probe(format!("probe-rs failed: {}", err)))
-            }
-            Err(e) => Err(FlashError::Probe(format!(
-                "probe-rs execution failed: {}",
-                e
-            ))),
+            progress.push(FlashProgress {
+                stage: "Target reset executed. Firmware running!".into(),
+                percentage: 100.0,
+                bytes_written: binary_data.len(),
+                total_bytes: binary_data.len(),
+            });
         }
+
+        Ok(progress)
     }
 }
 
@@ -752,7 +779,7 @@ mod tests {
     fn test_fallback_backend_initialization() {
         let backend = FallbackFlashingBackend::default();
         assert_eq!(backend.backends.len(), 4);
-        assert_eq!(backend.backends[0].name(), "probe-rs");
+        assert_eq!(backend.backends[0].name(), "probe-rs (in-process)");
         assert_eq!(backend.backends[1].name(), "OpenOCD");
         assert_eq!(backend.backends[2].name(), "STM32CubeProgrammer CLI");
         assert_eq!(backend.backends[3].name(), "Nucleo ST-LINK Mass Storage");
