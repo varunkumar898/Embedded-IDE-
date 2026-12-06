@@ -2971,13 +2971,13 @@ impl SimulationView {
                 Theme::trigger_delete_shake(ui.ctx());
             }
 
-            // Draw component symbol with crisp high-contrast engineering colors (no black-on-black)
+            // Draw component symbol with classic warm yellow/gold schematic contrast
             let body_stroke = Stroke::new(
                 if is_selected { 2.2_f32 } else { 1.6_f32 },
                 if is_selected {
-                    Theme::icon_amber()
+                    Theme::icon_cyan()
                 } else {
-                    Theme::icon_ivory()
+                    Theme::warn_text()
                 },
             );
 
