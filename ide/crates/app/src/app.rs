@@ -198,6 +198,9 @@ pub struct EmbeddedIdeApp {
     /// unverified family can only be flashed after the user deliberately
     /// opts that one family in via Settings.
     pub allow_unverified_family_flash: HashSet<String>,
+    /// When false (default), IDE, Circuit Simulation, and PCB Design keep
+    /// independent target configurations.
+    pub couple_all_environments: bool,
 
     // Disassembly State (Phase 5)
     pub current_pc: u64,
@@ -411,8 +414,9 @@ impl EmbeddedIdeApp {
             flash_progress_history: Vec::new(),
             flash_rdp_confirmation_text: String::new(),
             flash_status_msg: None,
-            allow_all_mcu_flashing: false,
+            allow_all_mcu_flashing: true,
             allow_unverified_family_flash: HashSet::new(),
+            couple_all_environments: false,
             current_pc: 0x08000100,
             disassembly: Vec::new(),
             disasm_mode: DisassemblyMode::SideBySide,
@@ -3629,17 +3633,31 @@ impl<'a> egui_dock::TabViewer for WorkbenchTabViewer<'a> {
                 });
             }
             WorkbenchTab::PinoutConfig => {
+                let target_label = self
+                    .app
+                    .active_device
+                    .as_ref()
+                    .map(|d| d.part_number.as_str())
+                    .or_else(|| {
+                        self.app
+                            .active_project
+                            .as_ref()
+                            .map(|p| p.target.part_number.as_str())
+                    })
+                    .unwrap_or("No MCU Selected");
                 ui.vertical_centered(|ui| {
                     ui.add_space(16.0_f32);
                     ui.label(
-                        RichText::new("📌 MCU PINOUT & CONFIGURATION (STM32F401RE LQFP64)")
+                        RichText::new(format!("📌 MCU PINOUT & CONFIGURATION ({})", target_label))
                             .color(MatteBlackTheme::TEXT_1)
                             .strong(),
                     );
                     ui.add_space(8.0_f32);
-                    ui.label("PA5: GPIO_Output (LD2 Green LED)");
-                    ui.label("PA2: USART2_TX (ST-LINK VCP)");
-                    ui.label("PA3: USART2_RX (ST-LINK VCP)");
+                    if self.app.active_device.is_none() && self.app.active_project.is_none() {
+                        ui.label("Connect a board or open a project to inspect pin assignments.");
+                    } else {
+                        ui.label(format!("Active Target: {}", target_label));
+                    }
                 });
             }
             WorkbenchTab::ClockTree => {
@@ -4386,6 +4404,9 @@ impl eframe::App for EmbeddedIdeApp {
                                                 core_detect::CommunicationPath::SerialMonitor { port_name, default_baud } => {
                                                     if ui.button(format!("📟 {}", path.short_label())).clicked() {
                                                         select_serial_mon = Some((port_name.clone(), *default_baud));
+                                                        if let Some(ref c) = dev.inferred_chip {
+                                                            select_chip = Some(c.clone());
+                                                        }
                                                     }
                                                 }
                                                 core_detect::CommunicationPath::MassStorageFlash { drive_path, board_label } => {
@@ -4436,6 +4457,7 @@ impl eframe::App for EmbeddedIdeApp {
             }
             if let Some((port, baud)) = select_serial_mon {
                 self.serial_config.port_name = port.clone();
+                self.flash_selected_port = port.clone();
                 self.serial_config.baud_rate = baud;
                 self.active_perspective = Perspective::Monitor;
                 self.connect_status_msg =
@@ -4653,6 +4675,20 @@ impl eframe::App for EmbeddedIdeApp {
                             }
 
                             ui.separator();
+                            ui.checkbox(
+                                &mut self.allow_all_mcu_flashing,
+                                "Allow flashing all MCU families",
+                            );
+                            if ui
+                                .checkbox(
+                                    &mut self.couple_all_environments,
+                                    "Couple IDE + Simulation + PCB Target",
+                                )
+                                .changed()
+                            {
+                                self.simulation_view_state.couple_all_environments =
+                                    self.couple_all_environments;
+                            }
                             let (active_family, _) = self.active_family_hardware_status();
                             let family_key = active_family.to_uppercase();
                             let mut family_allowed =
@@ -4838,6 +4874,18 @@ impl eframe::App for EmbeddedIdeApp {
                                     self.build_logs.clear();
                                     self.build_status = "CLEANED".into();
                                     ui.close_menu();
+                                }
+                                ui.separator();
+                                if ui
+                                    .checkbox(
+                                        &mut self.couple_all_environments,
+                                        "🔗 Couple IDE + Simulation + PCB Target",
+                                    )
+                                    .on_hover_text("Synchronize target MCU selection across Embedded IDE, Circuit Simulation, and PCB Design.")
+                                    .changed()
+                                {
+                                    self.simulation_view_state.couple_all_environments =
+                                        self.couple_all_environments;
                                 }
                             });
 
@@ -6251,6 +6299,8 @@ CMAKE_MAKE_PROGRAM:FILEPATH=C:/nonexistent/deleted/nmake.exe
         use egui::{pos2, vec2, Rect};
 
         let mut app = EmbeddedIdeApp::default();
+        app.simulation_view_state
+            .load_default_voltage_divider_example();
         let canvas_rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 600.0));
 
         // 1. Single MCU only (reproducing user screenshot case)

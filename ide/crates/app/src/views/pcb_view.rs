@@ -327,9 +327,9 @@ pub struct PcbViewState {
 impl Default for PcbViewState {
     fn default() -> Self {
         let board = PcbBoard::new(100.0, 80.0);
-        let studio_project = StudioProject::new_nucleo_demo("Nucleo_Sensor_Node", None);
-        let multi_sheet = MultiSheetSchematic::new_nucleo_demo();
-        let bom_doc = Some(BomDocument::generate(&studio_project, &multi_sheet));
+        let studio_project = StudioProject::new_empty("Untitled");
+        let multi_sheet = MultiSheetSchematic::new();
+        let bom_doc = None;
 
         Self {
             sub_mode: PcbSubMode::Schematic,

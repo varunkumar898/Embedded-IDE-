@@ -124,6 +124,23 @@ pub struct StudioProject {
 }
 
 impl StudioProject {
+    /// Create a clean, unpopulated project with no predefined demo variants or targets
+    pub fn new_empty(project_name: &str) -> Self {
+        Self {
+            format_version: "1.0".into(),
+            project_name: project_name.to_string(),
+            target: None,
+            source_documents: SourceDocumentsManifest::default(),
+            active_variant: "Default".into(),
+            variants: vec![ProjectVariant {
+                name: "Default".into(),
+                description: "Default configuration".into(),
+                modifications: Vec::new(),
+            }],
+            metadata: BTreeMap::new(),
+        }
+    }
+
     /// Create a standard Nucleo demo multi-document project
     pub fn new_nucleo_demo(project_name: &str, target: Option<TargetMcu>) -> Self {
         let variants = vec![

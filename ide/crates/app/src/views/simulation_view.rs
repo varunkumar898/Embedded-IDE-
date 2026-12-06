@@ -270,12 +270,13 @@ pub struct SimulationViewState {
     pub assign_fp_then_to_pcb: bool,
     pub assign_fp_warning_banner: bool,
     pub imported_footprint_libs: Vec<(String, Vec<(String, usize)>)>,
+    pub couple_all_environments: bool,
 }
 
 impl Default for SimulationViewState {
     fn default() -> Self {
         let cfg = SimulationUiConfig::load();
-        let mut state = Self {
+        Self {
             schematic: SchematicDocument::new("Circuit Schematic"),
             selected_component_id: None,
             selected_component_ids: HashSet::new(),
@@ -381,9 +382,8 @@ impl Default for SimulationViewState {
             plugin_draft_driver: "// Optional C driver stub\nvoid custom_sensor_init(void) {}\n"
                 .into(),
             custom_plugins: core_simulation::plugin::CustomComponentPlugin::load_all(),
-        };
-        state.load_default_voltage_divider_example();
-        state
+            couple_all_environments: false,
+        }
     }
 }
 
@@ -1841,6 +1841,8 @@ impl SimulationView {
                     .strong()
                     .color(Theme::text_primary()),
             );
+            ui.checkbox(&mut state.couple_all_environments, "🔗 Couple IDE+Sim+PCB")
+                .on_hover_text("When enabled, target MCU selection is synchronized across IDE, Circuit Simulation, and PCB Design.");
             ui.separator();
 
             // Run Simulation Button
