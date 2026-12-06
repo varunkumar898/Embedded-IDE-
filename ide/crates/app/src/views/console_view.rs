@@ -157,33 +157,31 @@ impl ConsoleView {
                 return;
             }
 
-            let text_style = egui::TextStyle::Monospace;
-            let row_height = ui.text_style_height(&text_style);
-            let num_rows = filtered_logs.len();
-
-            let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
-
-            let scroll = if *state.auto_scroll {
-                scroll.stick_to_bottom(true)
-            } else {
-                scroll
-            };
-
-            scroll.show_rows(ui, row_height, num_rows, |ui, row_range| {
-                for i in row_range {
-                    let log = filtered_logs[i];
-                    let (color, prefix) = match log.kind {
-                        BuildLogKind::Info => (MatteBlackTheme::TEXT_1, "ℹ"),
-                        BuildLogKind::Warning => (MatteBlackTheme::WARN, "⚠"),
-                        BuildLogKind::Error => (MatteBlackTheme::ERR, "✖"),
+            let console_text: String = filtered_logs
+                .iter()
+                .map(|log| {
+                    let prefix = match log.kind {
+                        BuildLogKind::Info => "ℹ",
+                        BuildLogKind::Warning => "⚠",
+                        BuildLogKind::Error => "✖",
                     };
+                    format!("{} {}\n", prefix, log.message)
+                })
+                .collect();
 
-                    ui.horizontal(|ui| {
-                        ui.colored_label(color, prefix);
-                        ui.colored_label(color, RichText::new(&log.message).monospace());
-                    });
-                }
-            });
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .stick_to_bottom(*state.auto_scroll)
+                .show(ui, |ui| {
+                    let mut ro_text = console_text.as_str();
+                    ui.add(
+                        egui::TextEdit::multiline(&mut ro_text)
+                            .font(egui::TextStyle::Monospace)
+                            .text_color(MatteBlackTheme::TEXT_1)
+                            .desired_width(f32::INFINITY)
+                            .frame(false),
+                    );
+                });
         });
 
         action

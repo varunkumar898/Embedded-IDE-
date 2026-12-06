@@ -2351,6 +2351,7 @@ impl SimulationView {
         {
             state.pan_offset += response.drag_delta();
         } else if response.dragged()
+            && !response.drag_started()
             && state.active_tool == CanvasTool::Select
             && state.dragging_component_id.is_none()
             && state.wiring_start_pin.is_none()
@@ -4756,65 +4757,125 @@ impl SimulationView {
                             ui.label(format!("{}", p.package_position));
                             ui.label(&p.default_function);
 
-                            let current_func = mcu
-                                .pin_assignments
-                                .get(&p.pin_name)
-                                .cloned()
-                                .unwrap_or_else(|| "Default".into());
+                            let pin_upper = p.pin_name.to_ascii_uppercase();
+                            let def_upper = p.default_function.to_ascii_uppercase();
+                            let is_ground = pin_upper.starts_with("VSS")
+                                || pin_upper.contains("GND")
+                                || def_upper.contains("GROUND");
+                            let is_power = !is_ground
+                                && (pin_upper.starts_with("VDD")
+                                    || pin_upper.starts_with("VCC")
+                                    || pin_upper == "VBAT"
+                                    || pin_upper == "VREF+"
+                                    || def_upper.contains("POWER"));
+                            let is_boot = pin_upper.starts_with("BOOT");
+                            let is_reset = pin_upper == "NRST"
+                                || pin_upper == "RESET"
+                                || pin_upper == "RST"
+                                || pin_upper == "EN";
 
-                            egui::ComboBox::from_id_salt(format!("pin_af_{}", p.pin_name))
-                                .selected_text(&current_func)
-                                .show_ui(ui, |ui| {
-                                    let is_default = current_func == "Default";
-                                    if ui.selectable_label(is_default, "Default (GPIO)").clicked() {
-                                        mcu.pin_assignments.remove(&p.pin_name);
-                                        mcu.conflict_message = None;
-                                    }
+                            if is_ground {
+                                ui.colored_label(MatteBlackTheme::TEXT_2, "⏚ Ground (Standalone)");
+                            } else if is_power {
+                                let rail = mcu
+                                    .pin_assignments
+                                    .entry(p.pin_name.clone())
+                                    .or_insert_with(|| "Power (+3.3V)".into());
+                                ui.horizontal(|ui| {
+                                    ui.colored_label(MatteBlackTheme::WARN_TEXT, "⚡ Power:");
+                                    ui.add(
+                                        egui::TextEdit::singleline(rail)
+                                            .desired_width(110.0)
+                                            .hint_text("e.g. +3.3V"),
+                                    );
+                                });
+                            } else if is_boot {
+                                ui.colored_label(
+                                    MatteBlackTheme::TEXT_1,
+                                    "🥾 Boot Pin (Standalone)",
+                                );
+                            } else if is_reset {
+                                ui.colored_label(
+                                    MatteBlackTheme::TEXT_1,
+                                    "↺ Reset Pin (Standalone)",
+                                );
+                            } else {
+                                let current_func = mcu
+                                    .pin_assignments
+                                    .get(&p.pin_name)
+                                    .cloned()
+                                    .unwrap_or_else(|| "GPIO (Digital)".into());
 
-                                    for af in &p.alternate_functions {
-                                        let assigned_other_pin =
-                                            mcu.pin_assignments.iter().find(|(k, v)| {
-                                                k.as_str() != p.pin_name.as_str()
-                                                    && v.as_str() == af.function_name.as_str()
-                                            });
-                                        let item_label =
-                                            if let Some((other_pin, _)) = assigned_other_pin {
-                                                format!(
-                                                    "{} (AF{} - assigned to {})",
-                                                    af.function_name, af.af_number, other_pin
-                                                )
-                                            } else {
-                                                format!(
-                                                    "{} (AF{} - {})",
-                                                    af.function_name,
-                                                    af.af_number,
-                                                    af.peripheral_instance
-                                                )
-                                            };
-
-                                        let is_af_sel = current_func == af.function_name;
-                                        if ui.selectable_label(is_af_sel, item_label).clicked() {
-                                            let val_res = core_device_db::validate_pin_assignment(
-                                                &pins,
-                                                &mcu.pin_assignments,
-                                                &p.pin_name,
-                                                &af.function_name,
-                                            );
-                                            match val_res {
-                                                Ok(()) => {
-                                                    mcu.conflict_message = None;
+                                egui::ComboBox::from_id_salt(format!("pin_af_{}", p.pin_name))
+                                    .selected_text(&current_func)
+                                    .show_ui(ui, |ui| {
+                                        for base_mode in [
+                                            "GPIO (Digital)",
+                                            "GPIO Input",
+                                            "GPIO Output",
+                                            "Analog (ADC/DAC)",
+                                        ] {
+                                            let is_sel = current_func == base_mode;
+                                            if ui.selectable_label(is_sel, base_mode).clicked() {
+                                                if base_mode == "GPIO (Digital)" {
+                                                    mcu.pin_assignments.remove(&p.pin_name);
+                                                } else {
                                                     mcu.pin_assignments.insert(
                                                         p.pin_name.clone(),
-                                                        af.function_name.clone(),
+                                                        base_mode.into(),
                                                     );
                                                 }
-                                                Err(err) => {
-                                                    mcu.conflict_message = Some(err);
+                                                mcu.conflict_message = None;
+                                            }
+                                        }
+
+                                        for af in &p.alternate_functions {
+                                            let assigned_other_pin =
+                                                mcu.pin_assignments.iter().find(|(k, v)| {
+                                                    k.as_str() != p.pin_name.as_str()
+                                                        && v.as_str() == af.function_name.as_str()
+                                                });
+                                            let item_label =
+                                                if let Some((other_pin, _)) = assigned_other_pin {
+                                                    format!(
+                                                        "{} (AF{} - assigned to {})",
+                                                        af.function_name, af.af_number, other_pin
+                                                    )
+                                                } else {
+                                                    format!(
+                                                        "{} (AF{} - {})",
+                                                        af.function_name,
+                                                        af.af_number,
+                                                        af.peripheral_instance
+                                                    )
+                                                };
+
+                                            let is_af_sel = current_func == af.function_name;
+                                            if ui.selectable_label(is_af_sel, item_label).clicked()
+                                            {
+                                                let val_res =
+                                                    core_device_db::validate_pin_assignment(
+                                                        &pins,
+                                                        &mcu.pin_assignments,
+                                                        &p.pin_name,
+                                                        &af.function_name,
+                                                    );
+                                                match val_res {
+                                                    Ok(()) => {
+                                                        mcu.conflict_message = None;
+                                                        mcu.pin_assignments.insert(
+                                                            p.pin_name.clone(),
+                                                            af.function_name.clone(),
+                                                        );
+                                                    }
+                                                    Err(err) => {
+                                                        mcu.conflict_message = Some(err);
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                });
+                                    });
+                            }
 
                             ui.end_row();
                         }

@@ -3654,30 +3654,55 @@ impl<'a> egui_dock::TabViewer for WorkbenchTabViewer<'a> {
                 });
             }
             WorkbenchTab::RtosTasks => {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("RTOS TASK SENTRY")
-                            .color(MatteBlackTheme::TEXT_1)
-                            .strong(),
-                    );
-                    ui.separator();
-                    egui::Grid::new("rtos_grid")
-                        .striped(true)
-                        .min_col_width(100.0)
-                        .show(ui, |ui| {
-                            ui.colored_label(MatteBlackTheme::TEXT_1, "Task");
-                            ui.colored_label(MatteBlackTheme::TEXT_1, "Priority");
-                            ui.colored_label(MatteBlackTheme::TEXT_1, "State");
-                            ui.colored_label(MatteBlackTheme::TEXT_1, "Stack High-Water");
-                            ui.end_row();
+                egui::ScrollArea::both()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("RTOS TASK SENTRY")
+                                    .color(MatteBlackTheme::TEXT_1)
+                                    .strong(),
+                            );
+                            ui.separator();
+                            if self.app.rtos_tasks.is_empty() {
+                                ui.add_space(16.0);
+                                ui.colored_label(
+                                    MatteBlackTheme::TEXT_2,
+                                    "No active RTOS tasks detected. Start a debug session on an RTOS target to inspect task stacks and states.",
+                                );
+                            } else {
+                                let col_w = (ui.available_width() / 5.0).max(90.0);
+                                egui::Grid::new("rtos_grid")
+                                    .striped(true)
+                                    .min_col_width(col_w)
+                                    .show(ui, |ui| {
+                                        ui.colored_label(MatteBlackTheme::TEXT_1, "Task");
+                                        ui.colored_label(MatteBlackTheme::TEXT_1, "Priority");
+                                        ui.colored_label(MatteBlackTheme::TEXT_1, "State");
+                                        ui.colored_label(MatteBlackTheme::TEXT_1, "Stack High-Water");
+                                        ui.colored_label(MatteBlackTheme::TEXT_1, "CPU %");
+                                        ui.end_row();
 
-                            ui.label("defaultTask");
-                            ui.label("1");
-                            ui.colored_label(MatteBlackTheme::OK, "RUNNING");
-                            ui.label("384 bytes free");
-                            ui.end_row();
+                                        for task in &self.app.rtos_tasks {
+                                            ui.label(&task.name);
+                                            ui.label(task.priority.to_string());
+                                            ui.colored_label(
+                                                MatteBlackTheme::OK,
+                                                format!("{:?}", task.state),
+                                            );
+                                            ui.label(format!(
+                                                "{} / {} B",
+                                                task.stack_high_watermark,
+                                                task.stack_size_bytes
+                                            ));
+                                            ui.label(format!("{:.1}%", task.cpu_usage_pct));
+                                            ui.end_row();
+                                        }
+                                    });
+                            }
                         });
-                });
+                    });
             }
             WorkbenchTab::PinoutConfig => {
                 let target_label = self
@@ -4710,6 +4735,31 @@ impl eframe::App for EmbeddedIdeApp {
                                 }
                                 Theme::set_config(cfg.clone());
                                 Theme::apply(ctx);
+                            }
+                            if glass_on {
+                                let mut glass_changed = false;
+                                if ui
+                                    .add(
+                                        egui::Slider::new(&mut cfg.glass_intensity, 0.1..=1.0)
+                                            .text("Frosted Intensity"),
+                                    )
+                                    .changed()
+                                {
+                                    glass_changed = true;
+                                }
+                                if ui
+                                    .add(
+                                        egui::Slider::new(&mut cfg.glass_opacity, 0.02..=0.65)
+                                            .text("Glass Opacity"),
+                                    )
+                                    .changed()
+                                {
+                                    glass_changed = true;
+                                }
+                                if glass_changed {
+                                    Theme::set_config(cfg.clone());
+                                    Theme::apply(ctx);
+                                }
                             }
                             ui.separator();
                             let mut is_compact = cfg.density == UiDensity::Compact;

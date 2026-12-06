@@ -22,9 +22,9 @@ pub struct NewProjectWizardState {
 impl Default for NewProjectWizardState {
     fn default() -> Self {
         Self {
-            project_name: "my_embedded_app".into(),
+            project_name: "new_project".into(),
             selected_vendor: TargetVendor::Stm32,
-            selected_part: "STM32F401RE".into(),
+            selected_part: "STM32F030R8".into(),
             mcu_filter: String::new(),
             selected_language: Language::C,
             selected_framework: Framework::Stm32CubeHal,
@@ -130,6 +130,12 @@ impl NewProjectWizard {
                                 state.selected_part = dev.part_number.clone();
                                 state.selected_vendor = dev.vendor;
                                 state.selected_framework = framework_for_vendor(dev.vendor);
+                                if state.project_name == "new_project"
+                                    || state.project_name.ends_with("_app")
+                                {
+                                    state.project_name =
+                                        format!("{}_app", dev.part_number.to_lowercase());
+                                }
                             }
                         }
                     });

@@ -217,7 +217,7 @@ impl Default for FirstRunWizardState {
             custom_ram_kb: 128,
             detected_devices: BoardDetector::detect_connected_hardware(),
             selected_framework: FrameworkKind::Stm32CubeHal,
-            project_name: "stm32f401_app".into(),
+            project_name: "new_project".into(),
             project_path: "c:/Users/varun/Desktop/Embedded IDE/projects".into(),
             language: Language::C,
             starter_example: StarterExample::Blink,
