@@ -22,6 +22,7 @@ pub mod mcu_footprint;
 pub mod model_3d;
 pub mod netlist_sync;
 pub mod shared_library;
+pub mod sourcing_api;
 pub mod unified_component;
 
 pub use alignment::{AlignMode, DistributeMode, PcbAlignmentEngine};

@@ -322,6 +322,21 @@ pub struct PcbViewState {
     pub sketch_tracks: bool,
     pub linear_routing_mode: bool,
     pub net_electrical_specs: HashMap<String, (f64, f64)>,
+    pub library_filter_text: String,
+    pub sourcing_creds: core_pcb::sourcing_api::SourcingCredentials,
+    pub show_sourcing_modal: bool,
+    pub sourcing_query: String,
+    pub sourcing_results: Vec<core_pcb::sourcing_api::SourcedPart>,
+    pub sourcing_notes: Vec<String>,
+    pub sourcing_in_flight: bool,
+    #[allow(clippy::type_complexity)]
+    pub sourcing_rx: Option<
+        std::sync::Arc<
+            std::sync::Mutex<
+                std::sync::mpsc::Receiver<(Vec<core_pcb::sourcing_api::SourcedPart>, Vec<String>)>,
+            >,
+        >,
+    >,
 }
 
 impl Default for PcbViewState {
@@ -428,6 +443,14 @@ impl Default for PcbViewState {
             sketch_tracks: false,
             linear_routing_mode: true,
             net_electrical_specs: HashMap::new(),
+            library_filter_text: String::new(),
+            sourcing_creds: core_pcb::sourcing_api::SourcingCredentials::load(),
+            show_sourcing_modal: false,
+            sourcing_query: String::new(),
+            sourcing_results: Vec::new(),
+            sourcing_notes: Vec::new(),
+            sourcing_in_flight: false,
+            sourcing_rx: None,
         }
     }
 }
@@ -1316,6 +1339,18 @@ impl PcbView {
         sim_state: &mut crate::views::simulation_view::SimulationViewState,
         mcu_config: Option<&McuConfig>,
     ) {
+        if let Some(ref rx_arc) = state.sourcing_rx {
+            let received = rx_arc.lock().ok().and_then(|rx| rx.try_recv().ok());
+            if let Some((parts, notes)) = received {
+                state.sourcing_results = parts;
+                state.sourcing_notes = notes;
+                state.sourcing_in_flight = false;
+                state.sourcing_rx = None;
+            }
+        }
+        if state.show_sourcing_modal {
+            Self::render_sourcing_modal(ui, state);
+        }
         if state.sub_mode == PcbSubMode::Schematic {
             egui::SidePanel::left("pcb_left_panel")
                 .resizable(true)
@@ -1732,6 +1767,9 @@ impl PcbView {
                     ui.horizontal(|ui| {
                         ui.label("Filter:");
                         ui.text_edit_singleline(&mut state.pcb_quick_add_query);
+                        if ui.button("🔑 Supplier APIs").clicked() {
+                            state.show_sourcing_modal = true;
+                        }
                     });
                     ui.separator();
                     ui.columns(2, |cols| {
@@ -2761,17 +2799,37 @@ impl PcbView {
                             state.unified_catalog =
                                 core_pcb::unified_component::UnifiedComponentCatalog::build();
                         }
+                        if ui.small_button("🔑 APIs").on_hover_text("Octopart, Digi-Key & Mouser API Keys / Search").clicked() {
+                            state.show_sourcing_modal = true;
+                        }
                     });
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.library_filter_text)
+                            .hint_text("Search KiCad symbols & footprints...")
+                            .desired_width(f32::INFINITY),
+                    );
+                    let lib_q = state.library_filter_text.trim().to_lowercase();
+                    let matched_lib: Vec<_> = state
+                        .unified_catalog
+                        .iter()
+                        .filter(|uc| {
+                            lib_q.is_empty()
+                                || uc.name.to_lowercase().contains(&lib_q)
+                                || uc.description.to_lowercase().contains(&lib_q)
+                                || uc.default_footprint.to_lowercase().contains(&lib_q)
+                        })
+                        .take(200)
+                        .collect();
                     ui.label(
                         RichText::new(format!(
                             "Showing {} of {} symbols & footprints",
-                            state.unified_catalog.len().min(200),
+                            matched_lib.len(),
                             state.unified_catalog.len()
                         ))
                         .size(9.5)
                         .color(MatteBlackTheme::TEXT_DISABLED),
                     );
-                    for uc in state.unified_catalog.iter().take(200) {
+                    for uc in matched_lib {
                         let is_uc_sel = state.selected_catalog_component.as_ref().map(|s| &s.id)
                             == Some(&uc.id);
                         let row =
@@ -2788,6 +2846,175 @@ impl PcbView {
                 }
             });
         });
+    }
+
+    /// Render Supplier API Keys & Online Component Search (Octopart, Digi-Key, Mouser)
+    fn render_sourcing_modal(ui: &mut Ui, state: &mut PcbViewState) {
+        let mut open = state.show_sourcing_modal;
+        egui::Window::new("🔑 Component Supplier APIs (Octopart / Digi-Key / Mouser)")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size(vec2(720.0, 480.0))
+            .show(ui.ctx(), |ui| {
+                egui::CollapsingHeader::new("API Keys Configuration")
+                    .default_open(!state.sourcing_creds.has_any_key())
+                    .show(ui, |ui| {
+                        egui::Grid::new("sourcing_keys_grid")
+                            .min_col_width(150.0)
+                            .show(ui, |ui| {
+                                ui.label("Octopart / Nexar Token:");
+                                ui.add(
+                                    egui::TextEdit::singleline(
+                                        &mut state.sourcing_creds.octopart_token,
+                                    )
+                                    .password(true)
+                                    .desired_width(360.0),
+                                );
+                                ui.end_row();
+
+                                ui.label("Digi-Key Client ID:");
+                                ui.add(
+                                    egui::TextEdit::singleline(
+                                        &mut state.sourcing_creds.digikey_client_id,
+                                    )
+                                    .desired_width(360.0),
+                                );
+                                ui.end_row();
+
+                                ui.label("Digi-Key Client Secret:");
+                                ui.add(
+                                    egui::TextEdit::singleline(
+                                        &mut state.sourcing_creds.digikey_client_secret,
+                                    )
+                                    .password(true)
+                                    .desired_width(360.0),
+                                );
+                                ui.end_row();
+
+                                ui.label("Mouser API Key:");
+                                ui.add(
+                                    egui::TextEdit::singleline(
+                                        &mut state.sourcing_creds.mouser_api_key,
+                                    )
+                                    .password(true)
+                                    .desired_width(360.0),
+                                );
+                                ui.end_row();
+                            });
+
+                        if ui.button("💾 Save API Keys").clicked() {
+                            match state.sourcing_creds.save() {
+                                Ok(()) => {
+                                    state.sourcing_notes =
+                                        vec!["API keys saved locally.".into()];
+                                }
+                                Err(e) => {
+                                    state.sourcing_notes = vec![e];
+                                }
+                            }
+                        }
+                    });
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Search Part / MPN:");
+                    let enter_pressed = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut state.sourcing_query)
+                                .hint_text("e.g. STM32F030R8T6, LM358, 10k 0603")
+                                .desired_width(320.0),
+                        )
+                        .lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let search_clicked = ui
+                        .add_enabled(
+                            !state.sourcing_in_flight,
+                            egui::Button::new(if state.sourcing_in_flight {
+                                "Searching..."
+                            } else {
+                                "🌐 Search Suppliers"
+                            }),
+                        )
+                        .clicked();
+                    if (search_clicked || enter_pressed) && !state.sourcing_in_flight {
+                        let creds = state.sourcing_creds.clone();
+                        let q = state.sourcing_query.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        state.sourcing_rx = Some(std::sync::Arc::new(std::sync::Mutex::new(rx)));
+                        state.sourcing_in_flight = true;
+                        std::thread::spawn(move || {
+                            let res = core_pcb::sourcing_api::search_all_enabled(&creds, &q);
+                            let _ = tx.send(res);
+                        });
+                    }
+                });
+
+                for note in &state.sourcing_notes {
+                    ui.label(
+                        RichText::new(note)
+                            .size(11.0)
+                            .color(MatteBlackTheme::TEXT_SECONDARY),
+                    );
+                }
+
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height(260.0)
+                    .show(ui, |ui| {
+                        egui::Grid::new("sourcing_results_grid")
+                            .striped(true)
+                            .min_col_width(90.0)
+                            .show(ui, |ui| {
+                                ui.strong("Part Number");
+                                ui.strong("Vendor");
+                                ui.strong("Manufacturer / Model");
+                                ui.strong("Cost");
+                                ui.strong("Stock");
+                                ui.strong("Action");
+                                ui.end_row();
+
+                                let mut add_part: Option<core_pcb::sourcing_api::SourcedPart> =
+                                    None;
+                                for part in &state.sourcing_results {
+                                    ui.label(&part.part_number);
+                                    ui.label(&part.vendor);
+                                    ui.label(&part.manufacturer);
+                                    ui.label(part.cost_display());
+                                    ui.label(
+                                        part.stock
+                                            .map(|s| s.to_string())
+                                            .unwrap_or_else(|| "—".into()),
+                                    );
+                                    if ui.small_button("+ Add & Place").clicked() {
+                                        add_part = Some(part.clone());
+                                    }
+                                    ui.end_row();
+                                }
+                                if let Some(part) = add_part {
+                                    let uc = part.to_unified_component();
+                                    let ref_des = format!(
+                                        "{}{}",
+                                        uc.ref_prefix,
+                                        state.board.footprints.len() + 1
+                                    );
+                                    let fp = core_pcb::unified_component::UnifiedComponentCatalog::instantiate_footprint(
+                                        &uc,
+                                        state.board.footprints.len() + 1,
+                                        &ref_des,
+                                        50.0,
+                                        40.0,
+                                    );
+                                    state.board.footprints.push(fp);
+                                    state.selected_catalog_component = Some(uc.clone());
+                                    state.unified_catalog.insert(0, uc);
+                                }
+                            });
+                    });
+            });
+        if !open {
+            state.show_sourcing_modal = false;
+        }
     }
 
     /// Render Layer Stackup Manager modal dialog
