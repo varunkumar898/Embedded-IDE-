@@ -2213,7 +2213,7 @@ impl SimulationView {
                             );
                         });
 
-                        for sym in core_pcb::SharedLibrary::kicad_symbols() {
+                        for sym in core_pcb::SharedLibrary::kicad_symbols().into_iter().take(200) {
                             let kind = if sym.name.starts_with("Device:R") {
                                 ComponentKind::Resistor
                             } else if sym.name.starts_with("Device:C") {

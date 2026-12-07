@@ -1716,6 +1716,7 @@ impl PcbView {
                         || u.description.to_lowercase().contains(&q)
                         || u.default_footprint.to_lowercase().contains(&q)
                 })
+                .take(200)
                 .cloned()
                 .collect();
             if !filtered.is_empty() && state.pcb_quick_add_selected_idx >= filtered.len() {
@@ -2761,7 +2762,16 @@ impl PcbView {
                                 core_pcb::unified_component::UnifiedComponentCatalog::build();
                         }
                     });
-                    for uc in &state.unified_catalog {
+                    ui.label(
+                        RichText::new(format!(
+                            "Showing {} of {} symbols & footprints",
+                            state.unified_catalog.len().min(200),
+                            state.unified_catalog.len()
+                        ))
+                        .size(9.5)
+                        .color(MatteBlackTheme::TEXT_DISABLED),
+                    );
+                    for uc in state.unified_catalog.iter().take(200) {
                         let is_uc_sel = state.selected_catalog_component.as_ref().map(|s| &s.id)
                             == Some(&uc.id);
                         let row =

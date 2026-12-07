@@ -1372,6 +1372,41 @@ impl UnifiedComponentCatalog {
             });
         }
 
+        // 3b. Standalone KiCad `.pretty` footprints (CC-BY-SA 4.0)
+        for fp in SharedLibrary::kicad_footprint_index() {
+            let ref_prefix = if fp.lib_name.starts_with("Resistor") {
+                "R"
+            } else if fp.lib_name.starts_with("Capacitor") {
+                "C"
+            } else if fp.lib_name.starts_with("Inductor") {
+                "L"
+            } else if fp.lib_name.starts_with("Diode") || fp.lib_name.starts_with("LED") {
+                "D"
+            } else if fp.lib_name.starts_with("Connector") {
+                "J"
+            } else {
+                "U"
+            };
+            items.push(UnifiedComponent {
+                id: format!("kicad_fp:{}", fp.full_name),
+                name: fp.fp_name.clone(),
+                description: format!("KiCad Footprint ({})", fp.lib_name),
+                category: "KiCad Footprints (.pretty)".to_string(),
+                ref_prefix: ref_prefix.to_string(),
+                default_value: fp.fp_name.clone(),
+                default_footprint: fp.full_name.clone(),
+                package: fp.fp_name.clone(),
+                package_height_mm: CuratedLibrary::lookup_height_mm(&fp.full_name),
+                manufacturer: "KiCad EDA Library Team".to_string(),
+                mpn: fp.full_name.clone(),
+                datasheet_url: String::new(),
+                pin_count: 2,
+                sim_kind_tag: "Footprint".to_string(),
+                spice_model: None,
+                source: ComponentSource::KiCadCcBySa,
+            });
+        }
+
         // 4. External / Custom component plugins saved in plugins/components/*.json
         items.extend(Self::load_custom_plugins_from_dir(Path::new(
             "plugins/components",
@@ -1459,6 +1494,14 @@ impl UnifiedComponentCatalog {
         x: f64,
         y: f64,
     ) -> PcbFootprint {
+        if let Some(mut real_fp) = SharedLibrary::load_kicad_footprint(&uc.default_footprint) {
+            real_fp.id = id;
+            real_fp.ref_des = ref_des.to_string();
+            real_fp.value = uc.default_value.clone();
+            real_fp.pos_x = x;
+            real_fp.pos_y = y;
+            return real_fp;
+        }
         let fp_lower = uc.default_footprint.to_lowercase();
         if fp_lower.contains("r_0603") || uc.ref_prefix == "R" && uc.pin_count <= 2 {
             generate_resistor_0603(id, ref_des, &uc.default_value, x, y)
