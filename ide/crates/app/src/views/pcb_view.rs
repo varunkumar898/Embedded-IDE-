@@ -644,7 +644,38 @@ impl PcbView {
             }
             ui.separator();
 
-            if state.sub_mode == PcbSubMode::Schematic {
+            if let Some(new_title) = sim_state.newly_created_hier_sheet.take() {
+            if let Some(active) = state.multi_sheet.sheets.get_mut(state.active_sheet_idx) {
+                active.doc = sim_state.schematic.clone();
+            }
+            let new_id = format!("sheet_{}", state.multi_sheet.sheets.len() + 1);
+            state.multi_sheet.sheets.push(
+                core_simulation::schematic::SchematicSheet {
+                    sheet_id: new_id,
+                    title: new_title.clone(),
+                    doc: core_simulation::schematic::SchematicDocument::new(&new_title),
+                },
+            );
+            state.active_sheet_idx = state.multi_sheet.sheets.len() - 1;
+            sim_state.schematic = state.multi_sheet.sheets[state.active_sheet_idx].doc.clone();
+            state.status_message = format!("Created hierarchical sub-sheet '{}'", new_title);
+        }
+        if let Some(target_title) = sim_state.open_hier_sheet_requested.take() {
+            if let Some(found_idx) = state
+                .multi_sheet
+                .sheets
+                .iter()
+                .position(|s| s.title.eq_ignore_ascii_case(&target_title))
+            {
+                if let Some(active) = state.multi_sheet.sheets.get_mut(state.active_sheet_idx) {
+                    active.doc = sim_state.schematic.clone();
+                }
+                state.active_sheet_idx = found_idx;
+                sim_state.schematic = state.multi_sheet.sheets[found_idx].doc.clone();
+                state.status_message = format!("Opened hierarchical sub-sheet '{}'", target_title);
+            }
+        }
+        if state.sub_mode == PcbSubMode::Schematic {
                 if icon_button(
                     ui,
                     IconKind::Sync,
@@ -1342,6 +1373,16 @@ impl PcbView {
         if let Some(ref rx_arc) = state.sourcing_rx {
             let received = rx_arc.lock().ok().and_then(|rx| rx.try_recv().ok());
             if let Some((parts, notes)) = received {
+                for part in &parts {
+                    let uc = part.to_unified_component();
+                    if !state
+                        .unified_catalog
+                        .iter()
+                        .any(|existing| existing.id == uc.id)
+                    {
+                        state.unified_catalog.insert(0, uc);
+                    }
+                }
                 state.sourcing_results = parts;
                 state.sourcing_notes = notes;
                 state.sourcing_in_flight = false;
@@ -1350,6 +1391,38 @@ impl PcbView {
         }
         if state.show_sourcing_modal {
             Self::render_sourcing_modal(ui, state);
+        }
+        if let Some(new_title) = sim_state.newly_created_hier_sheet.take() {
+            if let Some(active) = state.multi_sheet.sheets.get_mut(state.active_sheet_idx) {
+                active.doc = sim_state.schematic.clone();
+            }
+            let new_id = format!("sheet_{}", state.multi_sheet.sheets.len() + 1);
+            state
+                .multi_sheet
+                .sheets
+                .push(core_simulation::schematic::SchematicSheet {
+                    sheet_id: new_id,
+                    title: new_title.clone(),
+                    doc: core_simulation::schematic::SchematicDocument::new(&new_title),
+                });
+            state.active_sheet_idx = state.multi_sheet.sheets.len() - 1;
+            sim_state.schematic = state.multi_sheet.sheets[state.active_sheet_idx].doc.clone();
+            state.status_message = format!("Created hierarchical sub-sheet '{}'", new_title);
+        }
+        if let Some(target_title) = sim_state.open_hier_sheet_requested.take() {
+            if let Some(found_idx) = state
+                .multi_sheet
+                .sheets
+                .iter()
+                .position(|s| s.title.eq_ignore_ascii_case(&target_title))
+            {
+                if let Some(active) = state.multi_sheet.sheets.get_mut(state.active_sheet_idx) {
+                    active.doc = sim_state.schematic.clone();
+                }
+                state.active_sheet_idx = found_idx;
+                sim_state.schematic = state.multi_sheet.sheets[found_idx].doc.clone();
+                state.status_message = format!("Opened hierarchical sub-sheet '{}'", target_title);
+            }
         }
         if state.sub_mode == PcbSubMode::Schematic {
             egui::SidePanel::left("pcb_left_panel")
@@ -1758,48 +1831,123 @@ impl PcbView {
                 state.pcb_quick_add_selected_idx = filtered.len() - 1;
             }
             let mut to_place: Option<core_pcb::unified_component::UnifiedComponent> = None;
+            let screen_rect = ui.ctx().screen_rect();
+            let max_win = vec2(
+                (screen_rect.width() - 24.0).max(320.0),
+                (screen_rect.height() - 24.0).max(260.0),
+            );
             egui::Window::new("Choose Component & Footprint (Hotkey: A)")
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
-                .default_size(vec2(560.0, 380.0))
+                .constrain_to(screen_rect.shrink(12.0))
+                .max_size(max_win)
+                .default_size(vec2(640.0_f32.min(max_win.x), 420.0_f32.min(max_win.y)))
                 .show(ui.ctx(), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Filter:");
-                        ui.text_edit_singleline(&mut state.pcb_quick_add_query);
-                        if ui.button("🔑 Supplier APIs").clicked() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Search:");
+                        let enter_search = ui
+                            .add(
+                                egui::TextEdit::singleline(&mut state.pcb_quick_add_query)
+                                    .hint_text("Search KiCad symbols, footprints, or MPN...")
+                                    .desired_width(220.0),
+                            )
+                            .lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let online_clicked = ui
+                            .add_enabled(
+                                !state.sourcing_in_flight && !q.is_empty(),
+                                egui::Button::new(if state.sourcing_in_flight {
+                                    "Searching..."
+                                } else {
+                                    "🌐 Search Online"
+                                }),
+                            )
+                            .clicked();
+                        if (enter_search || online_clicked)
+                            && !state.sourcing_in_flight
+                            && !q.is_empty()
+                        {
+                            let creds = state.sourcing_creds.clone();
+                            let query = state.pcb_quick_add_query.clone();
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            state.sourcing_rx =
+                                Some(std::sync::Arc::new(std::sync::Mutex::new(rx)));
+                            state.sourcing_in_flight = true;
+                            std::thread::spawn(move || {
+                                let res =
+                                    core_pcb::sourcing_api::search_all_enabled(&creds, &query);
+                                let _ = tx.send(res);
+                            });
+                        }
+                        if ui.button("🔑 API Keys").clicked() {
                             state.show_sourcing_modal = true;
                         }
                     });
+                    for note in &state.sourcing_notes {
+                        ui.label(
+                            RichText::new(note)
+                                .size(10.5)
+                                .color(MatteBlackTheme::TEXT_SECONDARY),
+                        );
+                    }
                     ui.separator();
                     ui.columns(2, |cols| {
                         egui::ScrollArea::vertical()
-                            .max_height(280.0)
+                            .id_salt("pcb_quick_add_list_scroll")
+                            .max_height((max_win.y - 120.0).max(160.0))
                             .show(&mut cols[0], |ui| {
                                 for (idx, uc) in filtered.iter().enumerate() {
                                     let sel = idx == state.pcb_quick_add_selected_idx;
                                     let row = format!("{} [{}]", uc.name, uc.source.badge());
-                                    if ui.selectable_label(sel, row).clicked() {
+                                    if ui
+                                        .selectable_label(sel, RichText::new(row).size(11.5))
+                                        .clicked()
+                                    {
                                         state.pcb_quick_add_selected_idx = idx;
                                     }
                                 }
                             });
-                        if let Some(sel) = filtered.get(state.pcb_quick_add_selected_idx) {
-                            cols[1].label(RichText::new(&sel.name).strong());
-                            cols[1].label(&sel.description);
-                            cols[1].separator();
-                            cols[1].label(format!("Footprint: {}", sel.default_footprint));
-                            cols[1].label(format!(
-                                "Package: {} ({:.2} mm)",
-                                sel.package, sel.package_height_mm
-                            ));
-                            cols[1].label(format!("Pins: {}", sel.pin_count));
-                            cols[1].label(format!("Source: {}", sel.source.badge()));
-                            cols[1].add_space(8.0);
-                            if cols[1].button("Place Footprint").clicked() {
-                                to_place = Some(sel.clone());
-                            }
-                        }
+                        egui::ScrollArea::vertical()
+                            .id_salt("pcb_quick_add_preview_scroll")
+                            .max_height((max_win.y - 120.0).max(160.0))
+                            .show(&mut cols[1], |ui| {
+                                if let Some(sel) = filtered.get(state.pcb_quick_add_selected_idx) {
+                                    ui.label(RichText::new(&sel.name).strong());
+                                    ui.add(egui::Label::new(&sel.description).wrap());
+                                    ui.separator();
+                                    ui.label(format!(
+                                        "Symbol: {} ({} pins)",
+                                        sel.ref_prefix, sel.pin_count
+                                    ));
+                                    ui.label(format!("Footprint: {}", sel.default_footprint));
+                                    ui.label(format!(
+                                        "Package: {} ({:.2} mm)",
+                                        sel.package, sel.package_height_mm
+                                    ));
+                                    ui.label(format!("Manufacturer: {}", sel.manufacturer));
+                                    if let Some(sp) = state
+                                        .sourcing_results
+                                        .iter()
+                                        .find(|p| p.part_number == sel.name)
+                                    {
+                                        ui.separator();
+                                        ui.label(format!("Vendor: {}", sp.vendor));
+                                        ui.label(format!("Rate: {}", sp.cost_display()));
+                                        let (stock_lbl, in_stock) = sp.stock_status();
+                                        let stock_col = match in_stock {
+                                            Some(true) => MatteBlackTheme::OK_TEXT,
+                                            Some(false) => MatteBlackTheme::ERR_TEXT,
+                                            None => MatteBlackTheme::TEXT_SECONDARY,
+                                        };
+                                        ui.colored_label(stock_col, format!("● {}", stock_lbl));
+                                    }
+                                    ui.add_space(8.0);
+                                    if ui.button("Place Symbol & Footprint").clicked() {
+                                        to_place = Some(sel.clone());
+                                    }
+                                }
+                            });
                     });
                 });
             if !open {
@@ -2577,10 +2725,32 @@ impl PcbView {
                 }
                 let mut jump_to: Option<usize> = None;
                 let mut delete_sheet_idx: Option<usize> = None;
+                let total_sheets = state.multi_sheet.sheets.len();
                 for (idx, sheet) in state.multi_sheet.sheets.iter().enumerate() {
                     let is_active = state.active_sheet_idx == idx;
-                    let label = format!("{} — {}", sheet.sheet_id, sheet.title);
-                    let resp = ui.selectable_label(is_active, RichText::new(label).size(11.0));
+                    let prefix = if idx == 0 {
+                        ""
+                    } else if idx + 1 == total_sheets {
+                        "  └─ "
+                    } else {
+                        "  ├─ "
+                    };
+                    let dot_color = if is_active {
+                        MatteBlackTheme::ACCENT
+                    } else {
+                        MatteBlackTheme::TEXT_DISABLED
+                    };
+                    let title_text = format!("{} (page {})", sheet.title, idx + 1);
+                    let resp = ui.horizontal(|ui| {
+                        ui.label(RichText::new(prefix).monospace().color(MatteBlackTheme::TEXT_DISABLED).size(11.0));
+                        ui.label(RichText::new("●").color(dot_color).size(11.0));
+                        let lbl = if is_active {
+                            RichText::new(&title_text).strong().size(11.5)
+                        } else {
+                            RichText::new(&title_text).size(11.5)
+                        };
+                        ui.selectable_label(is_active, lbl)
+                    }).inner;
                     if resp.clicked() {
                         jump_to = Some(idx);
                     }
@@ -2878,6 +3048,7 @@ impl PcbView {
                                     egui::TextEdit::singleline(
                                         &mut state.sourcing_creds.digikey_client_id,
                                     )
+                                    .password(true)
                                     .desired_width(360.0),
                                 );
                                 ui.end_row();
@@ -2981,11 +3152,13 @@ impl PcbView {
                                     ui.label(&part.vendor);
                                     ui.label(&part.manufacturer);
                                     ui.label(part.cost_display());
-                                    ui.label(
-                                        part.stock
-                                            .map(|s| s.to_string())
-                                            .unwrap_or_else(|| "—".into()),
-                                    );
+                                    let (stock_lbl, in_stock) = part.stock_status();
+                                    let stock_col = match in_stock {
+                                        Some(true) => MatteBlackTheme::OK_TEXT,
+                                        Some(false) => MatteBlackTheme::ERR_TEXT,
+                                        None => MatteBlackTheme::TEXT_SECONDARY,
+                                    };
+                                    ui.colored_label(stock_col, stock_lbl);
                                     if ui.small_button("+ Add & Place").clicked() {
                                         add_part = Some(part.clone());
                                     }

@@ -92,20 +92,30 @@ impl SourcedPart {
         }
     }
 
+    pub fn stock_status(&self) -> (String, Option<bool>) {
+        match self.stock {
+            Some(0) => ("Out of Stock".into(), Some(false)),
+            Some(n) => (format!("In Stock ({})", n), Some(true)),
+            None => ("Stock Unknown".into(), None),
+        }
+    }
+
     pub fn to_unified_component(&self) -> UnifiedComponent {
         let fp = if self.package_footprint.trim().is_empty() {
             "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm".to_string()
         } else {
             self.package_footprint.clone()
         };
+        let (stock_str, _) = self.stock_status();
         UnifiedComponent {
             id: format!("api:{}:{}", self.vendor, self.part_number),
             name: self.part_number.clone(),
             description: format!(
-                "{} | Vendor: {} | Cost: {} | Model: {}",
+                "{} | Vendor: {} | Rate: {} | {} | Model: {}",
                 self.description,
                 self.vendor,
                 self.cost_display(),
+                stock_str,
                 self.manufacturer
             ),
             category: format!("Online ({})", self.vendor),
@@ -303,6 +313,16 @@ pub fn search_digikey(
 pub fn parse_digikey_response(json_str: &str) -> Result<Vec<SourcedPart>, String> {
     let v: serde_json::Value =
         serde_json::from_str(json_str).map_err(|e| format!("Digi-Key JSON parse error: {}", e))?;
+    if let Some(msg) = v
+        .get("Message")
+        .or_else(|| v.get("detail"))
+        .or_else(|| v.get("error_description"))
+        .and_then(|m| m.as_str())
+    {
+        if !msg.is_empty() {
+            return Err(format!("Digi-Key API error: {}", msg));
+        }
+    }
     let products = v
         .get("Products")
         .and_then(|p| p.as_array())
@@ -380,6 +400,17 @@ pub fn search_octopart(token: &str, query: &str) -> Result<Vec<SourcedPart>, Str
 pub fn parse_octopart_response(json_str: &str) -> Result<Vec<SourcedPart>, String> {
     let v: serde_json::Value =
         serde_json::from_str(json_str).map_err(|e| format!("Octopart JSON parse error: {}", e))?;
+    if let Some(errs) = v.get("errors").and_then(|e| e.as_array()) {
+        if let Some(msg) = errs
+            .first()
+            .and_then(|e| e.get("message"))
+            .and_then(|m| m.as_str())
+        {
+            if !msg.is_empty() {
+                return Err(format!("Octopart API error: {}", msg));
+            }
+        }
+    }
     let results = v
         .get("data")
         .and_then(|d| d.get("supSearchMpn"))

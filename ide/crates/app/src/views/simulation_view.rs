@@ -24,6 +24,18 @@ pub enum CanvasTool {
     Select,
     Wire,
     Place(ComponentKind),
+    DrawHierarchicalSheet,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HierarchicalSheetBox {
+    pub id: usize,
+    pub title: String,
+    pub file_name: String,
+    pub rect_x: f32,
+    pub rect_y: f32,
+    pub rect_w: f32,
+    pub rect_h: f32,
 }
 
 /// Persistent UI configuration for the simulation workbench
@@ -271,6 +283,14 @@ pub struct SimulationViewState {
     pub assign_fp_warning_banner: bool,
     pub imported_footprint_libs: Vec<(String, Vec<(String, usize)>)>,
     pub couple_all_environments: bool,
+    pub hierarchical_sheets: Vec<HierarchicalSheetBox>,
+    pub hier_sheet_drag_start: Option<Pos2>,
+    pub hier_sheet_drag_current: Option<Pos2>,
+    pub show_hier_sheet_modal: bool,
+    pub pending_hier_sheet_rect: Option<Rect>,
+    pub pending_hier_sheet_name: String,
+    pub newly_created_hier_sheet: Option<String>,
+    pub open_hier_sheet_requested: Option<String>,
 }
 
 impl Default for SimulationViewState {
@@ -383,6 +403,14 @@ impl Default for SimulationViewState {
                 .into(),
             custom_plugins: core_simulation::plugin::CustomComponentPlugin::load_all(),
             couple_all_environments: false,
+            hierarchical_sheets: Vec::new(),
+            hier_sheet_drag_start: None,
+            hier_sheet_drag_current: None,
+            show_hier_sheet_modal: false,
+            pending_hier_sheet_rect: None,
+            pending_hier_sheet_name: String::new(),
+            newly_created_hier_sheet: None,
+            open_hier_sheet_requested: None,
         }
     }
 }
@@ -1307,15 +1335,20 @@ impl SimulationView {
                             state.quick_add_selected_idx = 0;
                             state.quick_add_just_opened = true;
                         }
-                        if icon_button(
+                        if icon_toggle(
                             ui,
                             IconKind::Sheet,
+                            state.active_tool == CanvasTool::DrawHierarchicalSheet,
                             None,
-                            "Draw Hierarchical Sheet / Sheet Pin",
+                            "Draw Hierarchical Sheet (Click & drag box to create sub-sheet)",
                         )
                         .clicked()
                         {
-                            state.show_print_frame = !state.show_print_frame;
+                            state.active_tool = CanvasTool::DrawHierarchicalSheet;
+                            state.status_message = Some(
+                                "Draw Hierarchical Sheet: click and drag a rectangle on the canvas."
+                                    .into(),
+                            );
                         }
                         if icon_button(ui, IconKind::TextTool, None, "Draw Text (T) / Text Box")
                             .clicked()
@@ -1637,15 +1670,19 @@ impl SimulationView {
                     name
                 ));
             }
-            if icon_button(
+            if icon_toggle(
                 ui,
                 IconKind::Sheet,
+                state.active_tool == CanvasTool::DrawHierarchicalSheet,
                 None,
-                "Draw Hierarchical Sheet / Sheet Pin",
+                "Draw Hierarchical Sheet (Click & drag box to create sub-sheet)",
             )
             .clicked()
             {
-                state.show_sheet_setup = true;
+                state.active_tool = CanvasTool::DrawHierarchicalSheet;
+                state.status_message = Some(
+                    "Draw Hierarchical Sheet: click and drag a rectangle on the canvas.".into(),
+                );
             }
             if icon_button(ui, IconKind::TextTool, None, "Draw Text (T) / Text Box").clicked() {
                 state.status_message = Some("Draw Text tool active (T)".into());
@@ -3401,6 +3438,130 @@ impl SimulationView {
                         clicked_pin = Some(pin_addr);
                     }
                 }
+            }
+        }
+
+        // Draw placed KiCad-style Hierarchical Sheet boxes
+        for hbox in &state.hierarchical_sheets {
+            let sx = canvas_rect.min.x + pan.x + hbox.rect_x * zoom;
+            let sy = canvas_rect.min.y + pan.y + hbox.rect_y * zoom;
+            let sw = (hbox.rect_w * zoom).max(24.0);
+            let sh = (hbox.rect_h * zoom).max(16.0);
+            let box_rect = Rect::from_min_size(pos2(sx, sy), vec2(sw, sh));
+            painter.rect_filled(
+                box_rect,
+                CornerRadius::ZERO,
+                Theme::panel_bg().gamma_multiply(0.35),
+            );
+            painter.rect_stroke(
+                box_rect,
+                CornerRadius::ZERO,
+                Stroke::new(1.5_f32, Theme::warn_text()),
+                egui::StrokeKind::Outside,
+            );
+            painter.text(
+                pos2(box_rect.min.x + 2.0, box_rect.min.y - 14.0),
+                egui::Align2::LEFT_BOTTOM,
+                format!("Sheet: {}", hbox.title),
+                egui::FontId::proportional(11.0),
+                Theme::warn_text(),
+            );
+            painter.text(
+                pos2(box_rect.min.x + 2.0, box_rect.max.y + 2.0),
+                egui::Align2::LEFT_TOP,
+                &hbox.file_name,
+                egui::FontId::proportional(10.0),
+                Theme::text_secondary(),
+            );
+            if response.double_clicked() {
+                if let Some(mp) = mouse_pos {
+                    if box_rect.contains(mp) {
+                        state.open_hier_sheet_requested = Some(hbox.title.clone());
+                    }
+                }
+            }
+        }
+
+        // Draw Hierarchical Sheet drag-to-create box interaction
+        if state.active_tool == CanvasTool::DrawHierarchicalSheet {
+            if response.drag_started() {
+                state.hier_sheet_drag_start = mouse_pos;
+                state.hier_sheet_drag_current = mouse_pos;
+            } else if response.dragged() && state.hier_sheet_drag_start.is_some() {
+                state.hier_sheet_drag_current = mouse_pos;
+            } else if response.drag_stopped() {
+                if let (Some(start), Some(curr)) = (
+                    state.hier_sheet_drag_start.take(),
+                    state.hier_sheet_drag_current.take(),
+                ) {
+                    let wx1 = (start.x.min(curr.x) - canvas_rect.min.x - pan.x) / zoom;
+                    let wy1 = (start.y.min(curr.y) - canvas_rect.min.y - pan.y) / zoom;
+                    let wx2 = (start.x.max(curr.x) - canvas_rect.min.x - pan.x) / zoom;
+                    let wy2 = (start.y.max(curr.y) - canvas_rect.min.y - pan.y) / zoom;
+                    let w = (wx2 - wx1).max(80.0);
+                    let h = (wy2 - wy1).max(50.0);
+                    state.pending_hier_sheet_rect =
+                        Some(Rect::from_min_size(pos2(wx1, wy1), vec2(w, h)));
+                    state.pending_hier_sheet_name =
+                        format!("Subsheet_{}", state.hierarchical_sheets.len() + 1);
+                    state.show_hier_sheet_modal = true;
+                }
+            }
+            if let (Some(start), Some(curr)) =
+                (state.hier_sheet_drag_start, state.hier_sheet_drag_current)
+            {
+                let preview = Rect::from_two_pos(start, curr);
+                painter.rect_stroke(
+                    preview,
+                    CornerRadius::ZERO,
+                    Stroke::new(1.5_f32, Theme::warn_text()),
+                    egui::StrokeKind::Outside,
+                );
+            }
+        }
+
+        if state.show_hier_sheet_modal {
+            let mut open = state.show_hier_sheet_modal;
+            egui::Window::new("Create New Hierarchical Sheet")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label("Sheet Name (creates a linked sub-schematic):");
+                    ui.text_edit_singleline(&mut state.pending_hier_sheet_name);
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Create Schematic Sheet").clicked() {
+                            let title = if state.pending_hier_sheet_name.trim().is_empty() {
+                                format!("Subsheet_{}", state.hierarchical_sheets.len() + 1)
+                            } else {
+                                state.pending_hier_sheet_name.trim().to_string()
+                            };
+                            let file_name = format!("{}.kicad_sch", title.replace(' ', "_"));
+                            if let Some(rect) = state.pending_hier_sheet_rect.take() {
+                                state.hierarchical_sheets.push(HierarchicalSheetBox {
+                                    id: state.hierarchical_sheets.len() + 1,
+                                    title: title.clone(),
+                                    file_name,
+                                    rect_x: rect.min.x,
+                                    rect_y: rect.min.y,
+                                    rect_w: rect.width(),
+                                    rect_h: rect.height(),
+                                });
+                            }
+                            state.newly_created_hier_sheet = Some(title);
+                            state.active_tool = CanvasTool::Select;
+                            state.show_hier_sheet_modal = false;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            state.pending_hier_sheet_rect = None;
+                            state.active_tool = CanvasTool::Select;
+                            state.show_hier_sheet_modal = false;
+                        }
+                    });
+                });
+            if !open {
+                state.show_hier_sheet_modal = false;
             }
         }
 
