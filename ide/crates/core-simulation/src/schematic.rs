@@ -458,6 +458,14 @@ impl SelectionFilter {
     }
 }
 
+fn default_ambient_temp_c() -> f64 {
+    27.0
+}
+
+fn default_light_lux() -> f64 {
+    500.0
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct SchematicDocument {
     pub title: String,
@@ -469,6 +477,12 @@ pub struct SchematicDocument {
     pub ports: Vec<HierarchicalPort>,
     pub next_id: usize,
     pub analysis: AnalysisCommand,
+    #[serde(default = "default_ambient_temp_c")]
+    pub ambient_temp_c: f64,
+    #[serde(default)]
+    pub supply_ripple_mv: f64,
+    #[serde(default = "default_light_lux")]
+    pub external_light_lux: f64,
 }
 
 impl SchematicDocument {
@@ -481,6 +495,9 @@ impl SchematicDocument {
             ports: Vec::new(),
             next_id: 1,
             analysis: AnalysisCommand::default(),
+            ambient_temp_c: 27.0,
+            supply_ripple_mv: 0.0,
+            external_light_lux: 500.0,
         }
     }
 
@@ -1238,10 +1255,37 @@ impl SchematicDocument {
                 }
                 ComponentKind::Ground => {}
                 ComponentKind::Custom(ref plugin_id) => {
-                    out.push_str(&format!("* Custom Plugin {} ({})\n", c.ref_des, plugin_id));
+                    out.push_str(&format!(
+                        "* Custom / Library Component {} ({})\n",
+                        c.ref_des, plugin_id
+                    ));
+                    if let (Some(n0), Some(n1)) = (
+                        nets.get(&PinAddress {
+                            component_id: c.id,
+                            pin_id: 0,
+                        }),
+                        nets.get(&PinAddress {
+                            component_id: c.id,
+                            pin_id: 1,
+                        }),
+                    ) {
+                        out.push_str(&format!("R_lib_{} {} {} 1k\n", c.id, n0, n1));
+                    }
                 }
             }
         }
+
+        // External Physics & Environmental Conditions
+        out.push_str("\n* External Physics & Environmental Conditions\n");
+        out.push_str(&format!(".temp {:.2}\n", self.ambient_temp_c));
+        out.push_str(&format!(
+            ".options temp={:.2} tnom=27\n",
+            self.ambient_temp_c
+        ));
+        out.push_str(&format!(
+            "* Ambient Light: {:.1} lux, Supply Ripple: {:.2} mV\n",
+            self.external_light_lux, self.supply_ripple_mv
+        ));
 
         // Analysis command and control block
         out.push_str("\n* Analysis Specifications\n");

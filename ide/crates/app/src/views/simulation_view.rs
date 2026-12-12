@@ -1881,6 +1881,23 @@ impl SimulationView {
             ui.checkbox(&mut state.couple_all_environments, "🔗 Couple IDE+Sim+PCB")
                 .on_hover_text("When enabled, target MCU selection is synchronized across IDE, Circuit Simulation, and PCB Design.");
             ui.separator();
+            ui.label("🌡 Temp:");
+            ui.add(
+                egui::DragValue::new(&mut state.schematic.ambient_temp_c)
+                    .range(-40.0..=150.0)
+                    .speed(0.5)
+                    .suffix(" °C"),
+            )
+            .on_hover_text("Ambient SPICE simulation temperature (.temp / tnom=27°C)");
+            ui.label("☀ Light:");
+            ui.add(
+                egui::DragValue::new(&mut state.schematic.external_light_lux)
+                    .range(0.0..=100000.0)
+                    .speed(25.0)
+                    .suffix(" lx"),
+            )
+            .on_hover_text("External ambient illuminance for optical/behavioral sensors");
+            ui.separator();
 
             // Run Simulation Button
             let run_label = if state.is_simulating {
@@ -2250,7 +2267,21 @@ impl SimulationView {
                             );
                         });
 
-                        for sym in core_pcb::SharedLibrary::kicad_symbols().into_iter().take(200) {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.quick_add_query)
+                                .hint_text("Search KiCad symbols...")
+                                .desired_width(f32::INFINITY),
+                        );
+                        let sym_q = state.quick_add_query.trim().to_lowercase();
+                        for sym in core_pcb::SharedLibrary::kicad_symbols()
+                            .into_iter()
+                            .filter(|s| {
+                                sym_q.is_empty()
+                                    || s.name.to_lowercase().contains(&sym_q)
+                                    || s.description.to_lowercase().contains(&sym_q)
+                            })
+                            .take(200)
+                        {
                             let kind = if sym.name.starts_with("Device:R") {
                                 ComponentKind::Resistor
                             } else if sym.name.starts_with("Device:C") {
@@ -2261,6 +2292,10 @@ impl SimulationView {
                                 || sym.name.starts_with("Device:LED")
                             {
                                 ComponentKind::Diode
+                            } else if sym.name.starts_with("Transistor_BJT:") {
+                                ComponentKind::Bjt
+                            } else if sym.name.starts_with("Transistor_FET:") {
+                                ComponentKind::Mosfet
                             } else if sym.name.starts_with("Amplifier_Operational:") {
                                 ComponentKind::OpAmp
                             } else if sym.name.starts_with("Regulator_Linear:") {
@@ -2270,7 +2305,7 @@ impl SimulationView {
                             {
                                 ComponentKind::Microcontroller
                             } else {
-                                ComponentKind::Resistor
+                                ComponentKind::Custom(sym.name.clone())
                             };
                             let label = format!("{} ({} pins)", sym.name, sym.pins.len());
                             if ui
@@ -2286,9 +2321,12 @@ impl SimulationView {
                                     ComponentKind::Capacitor => "Capacitor",
                                     ComponentKind::Inductor => "Inductor",
                                     ComponentKind::Diode => "Diode",
+                                    ComponentKind::Bjt => "Bjt",
+                                    ComponentKind::Mosfet => "Mosfet",
                                     ComponentKind::OpAmp => "OpAmp",
                                     ComponentKind::VoltageRegulator => "VoltageRegulator",
                                     ComponentKind::Microcontroller => "Microcontroller",
+                                    ComponentKind::Custom(_) => "Custom",
                                     _ => "Resistor",
                                 };
                                 let item = core_pcb::unified_component::UnifiedComponent {

@@ -1522,7 +1522,30 @@ src/main.c:35:13:MX_GPIO_Init	24	static
                     d.join("build").join("firmware.elf"),
                     d.join("target").join("firmware.bin"),
                 ];
-                candidates.into_iter().find(|p| p.exists())
+                candidates.into_iter().find(|p| p.exists()).or_else(|| {
+                    for dir in [d.join("build").join(&active_cfg), d.join("build")] {
+                        if let Ok(entries) = std::fs::read_dir(dir.as_std_path()) {
+                            let mut found_elf = None;
+                            for entry in entries.flatten() {
+                                let p = entry.path();
+                                if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+                                    if ext.eq_ignore_ascii_case("bin") {
+                                        if let Ok(up) = camino::Utf8PathBuf::from_path_buf(p) {
+                                            return Some(up);
+                                        }
+                                    } else if ext.eq_ignore_ascii_case("elf") && found_elf.is_none()
+                                    {
+                                        found_elf = camino::Utf8PathBuf::from_path_buf(p).ok();
+                                    }
+                                }
+                            }
+                            if found_elf.is_some() {
+                                return found_elf;
+                            }
+                        }
+                    }
+                    None
+                })
             });
 
         let binary_data = match binary_path {
@@ -1553,15 +1576,22 @@ src/main.c:35:13:MX_GPIO_Init	24	static
             }
         };
 
-        // Try direct native Windows WinUSB ST-LINK flashing first if probe is
-        // connected and bound. Only for SWD/JTAG: a UART/ESP/UF2 session must
-        // never silently attempt an ST-LINK first.
+        // Direct WinUSB ST-LINK fast-path is STM32F4 raw-bin only; all other families
+        // (STM32F0/F1/G0/H7, RP2040, nRF52, etc.) and ELF images use in-process probe-rs.
+        let is_stm32f4_raw_bin = !binary_data.starts_with(b"\x7fELF")
+            && self.flash_options.target_base_address != 0
+            && self
+                .active_project
+                .as_ref()
+                .map(|p| p.target.family.eq_ignore_ascii_case("STM32F4"))
+                .unwrap_or(false);
         #[cfg(target_os = "windows")]
         if !matches!(
             protocol,
             FlashingProtocol::SwdProbe | FlashingProtocol::JtagProbe
-        ) {
-            // Not a debug-probe session; skip native ST-LINK.
+        ) || !is_stm32f4_raw_bin
+        {
+            // Use FallbackFlashingBackend (in-process probe-rs first).
         } else if let Ok(stlinks) = core_winusb::enumerate_stlink_devices() {
             if let Some(dev) = stlinks.iter().find(|d| d.is_winusb_bound) {
                 if let Ok(winusb_dev) = core_winusb::WinUsbDevice::open(&dev.device_path, dev.model)
