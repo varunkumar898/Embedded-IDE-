@@ -388,6 +388,9 @@ fn probe_rs_target_for(chip: &str) -> Option<String> {
 
     if prefixes.len() == 1 {
         Some(prefixes[0].clone())
+    } else if !prefixes.is_empty() && !prefixes.iter().any(|p| p.contains("_xx")) {
+        // Multiple package suffixes (e.g. STM32F401RETx / STM32F401REYx) share the same silicon.
+        Some(prefixes[0].clone())
     } else {
         // Refuse to guess between e.g. nRF52832_xxAA and _xxAB.
         None
@@ -462,6 +465,29 @@ mod tests {
                 );
             }
             other => panic!("expected probe-rs, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cortex_m0_through_m7_and_m33_resolve_to_probe_rs() {
+        for (chip, family) in [
+            ("STM32F030R8", "STM32F0"), // Cortex-M0
+            ("RP2040", "RP2040"),       // Cortex-M0+
+            ("STM32F103C8", "STM32F1"), // Cortex-M3
+            ("STM32F401RE", "STM32F4"), // Cortex-M4
+            ("nRF52840", "nRF52"),      // Cortex-M4F
+            ("STM32H743ZI", "STM32H7"), // Cortex-M7
+            ("MIMXRT1062", "NXP"),      // Cortex-M7
+            ("nRF5340", "nRF53"),       // Cortex-M33
+            ("STM32U575RI", "STM32U5"), // Cortex-M33
+        ] {
+            let plan = plan_transport(&request(chip, family), &TransportEnvironment::default())
+                .unwrap_or_else(|e| panic!("failed to plan {chip}: {e}"));
+            assert!(
+                matches!(plan.kind, TransportKind::ProbeRs { .. }),
+                "{chip} ({family}) should route via probe-rs, got {:?}",
+                plan.kind
+            );
         }
     }
 

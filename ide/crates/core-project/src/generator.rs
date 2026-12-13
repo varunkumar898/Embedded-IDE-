@@ -732,12 +732,16 @@ fn cortex_m_cpu_directive(core: &str) -> &'static str {
         "cortex-m0plus"
     } else if core.contains("Cortex-M0") {
         "cortex-m0"
+    } else if core.contains("Cortex-M23") {
+        "cortex-m23"
+    } else if core.contains("Cortex-M33") {
+        "cortex-m33"
+    } else if core.contains("Cortex-M55") {
+        "cortex-m55"
     } else if core.contains("Cortex-M3") {
         "cortex-m3"
     } else if core.contains("Cortex-M7") {
         "cortex-m7"
-    } else if core.contains("Cortex-M33") {
-        "cortex-m33"
     } else {
         "cortex-m4"
     }
