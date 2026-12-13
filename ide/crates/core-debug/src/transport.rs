@@ -277,20 +277,19 @@ pub fn plan_transport(
         }
         DebugTransportPreference::OpenOcd => openocd_plan(chip, env),
         DebugTransportPreference::Auto => {
-            if is_stm32 {
-                return Ok(DebugTransportPlan {
-                    kind: TransportKind::StLinkNative,
-                    rationale: "STM32 baseline stays on the native ST-LINK path until probe-rs is \
-                         hardware-verified on STM32; choose 'probe-rs' explicitly to test it"
-                        .into(),
-                });
-            }
             if let Some(target) = probe_rs_target_for(chip) {
                 return Ok(DebugTransportPlan {
                     kind: TransportKind::ProbeRs {
                         target: target.clone(),
                     },
                     rationale: format!("probe-rs has a built-in target for {target}"),
+                });
+            }
+            if is_stm32 {
+                return Ok(DebugTransportPlan {
+                    kind: TransportKind::StLinkNative,
+                    rationale: "Fallback to native ST-LINK transport when probe-rs lacks target"
+                        .into(),
                 });
             }
             openocd_plan(chip, env)
@@ -449,13 +448,21 @@ mod tests {
     }
 
     #[test]
-    fn stm32_auto_keeps_native_stlink_baseline() {
+    fn stm32_auto_selects_probe_rs() {
         let plan = plan_transport(
             &request("STM32F030R8", "STM32F0"),
             &TransportEnvironment::default(),
         )
         .expect("plan");
-        assert_eq!(plan.kind, TransportKind::StLinkNative);
+        match plan.kind {
+            TransportKind::ProbeRs { target } => {
+                assert!(
+                    target.to_ascii_uppercase().starts_with("STM32F030R8"),
+                    "{target}"
+                );
+            }
+            other => panic!("expected probe-rs, got {other:?}"),
+        }
     }
 
     #[test]
