@@ -145,6 +145,7 @@ impl BoardDetector {
 
     /// Discover actually connected hardware probes via OS driver enumeration
     pub fn detect_connected_hardware() -> Vec<DetectedDevice> {
+        #[allow(unused_mut)]
         let mut devices = Vec::new();
 
         #[cfg(target_os = "windows")]
