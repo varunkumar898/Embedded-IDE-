@@ -8,8 +8,8 @@ pub mod uf2;
 
 pub use esp_uart::{EspBootloaderError, EspChipModel, EspUartProtocol};
 pub use flashing_backend::{
-    An3155UartFlashingBackend, FallbackFlashingBackend, FlashingBackend, OpenOcdFlashingBackend,
-    ProbeRsFlashingBackend, Stm32CubeProgFlashingBackend,
+    An3155UartFlashingBackend, EsptoolFlashingBackend, FallbackFlashingBackend, FlashingBackend,
+    OpenOcdFlashingBackend, ProbeRsFlashingBackend, Stm32CubeProgFlashingBackend,
 };
 pub use option_bytes::{RdpLevel, Stm32OptionBytes};
 pub use stm32_uart::{An3155Command, BootloaderError, Stm32UartProtocol};
@@ -54,6 +54,15 @@ pub enum EraseMode {
     None,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UartBootMode {
+    /// Default: user sets BOOT0=HIGH and presses Reset manually (no DTR/RTS assumptions).
+    #[default]
+    Manual,
+    /// Optional: toggle DTR/RTS to assert BOOT0 and pulse NRST automatically.
+    AutomaticDtrRts,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlashOptions {
     pub protocol: FlashingProtocol,
@@ -61,6 +70,8 @@ pub struct FlashOptions {
     pub verify: bool,
     pub reset_after_flash: bool,
     pub target_base_address: u64,
+    #[serde(default)]
+    pub uart_boot_mode: UartBootMode,
 }
 
 impl Default for FlashOptions {
@@ -71,6 +82,7 @@ impl Default for FlashOptions {
             verify: true,
             reset_after_flash: true,
             target_base_address: 0x08000000,
+            uart_boot_mode: UartBootMode::Manual,
         }
     }
 }
@@ -290,6 +302,7 @@ mod tests {
             verify: true,
             reset_after_flash: true,
             target_base_address: 0x00010000,
+            ..Default::default()
         };
 
         let history = FlasherSession::flash_firmware(&probe, dev, &data, &opts).unwrap();

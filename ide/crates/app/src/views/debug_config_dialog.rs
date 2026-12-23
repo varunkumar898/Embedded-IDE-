@@ -1,6 +1,6 @@
 use crate::glass::GlassPrimitives;
 use crate::theme::ObsidianTokens;
-use core_debug::{DebugConfiguration, DebugInterface, ResetType};
+use core_debug::{DebugConfiguration, DebugInterface, DebugTransportPreference, ResetType};
 use core_transport::ProbeDescriptor;
 use egui::Ui;
 
@@ -52,12 +52,35 @@ impl DebugConfigDialog {
                                     ui.label("No probe detected");
                                 } else {
                                     for p in available_probes {
+                                        let value = p
+                                            .serial_number
+                                            .clone()
+                                            .unwrap_or_else(|| p.identifier.clone());
                                         ui.selectable_value(
                                             &mut config.probe_identifier,
-                                            p.description.clone(),
+                                            value,
                                             &p.description,
                                         );
                                     }
+                                }
+                            });
+                        ui.end_row();
+
+                        ui.colored_label(ObsidianTokens::TEXT_3, "Transport:");
+                        egui::ComboBox::from_id_salt("transport_select")
+                            .selected_text(config.transport.label())
+                            .show_ui(ui, |ui| {
+                                for preference in [
+                                    DebugTransportPreference::Auto,
+                                    DebugTransportPreference::NativeStLink,
+                                    DebugTransportPreference::ProbeRs,
+                                    DebugTransportPreference::OpenOcd,
+                                ] {
+                                    ui.selectable_value(
+                                        &mut config.transport,
+                                        preference,
+                                        preference.label(),
+                                    );
                                 }
                             });
                         ui.end_row();
@@ -136,10 +159,6 @@ impl DebugConfigDialog {
                             &mut config.connect_under_reset,
                             "Halt target before bootloader",
                         );
-                        ui.end_row();
-
-                        ui.colored_label(ObsidianTokens::TEXT_3, "Startup Breakpoint:");
-                        ui.checkbox(&mut config.run_to_main, "Break at main()");
                         ui.end_row();
 
                         ui.colored_label(ObsidianTokens::TEXT_3, "Trace & Telemetry:");

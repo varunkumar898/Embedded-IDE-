@@ -219,8 +219,15 @@ impl<S: SerialStream> An3155Bootloader<S> {
         }
     }
 
-    /// READ MEMORY command: reads up to 256 bytes from target flash address
-    pub fn read_memory(&mut self, address: u32, length: u8) -> Result<Vec<u8>, BootloaderError> {
+    /// READ MEMORY command: reads 1..=256 bytes from target flash address.
+    ///
+    /// A 256-byte read needs `N = 255`, so the length is a `u16` on the host
+    /// side even though the wire field is a single byte.
+    pub fn read_memory(&mut self, address: u32, length: u16) -> Result<Vec<u8>, BootloaderError> {
+        if length == 0 || length > 256 {
+            return Err(BootloaderError::Checksum);
+        }
+
         self.stream
             .write_bytes(&An3155Command::ReadMemory.to_packet())?;
         self.check_ack(An3155Command::ReadMemory as u8)?;
@@ -229,7 +236,7 @@ impl<S: SerialStream> An3155Bootloader<S> {
         self.stream.write_bytes(&addr_pkt)?;
         self.check_ack(An3155Command::ReadMemory as u8)?;
 
-        let n = length.saturating_sub(1);
+        let n = (length - 1) as u8;
         self.stream.write_bytes(&[n, n ^ 0xFF])?;
         self.check_ack(An3155Command::ReadMemory as u8)?;
 
@@ -249,15 +256,42 @@ impl<S: SerialStream> An3155Bootloader<S> {
         self.check_ack(An3155Command::ExtendedErase as u8)
     }
 
+    /// ERASE command (0x43): standard global mass erase.
+    ///
+    /// Bootloaders that do not advertise Extended Erase (0x44) in their GET
+    /// reply — notably the STM32F1 system bootloader — use this command
+    /// instead. `0xFF` selects a global mass erase.
+    pub fn erase_all_standard(&mut self) -> Result<(), BootloaderError> {
+        self.stream.write_bytes(&An3155Command::Erase.to_packet())?;
+        self.check_ack(An3155Command::Erase as u8)?;
+
+        self.stream.write_bytes(&[0xFF, 0x00])?;
+        self.check_ack(An3155Command::Erase as u8)
+    }
+
     /// WRITE MEMORY command: writes up to 256 bytes to target flash address
     pub fn write_memory_chunk(
         &mut self,
         address: u32,
         chunk: &[u8],
     ) -> Result<(), BootloaderError> {
-        if chunk.is_empty() || chunk.len() > 256 {
+        if chunk.is_empty() {
             return Err(BootloaderError::Checksum);
         }
+
+        // AN3155 requires both the write address and the payload length to be
+        // 4-byte aligned. Pad the trailing chunk with 0xFF, the erased-flash
+        // value, so the last partial word is written correctly.
+        if address & 0x3 != 0 {
+            return Err(BootloaderError::WriteError(address));
+        }
+        let aligned_len = (chunk.len() + 3) & !3;
+        if aligned_len > 256 {
+            return Err(BootloaderError::Checksum);
+        }
+        let mut padded = Vec::with_capacity(aligned_len);
+        padded.extend_from_slice(chunk);
+        padded.resize(aligned_len, 0xFF);
 
         self.stream
             .write_bytes(&An3155Command::WriteMemory.to_packet())?;
@@ -267,7 +301,7 @@ impl<S: SerialStream> An3155Bootloader<S> {
         self.stream.write_bytes(&addr_pkt)?;
         self.check_ack(An3155Command::WriteMemory as u8)?;
 
-        let data_pkt = Stm32UartProtocol::encode_write_packet(chunk)?;
+        let data_pkt = Stm32UartProtocol::encode_write_packet(&padded)?;
         self.stream.write_bytes(&data_pkt)?;
         self.check_ack(An3155Command::WriteMemory as u8)
     }
@@ -426,5 +460,62 @@ mod tests {
 
         bl.write_memory_chunk(0x08000000, &[0xDE, 0xAD, 0xBE, 0xEF])
             .expect("write memory");
+    }
+
+    #[test]
+    fn test_get_commands_parses_n_plus_one_payload() {
+        let mut mock = MockSerialStream::new();
+        // ACK, then N=3, version=0x22, three command bytes, final ACK.
+        mock.queue_input(&[0x79, 0x03, 0x22, 0x00, 0x01, 0x02, 0x79]);
+
+        let mut bl = An3155Bootloader::new(mock);
+        let (version, commands) = bl.get_commands().expect("GET should succeed");
+
+        assert_eq!(version, 0x22);
+        assert_eq!(commands, vec![0x00, 0x01, 0x02]);
+        assert_eq!(bl.stream.written, vec![0x00, 0xFF]);
+    }
+
+    #[test]
+    fn test_write_memory_pads_to_four_bytes() {
+        let mut mock = MockSerialStream::new();
+        // ACK for command, ACK for address, ACK for data.
+        mock.queue_input(&[0x79, 0x79, 0x79]);
+
+        let mut bl = An3155Bootloader::new(mock);
+        bl.write_memory_chunk(0x08000000, &[0xAA, 0xBB, 0xCC, 0xDD, 0xEE])
+            .expect("write memory");
+
+        // Written bytes: [0x31,0xCE] + 5-byte address + [N, 8 data bytes, checksum].
+        let written = &bl.stream.written;
+        let data_pkt = &written[7..];
+        assert_eq!(data_pkt[0], 7, "N must be aligned_len - 1 for 8 bytes");
+        assert_eq!(
+            &data_pkt[1..9],
+            &[0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0xFF, 0xFF]
+        );
+        let expected_checksum = 7u8 ^ 0xAA ^ 0xBB ^ 0xCC ^ 0xDD ^ 0xEE ^ 0xFF ^ 0xFF ^ 0xFF;
+        assert_eq!(data_pkt[9], expected_checksum);
+    }
+
+    #[test]
+    fn test_write_memory_rejects_unaligned_address() {
+        let mock = MockSerialStream::new();
+        let mut bl = An3155Bootloader::new(mock);
+        assert!(bl
+            .write_memory_chunk(0x08000001, &[0xAA, 0xBB, 0xCC, 0xDD])
+            .is_err());
+        assert!(bl.stream.written.is_empty());
+    }
+
+    #[test]
+    fn test_standard_mass_erase_packet() {
+        let mut mock = MockSerialStream::new();
+        mock.queue_input(&[0x79, 0x79]);
+
+        let mut bl = An3155Bootloader::new(mock);
+        bl.erase_all_standard().expect("standard erase");
+
+        assert_eq!(bl.stream.written, vec![0x43, 0xBC, 0xFF, 0x00]);
     }
 }

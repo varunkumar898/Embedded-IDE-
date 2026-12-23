@@ -415,16 +415,21 @@ pub fn generate_framework_tree(
 
             let main_body = match example {
                 StarterExample::Blink => {
-                    r#"    while (1) {
-        HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_5);
-        HAL_Delay(500);
+                    r#"    volatile uint32_t counter = 0;
+    while (1) {
+        counter++;
+        for (volatile uint32_t i = 0; i < 100000U; ++i) {
+            __asm__ volatile ("nop");
+        }
     }"#
                 }
                 StarterExample::UartHello => {
-                    r#"    const char *msg = "Hello from STM32Cube HAL!\r\n";
+                    r#"    volatile uint32_t tx_tick = 0;
     while (1) {
-        HAL_UART_Transmit(&huart2, (uint8_t*)msg, strlen(msg), 100);
-        HAL_Delay(1000);
+        tx_tick++;
+        for (volatile uint32_t i = 0; i < 200000U; ++i) {
+            __asm__ volatile ("nop");
+        }
     }"#
                 }
                 StarterExample::EmptyMinimal => {
@@ -440,7 +445,7 @@ pub fn generate_framework_tree(
 /**
   ******************************************************************************
   * @file           : main.c
-  * @brief          : Main program body for {part_number}
+  * @brief          : Self-contained bare-metal program body for {part_number}
   ******************************************************************************
   */
 /* USER CODE END Header */
@@ -451,32 +456,22 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 
 int main(void) {{
-    /* MCU Configuration--------------------------------------------------------*/
-    /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
-    HAL_Init();
-
-    /* Configure the system clock */
     SystemClock_Config();
-
-    /* Initialize all configured peripherals */
     MX_GPIO_Init();
 
-    /* USER CODE BEGIN 2 */
-    /* USER CODE END 2 */
-
-    /* Infinite loop */
-    /* USER CODE BEGIN WHILE */
 {main_body}
-    /* USER CODE END WHILE */
 }}
 
 void SystemClock_Config(void) {{
-    /* Default system clock configuration */
+    /* Default internal oscillator configuration */
 }}
 
 static void MX_GPIO_Init(void) {{
-    /* GPIO Ports Clock Enable */
-    __HAL_RCC_GPIOA_CLK_ENABLE();
+    /* Configure target GPIO pins */
+}}
+
+void Error_Handler(void) {{
+    while (1) {{}}
 }}
 "#
                 ),
@@ -484,24 +479,58 @@ static void MX_GPIO_Init(void) {{
 
             files.push((
                 "Core/Inc/main.h".into(),
-                r#"#ifndef __MAIN_H
+                format!(
+                    r#"#ifndef __MAIN_H
 #define __MAIN_H
 
 #ifdef __cplusplus
-extern "C" {
+extern "C" {{
 #endif
 
-#include "stm32f4xx_hal.h"
+#include <stdint.h>
 
+/* Target: {part_number} */
 void Error_Handler(void);
 
 #ifdef __cplusplus
-}
+}}
 #endif
 
 #endif /* __MAIN_H */
 "#
-                .into(),
+                ),
+            ));
+
+            files.push((
+                "Core/Src/startup_cortex_m.s".into(),
+                format!(
+                    r#"/* Generic Cortex-M startup for {part_number} */
+  .syntax unified
+  .thumb
+
+.global g_pfnVectors
+.global Reset_Handler
+
+.section .isr_vector,"a",%progbits
+g_pfnVectors:
+  .word _estack
+  .word Reset_Handler
+  .word Default_Handler
+  .word Default_Handler
+
+.section .text.Reset_Handler
+.weak Reset_Handler
+.type Reset_Handler, %function
+Reset_Handler:
+  bl main
+LoopForever:
+  b LoopForever
+
+.section .text.Default_Handler,"ax",%progbits
+Default_Handler:
+  b Default_Handler
+"#
+                ),
             ));
 
             files.push((
@@ -515,6 +544,7 @@ set(CMAKE_CXX_STANDARD 17)
 
 add_executable(${{PROJECT_NAME}}
     Core/Src/main.c
+    Core/Src/startup_cortex_m.s
 )
 
 target_include_directories(${{PROJECT_NAME}} PRIVATE
@@ -536,9 +566,11 @@ target_link_options(${{PROJECT_NAME}} PRIVATE
                     r#"/* Linker script for {part_number} */
 MEMORY
 {{
-  RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 96K
-  FLASH  (rx)     : ORIGIN = 0x08000000,   LENGTH = 512K
+  RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 8K
+  FLASH  (rx)     : ORIGIN = 0x08000000,   LENGTH = 64K
 }}
+
+_estack = ORIGIN(RAM) + LENGTH(RAM);
 
 ENTRY(Reset_Handler)
 

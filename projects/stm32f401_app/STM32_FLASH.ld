@@ -1,4 +1,4 @@
-/* Linker script for STM32F103C8 */
+/* Linker script for STM32F030R8 */
 MEMORY
 {
   RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 96K

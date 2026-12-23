@@ -2,6 +2,7 @@
 
 pub mod diff;
 pub mod dwarf;
+pub mod elf;
 pub mod thumb;
 
 pub use diff::{AsmDiffEngine, BuildDiffSummary, DiffEntry, DiffKind};

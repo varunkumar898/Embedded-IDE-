@@ -1,3 +1,4 @@
+use crate::transport::DebugTransportPreference;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +28,10 @@ pub struct DebugConfiguration {
     pub enable_semihosting: bool,
     pub enable_rtt: bool,
     pub swo_clock_hz: u32,
+    /// Which transport to use. `Auto` keeps STM32 on native ST-LINK and uses
+    /// probe-rs for every chip it has a real target for.
+    #[serde(default)]
+    pub transport: DebugTransportPreference,
 }
 
 impl Default for DebugConfiguration {
@@ -34,15 +39,16 @@ impl Default for DebugConfiguration {
         Self {
             config_name: "Default Debug".into(),
             target_chip: "STM32F401RE".into(),
-            probe_identifier: "ST-LINK/V3".into(),
+            probe_identifier: String::new(),
             interface: DebugInterface::Swd,
             speed_khz: 4000,
             reset_type: ResetType::Software,
             connect_under_reset: false,
-            run_to_main: true,
+            run_to_main: false,
             enable_semihosting: false,
             enable_rtt: true,
             swo_clock_hz: 2000000,
+            transport: DebugTransportPreference::Auto,
         }
     }
 }

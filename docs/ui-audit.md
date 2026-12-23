@@ -144,7 +144,7 @@ All contrast ratios below are mathematically calculated using WCAG 2.1 relative 
 ## 7. Usability & Readability Audit Assessment
 
 1. **Legibility & Text Sharpness**: Code text in the editor, disassembly, memory browser, and serial monitor sits on a high-opacity sunken glass surface (`#0E1016` @ 96.1% opacity). Because the background variation is attenuated to less than 4%, font rasterization subpixel antialiasing remains clean and free of chromatic fringing.
-2. **Layering & Depth**: Specular 1px top highlight lines (`HIGHLIGHT_GLASS`) delineate panel headers, tab strips, and dock containers without heavy solid bevels. Combined with soft directional ambient shadows (`SHADOW_GLASS`), the workbench achieves an elevated modern glass appearance while preserving the information density of STM32CubeIDE.
+2. **Layering & Depth**: Specular 1px top highlight lines (`HIGHLIGHT_GLASS`) delineate panel headers, tab strips, and dock containers without heavy solid bevels. Combined with soft directional ambient shadows (`SHADOW_GLASS`), the workbench achieves an elevated modern glass appearance while preserving high information density.
 3. **Accessibility Fallbacks**:
    - The OS registry setting `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\EnableTransparency` is respected. If the user disables system transparency in Windows settings, the theme automatically falls back to 100% opaque matte surfaces.
    - The in-app setting `View ▸ Theme ▸ Reduce Transparency` provides immediate user control.

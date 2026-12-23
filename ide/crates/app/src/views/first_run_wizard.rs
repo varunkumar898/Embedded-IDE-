@@ -217,7 +217,7 @@ impl Default for FirstRunWizardState {
             custom_ram_kb: 128,
             detected_devices: BoardDetector::detect_connected_hardware(),
             selected_framework: FrameworkKind::Stm32CubeHal,
-            project_name: "stm32f401_app".into(),
+            project_name: "new_project".into(),
             project_path: "c:/Users/varun/Desktop/Embedded IDE/projects".into(),
             language: Language::C,
             starter_example: StarterExample::Blink,
@@ -355,10 +355,9 @@ impl FirstRunWizard {
         }
     }
 
-    fn render_wizard_header(ui: &mut Ui, state: &FirstRunWizardState, db: &DeviceDatabase) {
-        let family_display = Self::resolve_family(state, db);
+    fn render_wizard_header(ui: &mut Ui, state: &FirstRunWizardState, _db: &DeviceDatabase) {
         ui.horizontal(|ui| {
-            let header_title = format!("{} Target & Framework Setup", family_display);
+            let header_title = "Embedded IDE — Target & Framework Setup";
             ui.heading(
                 RichText::new(header_title)
                     .color(MatteBlackTheme::TEXT_0)
@@ -491,6 +490,12 @@ impl FirstRunWizard {
                     }
                     if ui.selectable_label(state.vendor_filter == Some(TargetVendor::GigaDevice), "GD32").clicked() {
                         state.vendor_filter = Some(TargetVendor::GigaDevice);
+                    }
+                    if ui.selectable_label(state.vendor_filter == Some(TargetVendor::SiliconLabs), "Silicon Labs").clicked() {
+                        state.vendor_filter = Some(TargetVendor::SiliconLabs);
+                    }
+                    if ui.selectable_label(state.vendor_filter == Some(TargetVendor::Infineon), "Infineon").clicked() {
+                        state.vendor_filter = Some(TargetVendor::Infineon);
                     }
                 });
 

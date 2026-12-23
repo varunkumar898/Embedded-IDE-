@@ -10,3 +10,4 @@ serde = { workspace = true }
 core-transport = { path = "../core-transport" }
 core-device-db = { path = "../core-device-db" }
 core-serial = { path = "../core-serial" }
+probe-rs = { workspace = true }

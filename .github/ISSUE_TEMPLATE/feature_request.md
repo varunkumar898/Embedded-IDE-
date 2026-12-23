@@ -22,7 +22,7 @@ A clear and concise description of any alternative solutions, tools, or workarou
 ## Target Hardware & Ecosystem Impact
 - **Target MCU Architecture**: [e.g. ARM Cortex-M, RISC-V, Xtensa, All]
 - **Affected Subsystem**: [e.g. Editor / LSP, Build Analyzer, Peripheral SFR, Flasher, Disassembly, Reverse Engineering]
-- **Vendor Tool Compatibility**: [e.g. STM32CubeIDE parity, Keil uVision, VS Code Cortex-Debug]
+- **Vendor Tool Interoperability**: [e.g. importing existing vendor projects, Keil uVision, VS Code Cortex-Debug]
 
 ## Additional Context
 Add any other context, UI wireframes, CLI examples, or references to vendor documentation here.

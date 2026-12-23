@@ -7,7 +7,8 @@ license.workspace = true
 [dependencies]
 thiserror = { workspace = true }
 serde = { workspace = true }
-core-transport = { path = "../core-transport" }
 core-device-db = { path = "../core-device-db" }
 core-project = { path = "../core-project" }
 core-winusb = { path = "../core-winusb" }
+core-disasm = { path = "../core-disasm" }
+probe-rs = { workspace = true }

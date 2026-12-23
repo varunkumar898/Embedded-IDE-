@@ -1,6 +1,6 @@
 //! Matte Black Workbench Design Tokens & egui Theme Configuration
 //!
-//! Style: Dense, quiet, professional IDE workbench (JetBrains / VS Code / STM32CubeIDE Dark).
+//! Style: Dense, quiet, professional dark IDE workbench.
 //! Zero blur, zero decorative shapes, zero gradients. Strict 1px borders and high contrast.
 //!
 //! All colors and contrast pairings strictly satisfy WCAG 2.1 AA standards:

@@ -9,20 +9,30 @@ pub struct NewProjectWizardState {
     pub project_name: String,
     pub selected_vendor: TargetVendor,
     pub selected_part: String,
+    pub mcu_filter: String,
     pub selected_language: Language,
     pub selected_framework: Framework,
     pub output_dir: String,
+    pub use_custom_linker: bool,
+    pub custom_linker_path: String,
+    pub custom_flash_kb: u32,
+    pub custom_ram_kb: u32,
 }
 
 impl Default for NewProjectWizardState {
     fn default() -> Self {
         Self {
-            project_name: "nxp-rt1060-demo".into(),
-            selected_vendor: TargetVendor::Nxp,
-            selected_part: "MIMXRT1062".into(),
+            project_name: "new_project".into(),
+            selected_vendor: TargetVendor::Stm32,
+            selected_part: "STM32F030R8".into(),
+            mcu_filter: String::new(),
             selected_language: Language::C,
-            selected_framework: Framework::NxpMcuxpresso,
+            selected_framework: Framework::Stm32CubeHal,
             output_dir: "c:/Users/varun/Desktop/Embedded IDE/projects".into(),
+            use_custom_linker: false,
+            custom_linker_path: String::new(),
+            custom_flash_kb: 64,
+            custom_ram_kb: 8,
         }
     }
 }
@@ -39,7 +49,7 @@ impl NewProjectWizard {
 
         ui.vertical(|ui| {
             ui.heading("✨ New Embedded Project Wizard");
-            ui.label("Configure target vendor, microcontroller part number, toolchain language, and HAL / RTOS.");
+            ui.label("Pick any microcontroller from the device database. Vendor, core, memory, and the default framework are filled in automatically.");
             ui.add_space(8.0);
 
             ui.group(|ui| {
@@ -66,47 +76,78 @@ impl NewProjectWizard {
                 ui.strong("Target Microcontroller Selection");
                 ui.separator();
 
-                egui::Grid::new("new_proj_target_grid")
-                    .striped(true)
-                    .min_col_width(130.0)
-                    .show(ui, |ui| {
-                        ui.label("Silicon Vendor:");
-                        ui.horizontal(|ui| {
-                            if ui.selectable_value(&mut state.selected_vendor, TargetVendor::Stm32, "STMicroelectronics (STM32)").clicked() {
-                                state.selected_part = "STM32F401RE".into();
-                                state.selected_framework = Framework::Stm32CubeHal;
-                            }
-                            if ui.selectable_value(&mut state.selected_vendor, TargetVendor::Nxp, "NXP (i.MX RT / LPC / MCX)").clicked() {
-                                state.selected_part = "MIMXRT1062".into();
-                                state.selected_framework = Framework::NxpMcuxpresso;
-                            }
-                            if ui.selectable_value(&mut state.selected_vendor, TargetVendor::Espressif, "Espressif (ESP32)").clicked() {
-                                state.selected_part = "ESP32-C3".into();
-                                state.selected_framework = Framework::EspIdf;
-                            }
-                            if ui.selectable_value(&mut state.selected_vendor, TargetVendor::RaspberryPi, "Raspberry Pi (RP2040)").clicked() {
-                                state.selected_part = "RP2040".into();
-                                state.selected_framework = Framework::Baremetal;
-                            }
-                            if ui.selectable_value(&mut state.selected_vendor, TargetVendor::Nordic, "Nordic (nRF52)").clicked() {
-                                state.selected_part = "NRF52840".into();
-                                state.selected_framework = Framework::Baremetal;
-                            }
-                        });
-                        ui.end_row();
+                ui.label("Microcontroller (all vendors):");
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.mcu_filter)
+                        .hint_text("Filter by part number, family, or vendor"),
+                );
 
-                        ui.label("Microcontroller Part:");
-                        let available_devices = db.list_by_vendor(state.selected_vendor);
-                        egui::ComboBox::from_id_salt("wizard_part_select")
-                            .selected_text(state.selected_part.as_str())
-                            .show_ui(ui, |ui| {
-                                for dev in &available_devices {
-                                    let label = format!("{} ({} - {})", dev.part_number, dev.family, dev.core);
-                                    ui.selectable_value(&mut state.selected_part, dev.part_number.clone(), label);
+                let filter = state.mcu_filter.trim().to_ascii_lowercase();
+                let matching: Vec<&DeviceDefinition> = db
+                    .list()
+                    .into_iter()
+                    .filter(|dev| {
+                        filter.is_empty()
+                            || dev.part_number.to_ascii_lowercase().contains(&filter)
+                            || dev.family.to_ascii_lowercase().contains(&filter)
+                            || dev.core.to_ascii_lowercase().contains(&filter)
+                            || vendor_label(dev.vendor).to_ascii_lowercase().contains(&filter)
+                    })
+                    .collect();
+
+                let selected_label = db
+                    .get(&state.selected_part)
+                    .map(|dev| {
+                        format!(
+                            "{} — {} {} ({})",
+                            dev.part_number,
+                            vendor_label(dev.vendor),
+                            dev.family,
+                            dev.core
+                        )
+                    })
+                    .unwrap_or_else(|_| state.selected_part.clone());
+
+                egui::ComboBox::from_id_salt("wizard_all_mcu_select")
+                    .selected_text(selected_label)
+                    .width(430.0)
+                    .show_ui(ui, |ui| {
+                        if matching.is_empty() {
+                            ui.label("No matching microcontroller.");
+                        }
+                        for dev in &matching {
+                            let label = format!(
+                                "{} — {} {} ({})",
+                                dev.part_number,
+                                vendor_label(dev.vendor),
+                                dev.family,
+                                dev.core
+                            );
+                            if ui
+                                .selectable_label(state.selected_part == dev.part_number, label)
+                                .clicked()
+                            {
+                                state.selected_part = dev.part_number.clone();
+                                state.selected_vendor = dev.vendor;
+                                state.selected_framework = framework_for_vendor(dev.vendor);
+                                if state.project_name == "new_project"
+                                    || state.project_name.ends_with("_app")
+                                {
+                                    state.project_name =
+                                        format!("{}_app", dev.part_number.to_lowercase());
                                 }
-                            });
-                        ui.end_row();
+                            }
+                        }
                     });
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(format!("Vendor: {}", vendor_label(state.selected_vendor)));
+                    ui.separator();
+                    if let Ok(dev) = db.get(&state.selected_part) {
+                        ui.label(format!("Family: {}", dev.family));
+                    }
+                });
 
                 // Display Chip Specification Summary Card
                 if let Ok(dev) = db.get(&state.selected_part) {
@@ -135,45 +176,71 @@ impl NewProjectWizard {
 
                         ui.label("HAL & RTOS Framework:");
                         egui::ComboBox::from_id_salt("wizard_framework_select")
-                            .selected_text(match state.selected_framework {
-                                Framework::Baremetal => "Bare-metal (No RTOS)",
-                                Framework::Stm32CubeHal => "STM32Cube HAL",
-                                Framework::Stm32CubeLl => "STM32Cube LL (Low-Layer)",
-                                Framework::NxpMcuxpresso => "NXP MCUXpresso SDK",
-                                Framework::EspIdf => "Espressif ESP-IDF",
-                                Framework::EmbeddedHal => "Rust embedded-hal",
-                                Framework::Embassy => "Embassy (Rust Async)",
-                                Framework::FreeRtos => "FreeRTOS Kernel",
-                                Framework::Zephyr => "Zephyr RTOS",
-                                Framework::PicoSdk => "Raspberry Pi Pico SDK",
-                                Framework::Arduino => "Arduino Framework",
-                                Framework::MicroPython => "MicroPython",
-                            })
+                            .selected_text(framework_label(state.selected_framework))
                             .show_ui(ui, |ui| {
-                                match state.selected_vendor {
-                                    TargetVendor::Stm32 => {
-                                        ui.selectable_value(&mut state.selected_framework, Framework::Stm32CubeHal, "STM32Cube HAL");
-                                        ui.selectable_value(&mut state.selected_framework, Framework::Stm32CubeLl, "STM32Cube LL");
-                                        ui.selectable_value(&mut state.selected_framework, Framework::FreeRtos, "FreeRTOS");
-                                    }
-                                    TargetVendor::Nxp => {
-                                        ui.selectable_value(&mut state.selected_framework, Framework::NxpMcuxpresso, "NXP MCUXpresso SDK");
-                                        ui.selectable_value(&mut state.selected_framework, Framework::FreeRtos, "FreeRTOS");
-                                    }
-                                    TargetVendor::Espressif => {
-                                        ui.selectable_value(&mut state.selected_framework, Framework::EspIdf, "ESP-IDF");
-                                        ui.selectable_value(&mut state.selected_framework, Framework::FreeRtos, "FreeRTOS");
-                                    }
-                                    _ => {}
+                                for framework in [
+                                    Framework::Baremetal,
+                                    Framework::Stm32CubeHal,
+                                    Framework::Stm32CubeLl,
+                                    Framework::NxpMcuxpresso,
+                                    Framework::EspIdf,
+                                    Framework::PicoSdk,
+                                    Framework::FreeRtos,
+                                    Framework::Zephyr,
+                                    Framework::Arduino,
+                                    Framework::MicroPython,
+                                ] {
+                                    ui.selectable_value(
+                                        &mut state.selected_framework,
+                                        framework,
+                                        framework_label(framework),
+                                    );
                                 }
-                                ui.selectable_value(&mut state.selected_framework, Framework::Baremetal, "Bare-metal (No RTOS)");
                                 if state.selected_language == Language::Rust {
-                                    ui.selectable_value(&mut state.selected_framework, Framework::Embassy, "Embassy (Rust Async)");
-                                    ui.selectable_value(&mut state.selected_framework, Framework::EmbeddedHal, "embedded-hal");
+                                    ui.selectable_value(
+                                        &mut state.selected_framework,
+                                        Framework::Embassy,
+                                        framework_label(Framework::Embassy),
+                                    );
+                                    ui.selectable_value(
+                                        &mut state.selected_framework,
+                                        Framework::EmbeddedHal,
+                                        framework_label(Framework::EmbeddedHal),
+                                    );
                                 }
                             });
                         ui.end_row();
                     });
+            });
+
+            ui.add_space(6.0);
+
+            ui.group(|ui| {
+                ui.checkbox(
+                    &mut state.use_custom_linker,
+                    "Custom Board / Custom Linker Script (.ld)",
+                );
+                if state.use_custom_linker {
+                    egui::Grid::new("wizard_custom_linker_grid")
+                        .min_col_width(130.0)
+                        .show(ui, |ui| {
+                            ui.label("Linker Script (.ld):");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut state.custom_linker_path)
+                                    .hint_text("Optional path to custom .ld (or leave blank to generate)"),
+                            );
+                            ui.end_row();
+
+                            if state.custom_linker_path.trim().is_empty() {
+                                ui.label("Custom Flash / RAM (KB):");
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::DragValue::new(&mut state.custom_flash_kb).range(4..=16384).suffix(" KB Flash"));
+                                    ui.add(egui::DragValue::new(&mut state.custom_ram_kb).range(2..=4096).suffix(" KB RAM"));
+                                });
+                                ui.end_row();
+                            }
+                        });
+                }
             });
 
             ui.add_space(ObsidianTokens::SPACE_12);
@@ -181,7 +248,11 @@ impl NewProjectWizard {
             ui.horizontal(|ui| {
                 if GlassPrimitives::glass_button(ui, "🚀 Create & Initialize Project").clicked() {
                     if let Ok(dev) = db.get(&state.selected_part) {
-                        let target_mcu = dev.to_target_mcu();
+                        let mut target_mcu = dev.to_target_mcu();
+                        if state.use_custom_linker && state.custom_linker_path.trim().is_empty() {
+                            target_mcu.flash_bytes = u64::from(state.custom_flash_kb) * 1024;
+                            target_mcu.ram_bytes = u64::from(state.custom_ram_kb) * 1024;
+                        }
                         let proj_path = camino::Utf8PathBuf::from(&state.output_dir).join(&state.project_name);
                         created_opts = Some(ProjectTemplateOptions {
                             name: state.project_name.clone(),
@@ -212,5 +283,103 @@ impl NewProjectWizard {
             );
             GlassPrimitives::glass_pill(ui, &summary, true);
         });
+    }
+}
+
+fn vendor_label(vendor: TargetVendor) -> &'static str {
+    match vendor {
+        TargetVendor::Stm32 => "STMicroelectronics",
+        TargetVendor::Nxp => "NXP",
+        TargetVendor::Espressif => "Espressif",
+        TargetVendor::Nordic => "Nordic",
+        TargetVendor::RaspberryPi => "Raspberry Pi",
+        TargetVendor::Microchip => "Microchip",
+        TargetVendor::TexasInstruments => "Texas Instruments",
+        TargetVendor::Renesas => "Renesas",
+        TargetVendor::GigaDevice => "GigaDevice",
+        TargetVendor::Wch => "WCH",
+        TargetVendor::SiliconLabs => "Silicon Labs",
+        TargetVendor::Infineon => "Infineon",
+        TargetVendor::GenericArm => "Generic Arm",
+        TargetVendor::GenericRiscV => "Generic RISC-V",
+        TargetVendor::Generic => "Generic",
+    }
+}
+
+fn framework_for_vendor(vendor: TargetVendor) -> Framework {
+    match vendor {
+        TargetVendor::Stm32 => Framework::Stm32CubeHal,
+        TargetVendor::Nxp => Framework::NxpMcuxpresso,
+        TargetVendor::Espressif => Framework::EspIdf,
+        TargetVendor::RaspberryPi => Framework::PicoSdk,
+        _ => Framework::Baremetal,
+    }
+}
+
+fn framework_label(framework: Framework) -> &'static str {
+    match framework {
+        Framework::Baremetal => "Bare-metal (No RTOS)",
+        Framework::Stm32CubeHal => "STM32Cube HAL",
+        Framework::Stm32CubeLl => "STM32Cube LL (Low-Layer)",
+        Framework::NxpMcuxpresso => "NXP MCUXpresso SDK",
+        Framework::EspIdf => "Espressif ESP-IDF",
+        Framework::EmbeddedHal => "Rust embedded-hal",
+        Framework::Embassy => "Embassy (Rust Async)",
+        Framework::FreeRtos => "FreeRTOS Kernel",
+        Framework::Zephyr => "Zephyr RTOS",
+        Framework::PicoSdk => "Raspberry Pi Pico SDK",
+        Framework::Arduino => "Arduino Framework",
+        Framework::MicroPython => "MicroPython",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_single_selector_covers_every_database_vendor() {
+        let db = DeviceDatabase::new();
+        let devices = db.list();
+        assert!(
+            devices.len() >= 40,
+            "single selector must expose the full database, found {} devices",
+            devices.len()
+        );
+        let vendors: std::collections::HashSet<TargetVendor> =
+            devices.iter().map(|dev| dev.vendor).collect();
+        assert!(
+            vendors.len() >= 10,
+            "single selector must cover every vendor, found {}",
+            vendors.len()
+        );
+        assert!(devices.iter().any(|dev| dev.part_number == "STM32F401RE"));
+        assert!(devices.iter().any(|dev| dev.part_number == "ESP32-S3"));
+        assert!(devices.iter().any(|dev| dev.part_number == "RP2040"));
+        assert!(devices.iter().any(|dev| dev.part_number == "ATSAMD21G18A"));
+    }
+
+    #[test]
+    fn test_default_framework_follows_selected_vendor() {
+        assert_eq!(
+            framework_for_vendor(TargetVendor::Stm32),
+            Framework::Stm32CubeHal
+        );
+        assert_eq!(
+            framework_for_vendor(TargetVendor::Nxp),
+            Framework::NxpMcuxpresso
+        );
+        assert_eq!(
+            framework_for_vendor(TargetVendor::Espressif),
+            Framework::EspIdf
+        );
+        assert_eq!(
+            framework_for_vendor(TargetVendor::RaspberryPi),
+            Framework::PicoSdk
+        );
+        assert_eq!(
+            framework_for_vendor(TargetVendor::Microchip),
+            Framework::Baremetal
+        );
     }
 }

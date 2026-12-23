@@ -147,8 +147,12 @@ impl WorkbenchDockStates {
 
         let [_left, center] = state.main_surface_mut().split_left(
             center,
-            0.20,
-            vec![WorkbenchTab::DebugCallStack, WorkbenchTab::Breakpoints],
+            0.22,
+            vec![
+                WorkbenchTab::MemoryBrowser,
+                WorkbenchTab::DebugCallStack,
+                WorkbenchTab::Breakpoints,
+            ],
         );
 
         let [_center, _right] = state.main_surface_mut().split_right(

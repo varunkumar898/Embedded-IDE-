@@ -24,6 +24,18 @@ pub enum CanvasTool {
     Select,
     Wire,
     Place(ComponentKind),
+    DrawHierarchicalSheet,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HierarchicalSheetBox {
+    pub id: usize,
+    pub title: String,
+    pub file_name: String,
+    pub rect_x: f32,
+    pub rect_y: f32,
+    pub rect_w: f32,
+    pub rect_h: f32,
 }
 
 /// Persistent UI configuration for the simulation workbench
@@ -270,12 +282,21 @@ pub struct SimulationViewState {
     pub assign_fp_then_to_pcb: bool,
     pub assign_fp_warning_banner: bool,
     pub imported_footprint_libs: Vec<(String, Vec<(String, usize)>)>,
+    pub couple_all_environments: bool,
+    pub hierarchical_sheets: Vec<HierarchicalSheetBox>,
+    pub hier_sheet_drag_start: Option<Pos2>,
+    pub hier_sheet_drag_current: Option<Pos2>,
+    pub show_hier_sheet_modal: bool,
+    pub pending_hier_sheet_rect: Option<Rect>,
+    pub pending_hier_sheet_name: String,
+    pub newly_created_hier_sheet: Option<String>,
+    pub open_hier_sheet_requested: Option<String>,
 }
 
 impl Default for SimulationViewState {
     fn default() -> Self {
         let cfg = SimulationUiConfig::load();
-        let mut state = Self {
+        Self {
             schematic: SchematicDocument::new("Circuit Schematic"),
             selected_component_id: None,
             selected_component_ids: HashSet::new(),
@@ -381,9 +402,16 @@ impl Default for SimulationViewState {
             plugin_draft_driver: "// Optional C driver stub\nvoid custom_sensor_init(void) {}\n"
                 .into(),
             custom_plugins: core_simulation::plugin::CustomComponentPlugin::load_all(),
-        };
-        state.load_default_voltage_divider_example();
-        state
+            couple_all_environments: false,
+            hierarchical_sheets: Vec::new(),
+            hier_sheet_drag_start: None,
+            hier_sheet_drag_current: None,
+            show_hier_sheet_modal: false,
+            pending_hier_sheet_rect: None,
+            pending_hier_sheet_name: String::new(),
+            newly_created_hier_sheet: None,
+            open_hier_sheet_requested: None,
+        }
     }
 }
 
@@ -1307,15 +1335,20 @@ impl SimulationView {
                             state.quick_add_selected_idx = 0;
                             state.quick_add_just_opened = true;
                         }
-                        if icon_button(
+                        if icon_toggle(
                             ui,
                             IconKind::Sheet,
+                            state.active_tool == CanvasTool::DrawHierarchicalSheet,
                             None,
-                            "Draw Hierarchical Sheet / Sheet Pin",
+                            "Draw Hierarchical Sheet (Click & drag box to create sub-sheet)",
                         )
                         .clicked()
                         {
-                            state.show_print_frame = !state.show_print_frame;
+                            state.active_tool = CanvasTool::DrawHierarchicalSheet;
+                            state.status_message = Some(
+                                "Draw Hierarchical Sheet: click and drag a rectangle on the canvas."
+                                    .into(),
+                            );
                         }
                         if icon_button(ui, IconKind::TextTool, None, "Draw Text (T) / Text Box")
                             .clicked()
@@ -1637,15 +1670,19 @@ impl SimulationView {
                     name
                 ));
             }
-            if icon_button(
+            if icon_toggle(
                 ui,
                 IconKind::Sheet,
+                state.active_tool == CanvasTool::DrawHierarchicalSheet,
                 None,
-                "Draw Hierarchical Sheet / Sheet Pin",
+                "Draw Hierarchical Sheet (Click & drag box to create sub-sheet)",
             )
             .clicked()
             {
-                state.show_sheet_setup = true;
+                state.active_tool = CanvasTool::DrawHierarchicalSheet;
+                state.status_message = Some(
+                    "Draw Hierarchical Sheet: click and drag a rectangle on the canvas.".into(),
+                );
             }
             if icon_button(ui, IconKind::TextTool, None, "Draw Text (T) / Text Box").clicked() {
                 state.status_message = Some("Draw Text tool active (T)".into());
@@ -1841,6 +1878,25 @@ impl SimulationView {
                     .strong()
                     .color(Theme::text_primary()),
             );
+            ui.checkbox(&mut state.couple_all_environments, "🔗 Couple IDE+Sim+PCB")
+                .on_hover_text("When enabled, target MCU selection is synchronized across IDE, Circuit Simulation, and PCB Design.");
+            ui.separator();
+            ui.label("🌡 Temp:");
+            ui.add(
+                egui::DragValue::new(&mut state.schematic.ambient_temp_c)
+                    .range(-40.0..=150.0)
+                    .speed(0.5)
+                    .suffix(" °C"),
+            )
+            .on_hover_text("Ambient SPICE simulation temperature (.temp / tnom=27°C)");
+            ui.label("☀ Light:");
+            ui.add(
+                egui::DragValue::new(&mut state.schematic.external_light_lux)
+                    .range(0.0..=100000.0)
+                    .speed(25.0)
+                    .suffix(" lx"),
+            )
+            .on_hover_text("External ambient illuminance for optical/behavioral sensors");
             ui.separator();
 
             // Run Simulation Button
@@ -2006,51 +2062,18 @@ impl SimulationView {
 
             if icon_button(
                 ui,
-                IconKind::Footprint,
-                Some("Assign Footprints"),
-                "Assign PCB Footprints to Schematic Symbols",
-            )
-            .clicked()
-            {
-                state.show_assign_footprints = true;
-                state.assign_fp_then_to_pcb = false;
-                state.assign_fp_warning_banner = false;
-            }
-
-            if icon_button(
-                ui,
                 IconKind::Sync,
-                Some("To PCB"),
-                "Validate footprints & switch to PCB Editor",
+                Some("Add Symbol"),
+                "Choose & Place Schematic Symbol (A)",
             )
             .clicked()
             {
-                let missing: Vec<String> = state
-                    .schematic
-                    .components
-                    .iter()
-                    .filter(|c| {
-                        !matches!(c.kind, ComponentKind::Ground | ComponentKind::VoltageSource)
-                            && c.props
-                                .footprint_name
-                                .as_deref()
-                                .unwrap_or("")
-                                .trim()
-                                .is_empty()
-                    })
-                    .map(|c| c.ref_des.clone())
-                    .collect();
-                if !missing.is_empty() {
-                    state.show_assign_footprints = true;
-                    state.assign_fp_then_to_pcb = true;
-                    state.assign_fp_warning_banner = true;
-                    state.simulation_error = Some(format!(
-                        "Assign footprints before PCB Layout (missing: {})",
-                        missing.join(", ")
-                    ));
-                } else {
-                    state.switch_to_pcb_requested = true;
-                }
+                state.unified_catalog =
+                    core_pcb::unified_component::UnifiedComponentCatalog::build();
+                state.show_quick_add = true;
+                state.quick_add_query.clear();
+                state.quick_add_selected_idx = 0;
+                state.quick_add_just_opened = true;
             }
 
             if icon_button(
@@ -2244,7 +2267,21 @@ impl SimulationView {
                             );
                         });
 
-                        for sym in core_pcb::SharedLibrary::kicad_symbols() {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.quick_add_query)
+                                .hint_text("Search KiCad symbols...")
+                                .desired_width(f32::INFINITY),
+                        );
+                        let sym_q = state.quick_add_query.trim().to_lowercase();
+                        for sym in core_pcb::SharedLibrary::kicad_symbols()
+                            .into_iter()
+                            .filter(|s| {
+                                sym_q.is_empty()
+                                    || s.name.to_lowercase().contains(&sym_q)
+                                    || s.description.to_lowercase().contains(&sym_q)
+                            })
+                            .take(200)
+                        {
                             let kind = if sym.name.starts_with("Device:R") {
                                 ComponentKind::Resistor
                             } else if sym.name.starts_with("Device:C") {
@@ -2255,6 +2292,10 @@ impl SimulationView {
                                 || sym.name.starts_with("Device:LED")
                             {
                                 ComponentKind::Diode
+                            } else if sym.name.starts_with("Transistor_BJT:") {
+                                ComponentKind::Bjt
+                            } else if sym.name.starts_with("Transistor_FET:") {
+                                ComponentKind::Mosfet
                             } else if sym.name.starts_with("Amplifier_Operational:") {
                                 ComponentKind::OpAmp
                             } else if sym.name.starts_with("Regulator_Linear:") {
@@ -2264,7 +2305,7 @@ impl SimulationView {
                             {
                                 ComponentKind::Microcontroller
                             } else {
-                                ComponentKind::Resistor
+                                ComponentKind::Custom(sym.name.clone())
                             };
                             let label = format!("{} ({} pins)", sym.name, sym.pins.len());
                             if ui
@@ -2280,9 +2321,12 @@ impl SimulationView {
                                     ComponentKind::Capacitor => "Capacitor",
                                     ComponentKind::Inductor => "Inductor",
                                     ComponentKind::Diode => "Diode",
+                                    ComponentKind::Bjt => "Bjt",
+                                    ComponentKind::Mosfet => "Mosfet",
                                     ComponentKind::OpAmp => "OpAmp",
                                     ComponentKind::VoltageRegulator => "VoltageRegulator",
                                     ComponentKind::Microcontroller => "Microcontroller",
+                                    ComponentKind::Custom(_) => "Custom",
                                     _ => "Resistor",
                                 };
                                 let item = core_pcb::unified_component::UnifiedComponent {
@@ -2382,6 +2426,7 @@ impl SimulationView {
         {
             state.pan_offset += response.drag_delta();
         } else if response.dragged()
+            && !response.drag_started()
             && state.active_tool == CanvasTool::Select
             && state.dragging_component_id.is_none()
             && state.wiring_start_pin.is_none()
@@ -3004,65 +3049,93 @@ impl SimulationView {
                 Theme::trigger_delete_shake(ui.ctx());
             }
 
-            // Draw component symbol with crisp high-contrast engineering colors (no black-on-black)
+            // Draw component symbol with classic warm yellow/gold schematic contrast
             let body_stroke = Stroke::new(
                 if is_selected { 2.2_f32 } else { 1.6_f32 },
                 if is_selected {
-                    Theme::icon_amber()
+                    Theme::icon_cyan()
                 } else {
-                    Theme::icon_ivory()
+                    Theme::warn_text()
                 },
             );
 
             // Symbol representation
             match c.kind {
                 ComponentKind::Resistor => {
-                    let w = 24.0 * state.zoom;
-                    let h = 10.0 * state.zoom;
-                    let r_rect = Rect::from_center_size(center_screen, vec2(w, h));
-                    painter.rect_filled(
-                        r_rect,
-                        CornerRadius::same(2),
-                        Theme::glass_component_fill(),
-                    );
-                    Theme::draw_glass_rim(&painter, r_rect);
-                    painter.line_segment(
-                        [
-                            pos2(r_rect.min.x + 1.0, r_rect.min.y + 1.0),
-                            pos2(r_rect.max.x - 1.0, r_rect.min.y + 1.0),
-                        ],
-                        Stroke::new(1.0_f32, Theme::glass_highlight()),
-                    );
-                    painter.rect_stroke(
-                        r_rect,
-                        CornerRadius::same(2),
-                        body_stroke,
-                        egui::StrokeKind::Outside,
-                    );
+                    // Classic IEEE / NI Multisim zigzag resistor symbol
+                    let half_len = 15.0 * sym_zoom;
+                    let amp = 5.5 * sym_zoom;
+                    let horizontal = c.rotation_deg % 180 == 0;
+                    let mut pts = Vec::with_capacity(9);
+                    if horizontal {
+                        let cx = center_screen.x;
+                        let cy = center_screen.y;
+                        pts.push(pos2(cx - half_len, cy));
+                        pts.push(pos2(cx - half_len * 0.75, cy));
+                        for i in 0..5 {
+                            let x = cx - half_len * 0.55 + (i as f32) * (half_len * 1.1 / 4.0);
+                            let y = cy + if i % 2 == 0 { -amp } else { amp };
+                            pts.push(pos2(x, y));
+                        }
+                        pts.push(pos2(cx + half_len * 0.75, cy));
+                        pts.push(pos2(cx + half_len, cy));
+                    } else {
+                        let cx = center_screen.x;
+                        let cy = center_screen.y;
+                        pts.push(pos2(cx, cy - half_len));
+                        pts.push(pos2(cx, cy - half_len * 0.75));
+                        for i in 0..5 {
+                            let y = cy - half_len * 0.55 + (i as f32) * (half_len * 1.1 / 4.0);
+                            let x = cx + if i % 2 == 0 { -amp } else { amp };
+                            pts.push(pos2(x, y));
+                        }
+                        pts.push(pos2(cx, cy + half_len * 0.75));
+                        pts.push(pos2(cx, cy + half_len));
+                    }
+                    painter.add(egui::Shape::line(pts, body_stroke));
                 }
                 ComponentKind::Capacitor => {
-                    let h = 16.0 * state.zoom;
-                    let x1 = center_screen.x - 4.0 * state.zoom;
-                    let x2 = center_screen.x + 4.0 * state.zoom;
-                    painter.line_segment(
-                        [pos2(x1, center_screen.y - h), pos2(x1, center_screen.y + h)],
-                        body_stroke,
-                    );
-                    painter.line_segment(
-                        [pos2(x2, center_screen.y - h), pos2(x2, center_screen.y + h)],
-                        body_stroke,
-                    );
+                    let h = 13.0 * sym_zoom;
+                    let gap = 3.8 * sym_zoom;
+                    if c.rotation_deg % 180 == 0 {
+                        let x1 = center_screen.x - gap;
+                        let x2 = center_screen.x + gap;
+                        painter.line_segment(
+                            [pos2(x1, center_screen.y - h), pos2(x1, center_screen.y + h)],
+                            body_stroke,
+                        );
+                        painter.line_segment(
+                            [pos2(x2, center_screen.y - h), pos2(x2, center_screen.y + h)],
+                            body_stroke,
+                        );
+                    } else {
+                        let y1 = center_screen.y - gap;
+                        let y2 = center_screen.y + gap;
+                        painter.line_segment(
+                            [pos2(center_screen.x - h, y1), pos2(center_screen.x + h, y1)],
+                            body_stroke,
+                        );
+                        painter.line_segment(
+                            [pos2(center_screen.x - h, y2), pos2(center_screen.x + h, y2)],
+                            body_stroke,
+                        );
+                    }
                 }
                 ComponentKind::Inductor => {
-                    let w = 24.0 * state.zoom;
-                    let h = 12.0 * state.zoom;
-                    let l_rect = Rect::from_center_size(center_screen, vec2(w, h));
-                    painter.rect_stroke(
-                        l_rect,
-                        CornerRadius::same(6),
-                        body_stroke,
-                        egui::StrokeKind::Outside,
-                    );
+                    // Classic 4-loop coiled inductor symbol
+                    let total_w = 24.0 * sym_zoom;
+                    let r = total_w / 8.0;
+                    let start_x = center_screen.x - total_w * 0.5;
+                    let cy = center_screen.y;
+                    let mut pts = Vec::with_capacity(25);
+                    for loop_i in 0..4 {
+                        let lx = start_x + (loop_i as f32 * 2.0 + 1.0) * r;
+                        for step in 0..=6 {
+                            let angle = std::f32::consts::PI * (1.0 - (step as f32 / 6.0));
+                            pts.push(pos2(lx - r * angle.cos(), cy - r * 1.35 * angle.sin()));
+                        }
+                    }
+                    painter.add(egui::Shape::line(pts, body_stroke));
                 }
                 ComponentKind::Diode => {
                     let is_led = matches!(
@@ -3403,6 +3476,130 @@ impl SimulationView {
                         clicked_pin = Some(pin_addr);
                     }
                 }
+            }
+        }
+
+        // Draw placed KiCad-style Hierarchical Sheet boxes
+        for hbox in &state.hierarchical_sheets {
+            let sx = canvas_rect.min.x + pan.x + hbox.rect_x * zoom;
+            let sy = canvas_rect.min.y + pan.y + hbox.rect_y * zoom;
+            let sw = (hbox.rect_w * zoom).max(24.0);
+            let sh = (hbox.rect_h * zoom).max(16.0);
+            let box_rect = Rect::from_min_size(pos2(sx, sy), vec2(sw, sh));
+            painter.rect_filled(
+                box_rect,
+                CornerRadius::ZERO,
+                Theme::panel_bg().gamma_multiply(0.35),
+            );
+            painter.rect_stroke(
+                box_rect,
+                CornerRadius::ZERO,
+                Stroke::new(1.5_f32, Theme::warn_text()),
+                egui::StrokeKind::Outside,
+            );
+            painter.text(
+                pos2(box_rect.min.x + 2.0, box_rect.min.y - 14.0),
+                egui::Align2::LEFT_BOTTOM,
+                format!("Sheet: {}", hbox.title),
+                egui::FontId::proportional(11.0),
+                Theme::warn_text(),
+            );
+            painter.text(
+                pos2(box_rect.min.x + 2.0, box_rect.max.y + 2.0),
+                egui::Align2::LEFT_TOP,
+                &hbox.file_name,
+                egui::FontId::proportional(10.0),
+                Theme::text_secondary(),
+            );
+            if response.double_clicked() {
+                if let Some(mp) = mouse_pos {
+                    if box_rect.contains(mp) {
+                        state.open_hier_sheet_requested = Some(hbox.title.clone());
+                    }
+                }
+            }
+        }
+
+        // Draw Hierarchical Sheet drag-to-create box interaction
+        if state.active_tool == CanvasTool::DrawHierarchicalSheet {
+            if response.drag_started() {
+                state.hier_sheet_drag_start = mouse_pos;
+                state.hier_sheet_drag_current = mouse_pos;
+            } else if response.dragged() && state.hier_sheet_drag_start.is_some() {
+                state.hier_sheet_drag_current = mouse_pos;
+            } else if response.drag_stopped() {
+                if let (Some(start), Some(curr)) = (
+                    state.hier_sheet_drag_start.take(),
+                    state.hier_sheet_drag_current.take(),
+                ) {
+                    let wx1 = (start.x.min(curr.x) - canvas_rect.min.x - pan.x) / zoom;
+                    let wy1 = (start.y.min(curr.y) - canvas_rect.min.y - pan.y) / zoom;
+                    let wx2 = (start.x.max(curr.x) - canvas_rect.min.x - pan.x) / zoom;
+                    let wy2 = (start.y.max(curr.y) - canvas_rect.min.y - pan.y) / zoom;
+                    let w = (wx2 - wx1).max(80.0);
+                    let h = (wy2 - wy1).max(50.0);
+                    state.pending_hier_sheet_rect =
+                        Some(Rect::from_min_size(pos2(wx1, wy1), vec2(w, h)));
+                    state.pending_hier_sheet_name =
+                        format!("Subsheet_{}", state.hierarchical_sheets.len() + 1);
+                    state.show_hier_sheet_modal = true;
+                }
+            }
+            if let (Some(start), Some(curr)) =
+                (state.hier_sheet_drag_start, state.hier_sheet_drag_current)
+            {
+                let preview = Rect::from_two_pos(start, curr);
+                painter.rect_stroke(
+                    preview,
+                    CornerRadius::ZERO,
+                    Stroke::new(1.5_f32, Theme::warn_text()),
+                    egui::StrokeKind::Outside,
+                );
+            }
+        }
+
+        if state.show_hier_sheet_modal {
+            let mut open = state.show_hier_sheet_modal;
+            egui::Window::new("Create New Hierarchical Sheet")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label("Sheet Name (creates a linked sub-schematic):");
+                    ui.text_edit_singleline(&mut state.pending_hier_sheet_name);
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Create Schematic Sheet").clicked() {
+                            let title = if state.pending_hier_sheet_name.trim().is_empty() {
+                                format!("Subsheet_{}", state.hierarchical_sheets.len() + 1)
+                            } else {
+                                state.pending_hier_sheet_name.trim().to_string()
+                            };
+                            let file_name = format!("{}.kicad_sch", title.replace(' ', "_"));
+                            if let Some(rect) = state.pending_hier_sheet_rect.take() {
+                                state.hierarchical_sheets.push(HierarchicalSheetBox {
+                                    id: state.hierarchical_sheets.len() + 1,
+                                    title: title.clone(),
+                                    file_name,
+                                    rect_x: rect.min.x,
+                                    rect_y: rect.min.y,
+                                    rect_w: rect.width(),
+                                    rect_h: rect.height(),
+                                });
+                            }
+                            state.newly_created_hier_sheet = Some(title);
+                            state.active_tool = CanvasTool::Select;
+                            state.show_hier_sheet_modal = false;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            state.pending_hier_sheet_rect = None;
+                            state.active_tool = CanvasTool::Select;
+                            state.show_hier_sheet_modal = false;
+                        }
+                    });
+                });
+            if !open {
+                state.show_hier_sheet_modal = false;
             }
         }
 
@@ -4085,8 +4282,9 @@ impl SimulationView {
                 let is_mcu = state.schematic.components.iter().find(|c| c.id == id).map_or(false, |c| c.kind == ComponentKind::Microcontroller);
                 if is_mcu {
                     let reg = state.registry.clone();
-                    let comp = state.schematic.components.iter_mut().find(|c| c.id == id).unwrap();
-                    Self::render_mcu_config_panel(ui, &reg, &mut state.export_header_text, comp);
+                    if let Some(comp) = state.schematic.components.iter_mut().find(|c| c.id == id) {
+                        Self::render_mcu_config_panel(ui, &reg, &mut state.export_header_text, comp);
+                    }
                 } else {
                     let comp = state.schematic.components.iter_mut().find(|c| c.id == id);
                     if let Some(c) = comp {
@@ -4374,8 +4572,9 @@ impl SimulationView {
             egui::StrokeKind::Outside,
         );
 
-        let min_x = *x_points.first().unwrap();
-        let max_x = *x_points.last().unwrap();
+        let (Some(&min_x), Some(&max_x)) = (x_points.first(), x_points.last()) else {
+            return;
+        };
         let range_x = (max_x - min_x).max(1e-12);
 
         // Find min and max Y across all traces
@@ -4757,65 +4956,125 @@ impl SimulationView {
                             ui.label(format!("{}", p.package_position));
                             ui.label(&p.default_function);
 
-                            let current_func = mcu
-                                .pin_assignments
-                                .get(&p.pin_name)
-                                .cloned()
-                                .unwrap_or_else(|| "Default".into());
+                            let pin_upper = p.pin_name.to_ascii_uppercase();
+                            let def_upper = p.default_function.to_ascii_uppercase();
+                            let is_ground = pin_upper.starts_with("VSS")
+                                || pin_upper.contains("GND")
+                                || def_upper.contains("GROUND");
+                            let is_power = !is_ground
+                                && (pin_upper.starts_with("VDD")
+                                    || pin_upper.starts_with("VCC")
+                                    || pin_upper == "VBAT"
+                                    || pin_upper == "VREF+"
+                                    || def_upper.contains("POWER"));
+                            let is_boot = pin_upper.starts_with("BOOT");
+                            let is_reset = pin_upper == "NRST"
+                                || pin_upper == "RESET"
+                                || pin_upper == "RST"
+                                || pin_upper == "EN";
 
-                            egui::ComboBox::from_id_salt(format!("pin_af_{}", p.pin_name))
-                                .selected_text(&current_func)
-                                .show_ui(ui, |ui| {
-                                    let is_default = current_func == "Default";
-                                    if ui.selectable_label(is_default, "Default (GPIO)").clicked() {
-                                        mcu.pin_assignments.remove(&p.pin_name);
-                                        mcu.conflict_message = None;
-                                    }
+                            if is_ground {
+                                ui.colored_label(MatteBlackTheme::TEXT_2, "⏚ Ground (Standalone)");
+                            } else if is_power {
+                                let rail = mcu
+                                    .pin_assignments
+                                    .entry(p.pin_name.clone())
+                                    .or_insert_with(|| "Power (+3.3V)".into());
+                                ui.horizontal(|ui| {
+                                    ui.colored_label(MatteBlackTheme::WARN_TEXT, "⚡ Power:");
+                                    ui.add(
+                                        egui::TextEdit::singleline(rail)
+                                            .desired_width(110.0)
+                                            .hint_text("e.g. +3.3V"),
+                                    );
+                                });
+                            } else if is_boot {
+                                ui.colored_label(
+                                    MatteBlackTheme::TEXT_1,
+                                    "🥾 Boot Pin (Standalone)",
+                                );
+                            } else if is_reset {
+                                ui.colored_label(
+                                    MatteBlackTheme::TEXT_1,
+                                    "↺ Reset Pin (Standalone)",
+                                );
+                            } else {
+                                let current_func = mcu
+                                    .pin_assignments
+                                    .get(&p.pin_name)
+                                    .cloned()
+                                    .unwrap_or_else(|| "GPIO (Digital)".into());
 
-                                    for af in &p.alternate_functions {
-                                        let assigned_other_pin =
-                                            mcu.pin_assignments.iter().find(|(k, v)| {
-                                                k.as_str() != p.pin_name.as_str()
-                                                    && v.as_str() == af.function_name.as_str()
-                                            });
-                                        let item_label =
-                                            if let Some((other_pin, _)) = assigned_other_pin {
-                                                format!(
-                                                    "{} (AF{} - assigned to {})",
-                                                    af.function_name, af.af_number, other_pin
-                                                )
-                                            } else {
-                                                format!(
-                                                    "{} (AF{} - {})",
-                                                    af.function_name,
-                                                    af.af_number,
-                                                    af.peripheral_instance
-                                                )
-                                            };
-
-                                        let is_af_sel = current_func == af.function_name;
-                                        if ui.selectable_label(is_af_sel, item_label).clicked() {
-                                            let val_res = core_device_db::validate_pin_assignment(
-                                                &pins,
-                                                &mcu.pin_assignments,
-                                                &p.pin_name,
-                                                &af.function_name,
-                                            );
-                                            match val_res {
-                                                Ok(()) => {
-                                                    mcu.conflict_message = None;
+                                egui::ComboBox::from_id_salt(format!("pin_af_{}", p.pin_name))
+                                    .selected_text(&current_func)
+                                    .show_ui(ui, |ui| {
+                                        for base_mode in [
+                                            "GPIO (Digital)",
+                                            "GPIO Input",
+                                            "GPIO Output",
+                                            "Analog (ADC/DAC)",
+                                        ] {
+                                            let is_sel = current_func == base_mode;
+                                            if ui.selectable_label(is_sel, base_mode).clicked() {
+                                                if base_mode == "GPIO (Digital)" {
+                                                    mcu.pin_assignments.remove(&p.pin_name);
+                                                } else {
                                                     mcu.pin_assignments.insert(
                                                         p.pin_name.clone(),
-                                                        af.function_name.clone(),
+                                                        base_mode.into(),
                                                     );
                                                 }
-                                                Err(err) => {
-                                                    mcu.conflict_message = Some(err);
+                                                mcu.conflict_message = None;
+                                            }
+                                        }
+
+                                        for af in &p.alternate_functions {
+                                            let assigned_other_pin =
+                                                mcu.pin_assignments.iter().find(|(k, v)| {
+                                                    k.as_str() != p.pin_name.as_str()
+                                                        && v.as_str() == af.function_name.as_str()
+                                                });
+                                            let item_label =
+                                                if let Some((other_pin, _)) = assigned_other_pin {
+                                                    format!(
+                                                        "{} (AF{} - assigned to {})",
+                                                        af.function_name, af.af_number, other_pin
+                                                    )
+                                                } else {
+                                                    format!(
+                                                        "{} (AF{} - {})",
+                                                        af.function_name,
+                                                        af.af_number,
+                                                        af.peripheral_instance
+                                                    )
+                                                };
+
+                                            let is_af_sel = current_func == af.function_name;
+                                            if ui.selectable_label(is_af_sel, item_label).clicked()
+                                            {
+                                                let val_res =
+                                                    core_device_db::validate_pin_assignment(
+                                                        &pins,
+                                                        &mcu.pin_assignments,
+                                                        &p.pin_name,
+                                                        &af.function_name,
+                                                    );
+                                                match val_res {
+                                                    Ok(()) => {
+                                                        mcu.conflict_message = None;
+                                                        mcu.pin_assignments.insert(
+                                                            p.pin_name.clone(),
+                                                            af.function_name.clone(),
+                                                        );
+                                                    }
+                                                    Err(err) => {
+                                                        mcu.conflict_message = Some(err);
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                });
+                                    });
+                            }
 
                             ui.end_row();
                         }

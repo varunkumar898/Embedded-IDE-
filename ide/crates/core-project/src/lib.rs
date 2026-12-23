@@ -10,7 +10,7 @@ pub use config::{
     BuildConfig, Framework, Language, OptimizationLevel, ProbeBackendKind, ProbeConfig,
     ProjectConfig, ProjectError, TargetMcu, TargetVendor, WorkspaceMode,
 };
-pub use generator::{generate_project, ProjectTemplateOptions};
+pub use generator::{generate_project, generate_project_with_linker, ProjectTemplateOptions};
 pub use importer::import_project;
 pub use studio_project::{
     DocumentKind, ProjectVariant, SchematicSheetRef, SourceDocumentsManifest, StudioProject,

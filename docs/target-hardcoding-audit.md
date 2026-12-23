@@ -10,7 +10,7 @@
 
 | Search String | Location(s) Found | Primary Category | Should Come From Selected Target? |
 | :--- | :--- | :--- | :--- |
-| **`"CubeIDE"`** | `ide/crates/app/src/app.rs:2168`, `views/first_run_wizard.rs:200`, `docs/*`, `STATUS.md` | Wizard title & comments | **YES (for UI)** — title must dynamically reflect the active/selected family (e.g. "ESP32 Target & Framework Setup"). |
+| **Wizard window title** | `ide/crates/app/src/app.rs`, `views/first_run_wizard.rs` | Wizard title & comments | **YES (for UI)** — title must dynamically reflect the active/selected family (e.g. "ESP32 Target & Framework Setup"). |
 | **`"STM32"`** | `ide/crates/app/src/app.rs:228,235,236,256,257,361,891,1950,1980,2005,2435,2560`, `first_run_wizard.rs`, `flasher_view.rs:226,229` | Default app state, fallback labels, peripheral config views | **YES** — fallbacks, status bar, and toolbar labels must come from applied target, not `"STM32F401RE"`. |
 | **`"STM32F401RE"`** | `app.rs:228,236,257,361,2435,2560`, `views/first_run_wizard.rs:43,70,169,828`, `core-detect`, `core-project`, `core-debug`, `core-device-db` | Default target, fallback target, wizard initial selection | **YES** — wizard and workbench must dynamically bind to the loaded project config. |
 | **`"STM32Cube"`** | `app.rs:1980`, `views/first_run_wizard.rs:713`, `core-framework/src/lib.rs:32,33,83,86`, `core-device-db/src/cubemx_import.rs` | Framework names, compatibility checking, config generator | **YES** — framework list must be filtered by family so STM32Cube does not appear for ESP32/RP2040. |
@@ -35,8 +35,8 @@
   - *Resolution:* Replace with `&target.part_number`.
 - **Line 1950, 1961-1964:** Device configuration perspective hardcodes `"📌 MCU PINOUT & CONFIGURATION (STM32F401RE LQFP64)"` and PLL 84 MHz clock tree.
   - *Resolution:* Display the active project target part number and family-appropriate clock tree hint.
-- **Line 2168:** `egui::Window::new("CubeIDE Target & Framework Setup")`.
-  - *Resolution:* Change window title to `format!("{} Target & Framework Setup", family_name)`.
+- **Wizard window title:** Previously a fixed product-style label.
+  - *Resolution:* The title is now derived from the active family via `format!("{} Target & Framework Setup", family_name)`.
 - **Line 2212:** `let entry_file = if opts.language == Language::Rust { "main.rs" } else { "main.c" }; self.handle_open_file(entry_file);`.
   - *Resolution:* Retrieve `default_entry_file` from the framework capability entry (e.g. `main/main.c` for ESP-IDF, `src/main.rs` for Rust). Ensure `handle_open_file` closes stale tabs or opens the new file path relative to `project_dir`.
 - **Line 2408-2409:** Tooltip says `"If arm-none-eabi-gcc is found on PATH..."`.

@@ -1,343 +1,289 @@
-use crate::{Parity, SerialError, SerialPortConfig, StopBits};
+use crate::{FlowControl, Parity, SerialError, SerialPortConfig, StopBits};
+use std::io::{Read, Write};
+use std::time::Duration;
 
-#[cfg(windows)]
-mod windows_impl {
-    use super::*;
-    use windows::core::PCWSTR;
-    use windows::Win32::Devices::Communication::{
-        EscapeCommFunction, GetCommState, PurgeComm, SetCommState, SetCommTimeouts, CLRDTR, CLRRTS,
-        COMMTIMEOUTS, DCB, EVENPARITY, NOPARITY, ODDPARITY, ONESTOPBIT, PURGE_RXABORT,
-        PURGE_RXCLEAR, PURGE_TXABORT, PURGE_TXCLEAR, SETDTR, SETRTS, TWOSTOPBITS,
-    };
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
-    use windows::Win32::Storage::FileSystem::{
-        CreateFileW, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ,
-        FILE_GENERIC_WRITE, FILE_SHARE_NONE, OPEN_EXISTING,
-    };
+/// Object-safe serial port interface implemented by real OS ports and mock test ports.
+pub trait SerialPortHandle: Send {
+    fn port_name(&self) -> &str;
+    fn baud_rate(&self) -> u32;
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, SerialError>;
+    fn write(&mut self, data: &[u8]) -> Result<usize, SerialError>;
+    fn flush(&mut self) -> Result<(), SerialError>;
+    fn set_dtr(&mut self, level: bool) -> Result<(), SerialError>;
+    fn set_rts(&mut self, level: bool) -> Result<(), SerialError>;
+    fn clear_buffers(&mut self) -> Result<(), SerialError>;
+}
 
-    pub struct Win32SerialPort {
-        handle: HANDLE,
-        pub port_name: String,
-        pub baud_rate: u32,
+/// Cross-platform serial port backed by `serialport` on Windows, Linux, and macOS.
+pub struct SystemSerialPort {
+    inner: std::sync::Mutex<Box<dyn serialport::SerialPort>>,
+    pub port_name: String,
+    pub baud_rate: u32,
+}
+
+/// Backwards-compatible alias for `SystemSerialPort`.
+pub type Win32SerialPort = SystemSerialPort;
+
+fn map_data_bits(bits: u8) -> Result<serialport::DataBits, SerialError> {
+    match bits {
+        5 => Ok(serialport::DataBits::Five),
+        6 => Ok(serialport::DataBits::Six),
+        7 => Ok(serialport::DataBits::Seven),
+        8 => Ok(serialport::DataBits::Eight),
+        other => Err(SerialError::InvalidConfig(format!(
+            "Unsupported data bits: {} (expected 5..=8)",
+            other
+        ))),
     }
+}
 
-    unsafe impl Send for Win32SerialPort {}
-    unsafe impl Sync for Win32SerialPort {}
+fn map_parity(parity: Parity) -> serialport::Parity {
+    match parity {
+        Parity::None => serialport::Parity::None,
+        Parity::Even => serialport::Parity::Even,
+        Parity::Odd => serialport::Parity::Odd,
+    }
+}
 
-    impl Win32SerialPort {
-        pub fn open(config: &SerialPortConfig) -> Result<Self, SerialError> {
-            let port_str = if config.port_name.starts_with(r"\\.\") {
-                config.port_name.clone()
+fn map_stop_bits(stop_bits: StopBits) -> serialport::StopBits {
+    match stop_bits {
+        StopBits::One => serialport::StopBits::One,
+        StopBits::Two => serialport::StopBits::Two,
+    }
+}
+
+fn map_flow_control(flow: FlowControl) -> serialport::FlowControl {
+    match flow {
+        FlowControl::None => serialport::FlowControl::None,
+        FlowControl::Software => serialport::FlowControl::Software,
+        FlowControl::Hardware => serialport::FlowControl::Hardware,
+    }
+}
+
+fn classify_open_error(port_name: &str, err: serialport::Error) -> SerialError {
+    let desc = err.description.clone();
+    let lower = desc.to_ascii_lowercase();
+    match err.kind() {
+        serialport::ErrorKind::NoDevice => SerialError::PortNotFound(port_name.to_string()),
+        serialport::ErrorKind::InvalidInput => SerialError::InvalidConfig(desc),
+        serialport::ErrorKind::Io(io_kind) => match io_kind {
+            std::io::ErrorKind::NotFound => SerialError::PortNotFound(port_name.to_string()),
+            std::io::ErrorKind::PermissionDenied => {
+                if lower.contains("busy") || lower.contains("in use") || lower.contains("sharing") {
+                    SerialError::PortBusy(port_name.to_string())
+                } else {
+                    #[cfg(windows)]
+                    {
+                        // Windows returns ERROR_ACCESS_DENIED (5) when another app holds the COM port.
+                        SerialError::PortBusy(port_name.to_string())
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        SerialError::PermissionDenied(port_name.to_string())
+                    }
+                }
+            }
+            std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::WouldBlock => {
+                SerialError::PortBusy(port_name.to_string())
+            }
+            _ => SerialError::OpenFailed(port_name.to_string(), desc),
+        },
+        serialport::ErrorKind::Unknown => {
+            if lower.contains("busy") || lower.contains("in use") {
+                SerialError::PortBusy(port_name.to_string())
+            } else if lower.contains("permission") || lower.contains("access is denied") {
+                SerialError::PermissionDenied(port_name.to_string())
+            } else if lower.contains("not found") || lower.contains("no such") {
+                SerialError::PortNotFound(port_name.to_string())
             } else {
-                format!(r"\\.\{}", config.port_name)
-            };
-
-            let wide_port: Vec<u16> = port_str.encode_utf16().chain(std::iter::once(0)).collect();
-
-            let handle = unsafe {
-                CreateFileW(
-                    PCWSTR(wide_port.as_ptr()),
-                    FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0,
-                    FILE_SHARE_NONE,
-                    None,
-                    OPEN_EXISTING,
-                    FILE_ATTRIBUTE_NORMAL,
-                    HANDLE::default(),
-                )
-            };
-
-            let handle = match handle {
-                Ok(h) if h != INVALID_HANDLE_VALUE => h,
-                Err(e) => {
-                    let win_code = (e.code().0 as u32) & 0xFFFF;
-                    let msg = if win_code == 5 {
-                        "Port is in use by another program (error 5). Close PuTTY, Arduino IDE, or any other serial tool, then click Connect.".to_string()
-                    } else if win_code == 2 {
-                        "Port disappeared (error 2). Replug the adapter, then click Refresh."
-                            .to_string()
-                    } else {
-                        format!("CreateFileW failed (error {}): {}", win_code, e)
-                    };
-                    return Err(SerialError::OpenFailed(config.port_name.clone(), msg));
-                }
-                _ => {
-                    return Err(SerialError::OpenFailed(
-                        config.port_name.clone(),
-                        "Invalid handle returned".into(),
-                    ));
-                }
-            };
-
-            // Configure DCB parameters
-            let mut dcb = DCB {
-                DCBlength: std::mem::size_of::<DCB>() as u32,
-                ..Default::default()
-            };
-
-            if unsafe { GetCommState(handle, &mut dcb) }.is_err() {
-                unsafe {
-                    let _ = CloseHandle(handle);
-                };
-                return Err(SerialError::OpenFailed(
-                    config.port_name.clone(),
-                    "GetCommState failed".into(),
-                ));
-            }
-
-            dcb.BaudRate = config.baud_rate;
-            dcb.ByteSize = config.data_bits;
-
-            dcb.Parity = match config.parity {
-                Parity::None => NOPARITY,
-                Parity::Even => EVENPARITY,
-                Parity::Odd => ODDPARITY,
-            };
-
-            dcb.StopBits = match config.stop_bits {
-                StopBits::One => ONESTOPBIT,
-                StopBits::Two => TWOSTOPBITS,
-            };
-
-            // Enable binary transfer (bit 0 of _bitfield)
-            dcb._bitfield |= 1;
-
-            if unsafe { SetCommState(handle, &dcb) }.is_err() {
-                unsafe {
-                    let _ = CloseHandle(handle);
-                };
-                return Err(SerialError::OpenFailed(
-                    config.port_name.clone(),
-                    "SetCommState failed".into(),
-                ));
-            }
-
-            // Configure read/write timeouts (100ms total timeout for responsive streaming)
-            let timeouts = COMMTIMEOUTS {
-                ReadIntervalTimeout: 50,
-                ReadTotalTimeoutMultiplier: 1,
-                ReadTotalTimeoutConstant: 100,
-                WriteTotalTimeoutMultiplier: 1,
-                WriteTotalTimeoutConstant: 1000,
-            };
-
-            if unsafe { SetCommTimeouts(handle, &timeouts) }.is_err() {
-                unsafe {
-                    let _ = CloseHandle(handle);
-                };
-                return Err(SerialError::OpenFailed(
-                    config.port_name.clone(),
-                    "SetCommTimeouts failed".into(),
-                ));
-            }
-
-            let port = Self {
-                handle,
-                port_name: config.port_name.clone(),
-                baud_rate: config.baud_rate,
-            };
-
-            // Set initial DTR / RTS lines
-            let _ = port.set_dtr(config.dtr);
-            let _ = port.set_rts(config.rts);
-
-            Ok(port)
-        }
-
-        pub fn set_dtr(&self, high: bool) -> Result<(), SerialError> {
-            let func = if high { SETDTR } else { CLRDTR };
-            unsafe {
-                EscapeCommFunction(self.handle, func)
-                    .map_err(|e| SerialError::Io(format!("set_dtr failed: {}", e)))
-            }
-        }
-
-        pub fn set_rts(&self, high: bool) -> Result<(), SerialError> {
-            let func = if high { SETRTS } else { CLRRTS };
-            unsafe {
-                EscapeCommFunction(self.handle, func)
-                    .map_err(|e| SerialError::Io(format!("set_rts failed: {}", e)))
-            }
-        }
-
-        /// Automated hardware BOOT0 / NRST pin sequencing for STM32 bootloader entry
-        pub fn trigger_stm32_bootloader_sequence(&self) -> Result<(), SerialError> {
-            // Sequence for USB-TTL adapters (e.g. CP2102, FT232, CH340):
-            // 1. Assert BOOT0 high (DTR high)
-            // 2. Assert NRST low / active reset (RTS low)
-            // 3. Wait 100ms
-            // 4. Deassert NRST high (RTS high) to let MCU boot into System Memory
-            // 5. Wait 50ms for bootloader clock sync
-            self.set_dtr(true)?;
-            self.set_rts(false)?;
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            self.set_rts(true)?;
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            Ok(())
-        }
-
-        pub fn purge(&self) -> Result<(), SerialError> {
-            unsafe {
-                PurgeComm(
-                    self.handle,
-                    PURGE_RXABORT | PURGE_RXCLEAR | PURGE_TXABORT | PURGE_TXCLEAR,
-                )
-                .map_err(|e| SerialError::Io(format!("PurgeComm failed: {}", e)))
-            }
-        }
-
-        pub fn write(&mut self, data: &[u8]) -> Result<usize, SerialError> {
-            let mut bytes_written = 0u32;
-            let res = unsafe { WriteFile(self.handle, Some(data), Some(&mut bytes_written), None) };
-            match res {
-                Ok(_) => Ok(bytes_written as usize),
-                Err(e) => Err(SerialError::Io(format!("WriteFile failed: {}", e))),
-            }
-        }
-
-        pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, SerialError> {
-            let mut bytes_read = 0u32;
-            let res = unsafe { ReadFile(self.handle, Some(buffer), Some(&mut bytes_read), None) };
-            match res {
-                Ok(_) => Ok(bytes_read as usize),
-                Err(e) => Err(SerialError::Io(format!("ReadFile failed: {}", e))),
-            }
-        }
-
-        /// Enumerate connected serial/COM ports from Windows Registry (HARDWARE\DEVICEMAP\SERIALCOMM)
-        pub fn enumerate_ports() -> Vec<String> {
-            use windows::core::w;
-            use windows::Win32::System::Registry::{
-                RegCloseKey, RegEnumValueW, RegOpenKeyExW, HKEY_LOCAL_MACHINE, KEY_READ,
-            };
-
-            let mut ports = Vec::new();
-            let mut hkey = windows::Win32::System::Registry::HKEY::default();
-
-            let status = unsafe {
-                RegOpenKeyExW(
-                    HKEY_LOCAL_MACHINE,
-                    w!("HARDWARE\\DEVICEMAP\\SERIALCOMM"),
-                    0,
-                    KEY_READ,
-                    &mut hkey,
-                )
-            };
-
-            if status.is_err() {
-                return ports;
-            }
-
-            let mut index = 0u32;
-            let mut value_name = [0u16; 256];
-            let mut data = [0u8; 512];
-
-            loop {
-                let mut value_len = value_name.len() as u32;
-                let mut data_len = data.len() as u32;
-                let mut value_type = 0u32;
-
-                let res = unsafe {
-                    RegEnumValueW(
-                        hkey,
-                        index,
-                        windows::core::PWSTR(value_name.as_mut_ptr()),
-                        &mut value_len,
-                        None,
-                        Some(&mut value_type),
-                        Some(data.as_mut_ptr()),
-                        Some(&mut data_len),
-                    )
-                };
-
-                if res.is_err() {
-                    break;
-                }
-
-                index += 1;
-
-                // Value is REG_SZ (UTF-16 null-terminated)
-                let slice = unsafe {
-                    std::slice::from_raw_parts(data.as_ptr() as *const u16, (data_len as usize) / 2)
-                };
-                let port_name = String::from_utf16_lossy(slice)
-                    .trim_matches('\0')
-                    .to_string();
-                if port_name.starts_with("COM") {
-                    ports.push(port_name);
-                }
-            }
-
-            unsafe {
-                let _ = RegCloseKey(hkey);
-            }
-
-            ports.sort();
-            ports
-        }
-    }
-
-    impl Drop for Win32SerialPort {
-        fn drop(&mut self) {
-            if self.handle != INVALID_HANDLE_VALUE {
-                unsafe {
-                    let _ = CloseHandle(self.handle);
-                }
+                SerialError::OpenFailed(port_name.to_string(), desc)
             }
         }
     }
 }
 
-#[cfg(not(windows))]
-mod non_windows_impl {
-    use super::*;
-
-    pub struct Win32SerialPort {
-        pub port_name: String,
-        pub baud_rate: u32,
+fn classify_io_error(port_name: &str, err: &std::io::Error) -> SerialError {
+    if let Some(code) = err.raw_os_error() {
+        // Windows: 1167 (ERROR_DEVICE_NOT_CONNECTED), 31 (ERROR_GEN_FAILURE), 22 (ERROR_BAD_COMMAND),
+        // 995 (ERROR_OPERATION_ABORTED), 2 (ERROR_FILE_NOT_FOUND)
+        // Unix: 6 (ENXIO), 19 (ENODEV), 5 (EIO)
+        #[cfg(windows)]
+        if matches!(code, 2 | 22 | 31 | 995 | 1167) {
+            return SerialError::Unplugged(port_name.to_string());
+        }
+        #[cfg(not(windows))]
+        if matches!(code, 5 | 6 | 19) {
+            return SerialError::Unplugged(port_name.to_string());
+        }
     }
-
-    impl Win32SerialPort {
-        pub fn open(config: &SerialPortConfig) -> Result<Self, SerialError> {
-            Ok(Self {
-                port_name: config.port_name.clone(),
-                baud_rate: config.baud_rate,
-            })
+    match err.kind() {
+        std::io::ErrorKind::NotFound
+        | std::io::ErrorKind::BrokenPipe
+        | std::io::ErrorKind::ConnectionAborted
+        | std::io::ErrorKind::ConnectionReset
+        | std::io::ErrorKind::UnexpectedEof => SerialError::Unplugged(port_name.to_string()),
+        std::io::ErrorKind::PermissionDenied => {
+            SerialError::PermissionDenied(port_name.to_string())
         }
-
-        pub fn set_dtr(&self, _high: bool) -> Result<(), SerialError> {
-            Ok(())
-        }
-
-        pub fn set_rts(&self, _high: bool) -> Result<(), SerialError> {
-            Ok(())
-        }
-
-        pub fn trigger_stm32_bootloader_sequence(&self) -> Result<(), SerialError> {
-            Ok(())
-        }
-
-        pub fn purge(&self) -> Result<(), SerialError> {
-            Ok(())
-        }
-
-        pub fn write(&mut self, data: &[u8]) -> Result<usize, SerialError> {
-            Ok(data.len())
-        }
-
-        pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, SerialError> {
-            Ok(buffer.len())
-        }
-
-        pub fn enumerate_ports() -> Vec<String> {
-            Vec::new()
-        }
+        _ => SerialError::Io(err.to_string()),
     }
 }
 
-#[cfg(not(windows))]
-pub use non_windows_impl::Win32SerialPort;
-#[cfg(windows)]
-pub use windows_impl::Win32SerialPort;
+impl SystemSerialPort {
+    pub fn open(config: &SerialPortConfig) -> Result<Self, SerialError> {
+        if config.port_name.trim().is_empty() || config.port_name == "No serial port" {
+            return Err(SerialError::PortNotFound(config.port_name.clone()));
+        }
+        if config.baud_rate == 0 {
+            return Err(SerialError::InvalidBaud(config.baud_rate));
+        }
+
+        let data_bits = map_data_bits(config.data_bits)?;
+        let parity = map_parity(config.parity);
+        let stop_bits = map_stop_bits(config.stop_bits);
+        let flow_control = map_flow_control(config.flow_control);
+
+        let mut port = serialport::new(&config.port_name, config.baud_rate)
+            .data_bits(data_bits)
+            .parity(parity)
+            .stop_bits(stop_bits)
+            .flow_control(flow_control)
+            .timeout(Duration::from_millis(50))
+            .open()
+            .map_err(|e| classify_open_error(&config.port_name, e))?;
+
+        let _ = port.write_data_terminal_ready(config.dtr);
+        let _ = port.write_request_to_send(config.rts);
+
+        Ok(Self {
+            inner: std::sync::Mutex::new(port),
+            port_name: config.port_name.clone(),
+            baud_rate: config.baud_rate,
+        })
+    }
+
+    pub fn set_dtr(&mut self, high: bool) -> Result<(), SerialError> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| SerialError::Io("Serial port mutex poisoned".into()))?;
+        guard
+            .write_data_terminal_ready(high)
+            .map_err(|e| SerialError::Io(format!("set_dtr failed: {}", e.description)))
+    }
+
+    pub fn set_rts(&mut self, high: bool) -> Result<(), SerialError> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| SerialError::Io("Serial port mutex poisoned".into()))?;
+        guard
+            .write_request_to_send(high)
+            .map_err(|e| SerialError::Io(format!("set_rts failed: {}", e.description)))
+    }
+
+    /// Automated hardware BOOT0 / NRST pin sequencing for STM32 bootloader entry.
+    pub fn trigger_stm32_bootloader_sequence(&mut self) -> Result<(), SerialError> {
+        self.set_dtr(true)?;
+        self.set_rts(false)?;
+        std::thread::sleep(Duration::from_millis(100));
+        self.set_rts(true)?;
+        std::thread::sleep(Duration::from_millis(50));
+        Ok(())
+    }
+
+    pub fn purge(&mut self) -> Result<(), SerialError> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| SerialError::Io("Serial port mutex poisoned".into()))?;
+        guard
+            .clear(serialport::ClearBuffer::All)
+            .map_err(|e| SerialError::Io(format!("clear buffers failed: {}", e.description)))
+    }
+
+    pub fn write(&mut self, data: &[u8]) -> Result<usize, SerialError> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| SerialError::Io("Serial port mutex poisoned".into()))?;
+        match guard.write(data) {
+            Ok(n) => Ok(n),
+            Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                Err(SerialError::Io("Serial write timed out".to_string()))
+            }
+            Err(ref e) => Err(classify_io_error(&self.port_name, e)),
+        }
+    }
+
+    pub fn flush(&mut self) -> Result<(), SerialError> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| SerialError::Io("Serial port mutex poisoned".into()))?;
+        guard
+            .flush()
+            .map_err(|e| classify_io_error(&self.port_name, &e))
+    }
+
+    pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, SerialError> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| SerialError::Io("Serial port mutex poisoned".into()))?;
+        match guard.read(buffer) {
+            Ok(n) => Ok(n),
+            Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(0),
+            Err(ref e) => Err(classify_io_error(&self.port_name, e)),
+        }
+    }
+
+    /// Enumerate available OS serial ports across Windows, Linux, and macOS.
+    pub fn enumerate_ports() -> Vec<String> {
+        let mut ports: Vec<String> = serialport::available_ports()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p.port_name)
+            .collect();
+        ports.sort();
+        ports.dedup();
+        ports
+    }
+}
+
+impl SerialPortHandle for SystemSerialPort {
+    fn port_name(&self) -> &str {
+        &self.port_name
+    }
+
+    fn baud_rate(&self) -> u32 {
+        self.baud_rate
+    }
+
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, SerialError> {
+        SystemSerialPort::read(self, buf)
+    }
+
+    fn write(&mut self, data: &[u8]) -> Result<usize, SerialError> {
+        SystemSerialPort::write(self, data)
+    }
+
+    fn flush(&mut self) -> Result<(), SerialError> {
+        SystemSerialPort::flush(self)
+    }
+
+    fn set_dtr(&mut self, level: bool) -> Result<(), SerialError> {
+        SystemSerialPort::set_dtr(self, level)
+    }
+
+    fn set_rts(&mut self, level: bool) -> Result<(), SerialError> {
+        SystemSerialPort::set_rts(self, level)
+    }
+
+    fn clear_buffers(&mut self) -> Result<(), SerialError> {
+        SystemSerialPort::purge(self)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -357,5 +303,17 @@ mod tests {
         assert_eq!(config.port_name, "COM4");
         assert_eq!(config.baud_rate, 115200);
         assert_eq!(config.parity, Parity::Even);
+    }
+
+    #[test]
+    fn test_invalid_config_rejected() {
+        let config = SerialPortConfig {
+            port_name: "COM4".into(),
+            baud_rate: 115200,
+            data_bits: 9,
+            ..Default::default()
+        };
+        let err = SystemSerialPort::open(&config).err().unwrap();
+        assert!(matches!(err, SerialError::InvalidConfig(_)));
     }
 }
