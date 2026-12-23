@@ -1581,6 +1581,7 @@ src/main.c:35:13:MX_GPIO_Init	24	static
 
         // Direct WinUSB ST-LINK fast-path is STM32F4 raw-bin only; all other families
         // (STM32F0/F1/G0/H7, RP2040, nRF52, etc.) and ELF images use in-process probe-rs.
+        #[cfg(target_os = "windows")]
         let is_stm32f4_raw_bin = !binary_data.starts_with(b"\x7fELF")
             && self.flash_options.target_base_address != 0
             && self

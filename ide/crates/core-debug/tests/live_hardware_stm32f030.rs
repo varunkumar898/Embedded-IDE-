@@ -6,8 +6,11 @@
 //! - Flashes the compiled Cortex-M0 binary and reads back memory to prove write.
 //! - Executes halt, register read, step, and run to verify in-circuit debug.
 
+#[cfg(target_os = "windows")]
 use core_debug::StLinkProtocol;
+#[cfg(target_os = "windows")]
 use std::fs;
+#[cfg(target_os = "windows")]
 use std::path::PathBuf;
 
 #[test]

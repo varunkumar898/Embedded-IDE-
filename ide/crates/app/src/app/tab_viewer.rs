@@ -170,6 +170,7 @@ impl<'a> egui_dock::TabViewer for WorkbenchTabViewer<'a> {
                             }
                         }
                         ProjectExplorerAction::RevealInExplorer(path) => {
+                            let _ = &path;
                             #[cfg(target_os = "windows")]
                             {
                                 let _ = std::process::Command::new("explorer.exe")
