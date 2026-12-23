@@ -1,0 +1,13 @@
+[package]
+name = "core-rules"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+toml = { workspace = true }
+thiserror = { workspace = true }
+core-device-db = { path = "../core-device-db" }
+core-simulation = { path = "../core-simulation" }

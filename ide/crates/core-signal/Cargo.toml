@@ -1,0 +1,13 @@
+[package]
+name = "core-signal"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+core-pcb = { path = "../core-pcb" }
+core-device-db = { path = "../core-device-db" }
+core-simulation = { path = "../core-simulation" }

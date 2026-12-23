@@ -489,6 +489,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-cosim"
+version = "0.1.0"
+dependencies = [
+ "core-device-db",
+ "core-protocol",
+ "core-simulation",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "core-debug"
 version = "0.1.0"
 dependencies = [
@@ -546,6 +558,18 @@ dependencies = [
  "object 0.41.0",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "core-fab"
+version = "0.1.0"
+dependencies = [
+ "core-pcb",
+ "core-release",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -646,6 +670,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-pdn"
+version = "0.1.0"
+dependencies = [
+ "core-pcb",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "core-project"
 version = "0.1.0"
 dependencies = [
@@ -655,6 +688,15 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+]
+
+[[package]]
+name = "core-protocol"
+version = "0.1.0"
+dependencies = [
+ "core-simulation",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -668,6 +710,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-release"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
+name = "core-rules"
+version = "0.1.0"
+dependencies = [
+ "core-device-db",
+ "core-simulation",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "core-serial"
 version = "0.1.0"
 dependencies = [
@@ -675,8 +738,19 @@ dependencies = [
  "core-winusb",
  "regex",
  "serde",
+ "serialport",
  "thiserror 2.0.21",
- "windows",
+]
+
+[[package]]
+name = "core-signal"
+version = "0.1.0"
+dependencies = [
+ "core-device-db",
+ "core-pcb",
+ "core-simulation",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -711,6 +785,7 @@ dependencies = [
  "core-winusb",
  "probe-rs",
  "serde",
+ "serialport",
  "thiserror 2.0.21",
 ]
 

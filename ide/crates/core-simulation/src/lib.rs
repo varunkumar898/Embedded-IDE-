@@ -7,9 +7,13 @@
 
 pub mod components;
 pub mod engine;
+pub mod erc;
 pub mod layout;
+pub mod montecarlo;
 pub mod plugin;
+pub mod rawfile;
 pub mod renode;
+pub mod sanitiser;
 pub mod schematic;
 pub mod units;
 pub mod validation;

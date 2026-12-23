@@ -261,3 +261,44 @@ cargo build --release
 
 Raw command output for the final gate is recorded in
 `docs/verify-logs/pcb-final-verify.txt`.
+
+---
+
+## 10. Additive KiCad Inspector (2026-12-14)
+
+The KiCad inspection surface is now available inside the existing PCB Design workspace
+(`WorkspaceMode::PcbDesign`) as a collapsible **KiCad Inspector** section in the left panel.
+It is additive: the existing schematic/PCB tree, Layers/Nets/Inspect tabs, tool rail, DRC drawer,
+Gerber export, and routing paths are unchanged.
+
+| Capability | Implementation |
+| --- | --- |
+| CLI status | Shows the detected `kicad-cli` version/path or the official download link; **Re-detect** re-runs `KiCadCli::detect()`. |
+| Board summary | Read-only footprint/pad/net/trace/via/ratsnest counts and DRC error/warning totals. |
+| Project bundle export | Writes `<project>.kicad_pro`, `board.kicad_pcb`, and `board.kicad_sch` to `%TEMP%\embedded_studio_kicad_export`. |
+| `.kicad_mod` import | Paste an S-expression, parse with `parse_kicad_mod`, preview package/pad/through-hole counts, then place the footprint at the board centre. |
+
+The inspector reuses the previously unused `PcbViewState::{kicad_import_text,
+kicad_preview_footprint, kicad_error}` fields and adds two bookkeeping fields
+(`kicad_bundle_dir`, `kicad_detected`). It is implemented as an additive submodule:
+`ide/crates/app/src/views/pcb_view/kicad_inspector.rs`, declared from `pcb_view/mod.rs` and
+invoked at the end of `render_left_panel` in `pcb_view/panels.rs`.
+
+### 10.1 Verification (this session)
+
+| Gate | Result |
+| --- | --- |
+| `cargo check -p embedded-ide-app` | Pass (exit 0) |
+| `cargo test -p embedded-ide-app` | 54 passed, 0 failed (52 pre-existing + 2 new) |
+| `cargo test -p core-pcb --lib` | 36 passed, 0 failed |
+| `cargo fmt --check` (workspace) | Pass (exit 0) |
+| `cargo clippy --workspace -- -D warnings` | Pass (exit 0) |
+| GUI screenshot of the inspector | NOT RUN - the section is collapsed by default and the desktop app was not launched in this session. |
+
+New tests (test-count reconciliation, Rule 5):
+
+- `views::pcb_view::kicad_inspector_tests::test_kicad_import_summary_reports_pads`
+- `views::pcb_view::kicad_inspector_tests::test_kicad_mod_parses_for_preview`
+
+The app target previously held 52 tests in this working tree (proved by the targeted run reporting
+52 filtered out); it now holds 54. No tests were removed or renamed.

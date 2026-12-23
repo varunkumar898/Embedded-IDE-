@@ -235,6 +235,12 @@ impl NgspiceEngine {
                 .chain(stderr.lines())
                 .find(|l| l.contains("Error:"))
                 .unwrap_or("Unknown SPICE error");
+            if let Some(advice) = crate::sanitiser::diagnose_convergence_failure(&stdout, &stderr) {
+                return Err(format!(
+                    "SPICE simulation failed ({}): {} — Hint: {} [Retry with: {}]",
+                    advice.cause, err_line, advice.hint, advice.retry_options
+                ));
+            }
             return Err(format!("SPICE simulation failed: {err_line}"));
         }
 
@@ -263,6 +269,54 @@ impl NgspiceEngine {
         // Default or fallback to DC Operating Point parse
         let dc_res = Self::parse_dc_op_output(&stdout);
         Ok(SimulationOutput::DcOp(dc_res))
+    }
+
+    /// Execute a strictly sanitised SPICE netlist in batch mode with binary rawfile (`-r`) output.
+    pub fn run_sanitised_rawfile(netlist: &str) -> Result<crate::rawfile::RawFile, String> {
+        let clean = crate::sanitiser::sanitize_netlist(
+            netlist,
+            &[],
+            crate::sanitiser::DEFAULT_MAX_NETLIST_BYTES,
+        )
+        .map_err(|e| e.to_string())?;
+
+        let status = Self::detect();
+        let exe_path = match status {
+            NgspiceStatus::Found { path, .. } => path,
+            NgspiceStatus::Missing { reason } => {
+                return Err(format!("Cannot run simulation: {reason}"))
+            }
+        };
+
+        let temp_dir = tempfile::tempdir().map_err(|e| format!("Failed to create tempdir: {e}"))?;
+        let netlist_path = temp_dir.path().join("circuit.cir");
+        let raw_path = temp_dir.path().join("output.raw");
+        std::fs::write(&netlist_path, &clean)
+            .map_err(|e| format!("Failed to write netlist file: {e}"))?;
+
+        let output = Command::new(&exe_path)
+            .arg("-b")
+            .arg("-r")
+            .arg(&raw_path)
+            .arg(&netlist_path)
+            .current_dir(temp_dir.path())
+            .output()
+            .map_err(|e| format!("Failed to execute ngspice process: {e}"))?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+        if !raw_path.exists() {
+            if let Some(advice) = crate::sanitiser::diagnose_convergence_failure(&stdout, &stderr) {
+                return Err(format!(
+                    "SPICE rawfile failed ({}): {} [Retry with: {}]",
+                    advice.cause, advice.hint, advice.retry_options
+                ));
+            }
+            return Err(format!("ngspice did not produce rawfile:\n{stderr}"));
+        }
+        let bytes =
+            std::fs::read(&raw_path).map_err(|e| format!("Failed to read ngspice rawfile: {e}"))?;
+        crate::rawfile::RawFile::parse_bytes(&bytes)
     }
 
     /// Parse DC operating point text from stdout

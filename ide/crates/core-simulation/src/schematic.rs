@@ -23,6 +23,10 @@ pub struct SchematicComponent {
     pub rotation_deg: i32, // 0, 90, 180, 270
     pub flipped_h: bool,
     pub flipped_v: bool,
+    #[serde(default)]
+    pub ref_offset: (f32, f32),
+    #[serde(default)]
+    pub val_offset: (f32, f32),
 }
 
 impl SchematicComponent {
@@ -39,6 +43,8 @@ impl SchematicComponent {
             rotation_deg: 0,
             flipped_h: false,
             flipped_v: false,
+            ref_offset: (0.0, 0.0),
+            val_offset: (0.0, 0.0),
         }
     }
 
@@ -375,6 +381,50 @@ pub enum AnalysisCommand {
         start_freq: String,
         stop_freq: String,
     },
+    DcSweep {
+        source: String,
+        start: String,
+        stop: String,
+        step: String,
+    },
+    Noise {
+        output_node: String,
+        input_source: String,
+        variation: String,
+        points: usize,
+        start_freq: String,
+        stop_freq: String,
+    },
+    TransferFunction {
+        output_node: String,
+        input_source: String,
+    },
+    Fourier {
+        fund_freq: String,
+        output_node: String,
+        tran_step: String,
+        tran_stop: String,
+    },
+    Measure {
+        tran_step: String,
+        tran_stop: String,
+        expr: String,
+    },
+    TempSweep {
+        temps_c: Vec<f64>,
+    },
+}
+
+/// Scope of a schematic net label, matching KiCad's Local, Global, and Hierarchical labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum NetLabelScope {
+    /// Sheet-local net label (KiCad `(label ...)`)
+    #[default]
+    Local,
+    /// Project-wide global net label bridging all sheets (KiCad `(global_label ...)`)
+    Global,
+    /// Hierarchical sheet-interface label (KiCad `(hierarchical_label ...)`)
+    Hierarchical,
 }
 
 /// A textual net label attached to a pin or wire node
@@ -385,6 +435,8 @@ pub struct NetLabel {
     pub pos_x: f32,
     pub pos_y: f32,
     pub attached_pin: Option<PinAddress>,
+    #[serde(default)]
+    pub scope: NetLabelScope,
 }
 
 /// Direction of a hierarchical sheet port
@@ -545,6 +597,7 @@ impl SchematicDocument {
             pos_x,
             pos_y,
             attached_pin,
+            scope: NetLabelScope::Local,
         });
         id
     }
@@ -1329,6 +1382,54 @@ impl SchematicDocument {
                 out.push_str("wrdata output_ac.dat all\n");
                 out.push_str(".endc\n");
             }
+            AnalysisCommand::DcSweep {
+                source,
+                start,
+                stop,
+                step,
+            } => {
+                out.push_str(&format!(".dc {source} {start} {stop} {step}\n"));
+            }
+            AnalysisCommand::Noise {
+                output_node,
+                input_source,
+                variation,
+                points,
+                start_freq,
+                stop_freq,
+            } => {
+                out.push_str(&format!(
+                    ".noise v({output_node}) {input_source} {variation} {points} {start_freq} {stop_freq}\n"
+                ));
+            }
+            AnalysisCommand::TransferFunction {
+                output_node,
+                input_source,
+            } => {
+                out.push_str(&format!(".tf v({output_node}) {input_source}\n"));
+            }
+            AnalysisCommand::Fourier {
+                fund_freq,
+                output_node,
+                tran_step,
+                tran_stop,
+            } => {
+                out.push_str(&format!(".tran {tran_step} {tran_stop}\n"));
+                out.push_str(&format!(".four {fund_freq} v({output_node})\n"));
+            }
+            AnalysisCommand::Measure {
+                tran_step,
+                tran_stop,
+                expr,
+            } => {
+                out.push_str(&format!(".tran {tran_step} {tran_stop}\n"));
+                out.push_str(&format!(".meas tran result {expr}\n"));
+            }
+            AnalysisCommand::TempSweep { temps_c } => {
+                let list: Vec<String> = temps_c.iter().map(|t| format!("{t:.1}")).collect();
+                out.push_str(&format!(".temp {}\n", list.join(" ")));
+                out.push_str(".op\n");
+            }
         }
 
         out.push_str(".end\n");
@@ -1428,7 +1529,8 @@ impl MultiSheetSchematic {
             }
         }
 
-        // Intra-sheet net labels
+        // Intra-sheet net labels + Cross-sheet Global net labels (KiCad global_label)
+        let mut global_label_pins: HashMap<String, Vec<GlobalPin>> = HashMap::new();
         for sheet in &self.sheets {
             let find_closest_pin = |px: f32, py: f32| -> Option<PinAddress> {
                 let mut closest = None;
@@ -1460,6 +1562,15 @@ impl MultiSheetSchematic {
                     .clone()
                     .or_else(|| find_closest_pin(nl.pos_x, nl.pos_y));
                 if let Some(p) = pin {
+                    if nl.scope == NetLabelScope::Global {
+                        global_label_pins
+                            .entry(nl.text.clone())
+                            .or_default()
+                            .push(GlobalPin {
+                                sheet_id: sheet.sheet_id.clone(),
+                                addr: p.clone(),
+                            });
+                    }
                     label_pins.entry(nl.text.clone()).or_default().push(p);
                 }
             }
@@ -1476,6 +1587,13 @@ impl MultiSheetSchematic {
                         };
                         union(&mut parent, &gp0, &gpi);
                     }
+                }
+            }
+        }
+        for pins in global_label_pins.values() {
+            if pins.len() >= 2 {
+                for i in 1..pins.len() {
+                    union(&mut parent, &pins[0], &pins[i]);
                 }
             }
         }
@@ -1911,8 +2029,10 @@ mod tests {
         assert!(!selected_comps.contains(&c3), "c3 should NOT be selected");
         assert!(selected_wires.contains(&w1), "w1 should be selected");
 
-        let mut no_wires = SelectionFilter::default();
-        no_wires.wires_traces = false;
+        let no_wires = SelectionFilter {
+            wires_traces: false,
+            ..Default::default()
+        };
         let (comps_nw, wires_nw) = doc.select_intersecting_filtered(&marquee, &no_wires);
         assert!(comps_nw.contains(&c1));
         assert!(
@@ -1920,8 +2040,10 @@ mod tests {
             "wires must be skipped when wires_traces is unchecked"
         );
 
-        let mut no_syms = SelectionFilter::default();
-        no_syms.symbols_footprints = false;
+        let no_syms = SelectionFilter {
+            symbols_footprints: false,
+            ..Default::default()
+        };
         let (comps_ns, wires_ns) = doc.select_intersecting_filtered(&marquee, &no_syms);
         assert!(
             comps_ns.is_empty(),

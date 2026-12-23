@@ -61,7 +61,7 @@ graph TD
 
 ## 2. Major Modules and Responsibilities
 
-The codebase is organized as a Cargo workspace with 15 focused crates:
+The codebase is organized as a Cargo workspace with 18 focused crates:
 
 | Crate | Responsibilities | Key Dependencies |
 |---|---|---|

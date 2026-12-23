@@ -58,4 +58,8 @@ THIRD-PARTY COMPONENT AUDIT & REDISTRIBUTION INVENTORY
 ## Original Application Icon Set (`resources/icons/*.svg`)
 - **Author:** Embedded Studio (Project Original Artwork)
 - **License:** Project-owned (same license as Embedded Studio)
+
+6. Simulation & Co-Simulation External Tools (Process Boundary Only):
+- `ngspice` 44: Modified BSD-3-Clause & Spice3f5 (KLU sparse solver LGPL-2.1+ via standalone `ngspice_con.exe` subprocess; `libomp140.x86_64.dll` Apache-2.0 with LLVM exceptions). Never statically linked.
+- `Renode`: MIT License (downloaded/invoked on demand via process boundary only; never statically linked).
 - **Provenance:** Original artwork, no third-party asset used. Minimalist 24x24 vector line-art glyphs representing standard EDA conventions.

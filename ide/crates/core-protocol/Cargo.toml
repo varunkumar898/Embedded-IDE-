@@ -1,0 +1,13 @@
+[package]
+name = "core-protocol"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+core-simulation = { path = "../core-simulation" }

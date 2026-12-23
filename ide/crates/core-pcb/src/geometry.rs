@@ -37,6 +37,17 @@ impl Point2D {
             y: center.y + dx * sin_a + dy * cos_a,
         }
     }
+
+    /// Rotate around `center` using KiCad's stored footprint-angle convention.
+    ///
+    /// KiCad stores footprint orientation as a counter-clockwise angle in its
+    /// Y-up coordinate system. Board coordinates in this crate are Y-down, so
+    /// the equivalent physical transform is a rotation by `-angle_deg` with the
+    /// standard matrix. Keeping the conversion in one place prevents pad
+    /// positions, canvas outlines, and Gerber flashes from disagreeing with KiCad.
+    pub fn rotate_around_kicad(&self, center: Point2D, angle_deg: f64) -> Point2D {
+        self.rotate_around(center, -angle_deg.to_radians())
+    }
 }
 
 impl From<(f64, f64)> for Point2D {

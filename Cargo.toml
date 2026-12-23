@@ -18,6 +18,13 @@ members = [
     "ide/crates/core-winusb",
     "ide/crates/core-simulation",
     "ide/crates/core-pcb",
+    "ide/crates/core-protocol",
+    "ide/crates/core-pdn",
+    "ide/crates/core-signal",
+    "ide/crates/core-cosim",
+    "ide/crates/core-fab",
+    "ide/crates/core-release",
+    "ide/crates/core-rules",
     "ide/crates/app",
 ]
 

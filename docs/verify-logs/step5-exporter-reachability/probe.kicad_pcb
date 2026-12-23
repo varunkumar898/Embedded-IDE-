@@ -1,0 +1,39 @@
+(kicad_pcb
+	(version 20240108)
+	(generator "reachability_probe")
+	(general
+		(thickness 1.6)
+	)
+	(paper "A4")
+	(layers
+		(0 "F.Cu" signal)
+		(31 "B.Cu" signal)
+		(36 "B.SilkS" user "B.Silkscreen")
+		(37 "F.SilkS" user "F.Silkscreen")
+		(44 "F.CrtYd" user "F.Courtyard")
+		(45 "B.CrtYd" user "B.Courtyard")
+	)
+	(setup
+		(pad_to_mask_clearance 0.05)
+	)
+	(gr_rect (start 0 0) (end 100 100) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+	(footprint "FRONT"
+		(layer "F.Cu")
+		(at 20 20 0)
+		(property "Reference" "J1" (at 0 -1.5 0) (layer "F.SilkS"))
+		(pad "1" smd rect (at 5 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask"))
+	)
+	(footprint "BACK"
+		(layer "B.Cu")
+		(at 50 50 0)
+		(property "Reference" "J2" (at 0 -1.5 0) (layer "B.SilkS"))
+		(pad "1" smd rect (at 5 0) (size 1 1) (layers "B.Cu" "B.Paste" "B.Mask"))
+		(pad "2" smd rect (at -5 0) (size 1 1) (layers "B.Cu" "B.Paste" "B.Mask"))
+	)
+	(footprint "THT"
+		(layer "F.Cu")
+		(at 80 20 0)
+		(property "Reference" "J3" (at 0 -1.5 0) (layer "F.SilkS"))
+		(pad "1" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers "*.Cu" "*.Mask"))
+	)
+)

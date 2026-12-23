@@ -12,6 +12,7 @@ pub struct CubeMxImporter;
 impl CubeMxImporter {
     /// Detects local STM32CubeIDE or STM32CubeMX installation paths on Windows, Linux, or macOS
     pub fn find_installations() -> Vec<CubeMxInstallation> {
+        #[allow(unused_mut)]
         let mut installs = Vec::new();
 
         #[cfg(target_os = "windows")]

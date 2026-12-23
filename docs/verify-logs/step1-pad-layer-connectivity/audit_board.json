@@ -1,0 +1,401 @@
+{
+  "audit_net": {
+    "committed_plan_bcu": [
+      [
+        40.0,
+        30.0,
+        50.0,
+        40.0
+      ],
+      [
+        50.0,
+        40.0,
+        60.0,
+        40.0
+      ]
+    ],
+    "committed_plan_fcu": [
+      [
+        20.0,
+        20.0,
+        30.0,
+        30.0
+      ],
+      [
+        30.0,
+        30.0,
+        40.0,
+        30.0
+      ]
+    ],
+    "preview_endpoint_mm": [
+      50.0,
+      50.0
+    ]
+  },
+  "board_outline_mm": [
+    80.0,
+    60.0
+  ],
+  "pads": [
+    {
+      "app_canvas_pad_pos_mm": [
+        30.0,
+        50.0
+      ],
+      "footprint_at_mm": [
+        30.0,
+        50.0,
+        0.0
+      ],
+      "kicad_pad_pos_mm": [
+        30.0,
+        50.0
+      ],
+      "layer": "F.Cu",
+      "net": "AUDIT_OK",
+      "pad": "1",
+      "pad_offset_mm": [
+        0.0,
+        0.0
+      ],
+      "ref": "J7"
+    },
+    {
+      "app_canvas_pad_pos_mm": [
+        50.0,
+        50.0
+      ],
+      "footprint_at_mm": [
+        50.0,
+        50.0,
+        0.0
+      ],
+      "kicad_pad_pos_mm": [
+        50.0,
+        50.0
+      ],
+      "layer": "F.Cu",
+      "net": "AUDIT_OK",
+      "pad": "1",
+      "pad_offset_mm": [
+        0.0,
+        0.0
+      ],
+      "ref": "J8"
+    },
+    {
+      "app_canvas_pad_pos_mm": [
+        20.0,
+        20.0
+      ],
+      "footprint_at_mm": [
+        20.0,
+        20.0,
+        0.0
+      ],
+      "kicad_pad_pos_mm": [
+        20.0,
+        20.0
+      ],
+      "layer": "F.Cu",
+      "net": "AUDIT_NET",
+      "pad": "1",
+      "pad_offset_mm": [
+        0.0,
+        0.0
+      ],
+      "ref": "J1"
+    },
+    {
+      "app_canvas_pad_pos_mm": [
+        60.0,
+        40.0
+      ],
+      "footprint_at_mm": [
+        60.0,
+        40.0,
+        0.0
+      ],
+      "kicad_pad_pos_mm": [
+        60.0,
+        40.0
+      ],
+      "layer": "F.Cu",
+      "net": "AUDIT_NET",
+      "pad": "1",
+      "pad_offset_mm": [
+        0.0,
+        0.0
+      ],
+      "ref": "J2"
+    },
+    {
+      "app_canvas_pad_pos_mm": [
+        20.0,
+        14.0
+      ],
+      "footprint_at_mm": [
+        20.0,
+        10.0,
+        90.0
+      ],
+      "kicad_pad_pos_mm": [
+        20.0,
+        6.0
+      ],
+      "layer": "F.Cu",
+      "net": "AUDIT_ROT",
+      "pad": "1",
+      "pad_offset_mm": [
+        4.0,
+        0.0
+      ],
+      "ref": "J5"
+    },
+    {
+      "app_canvas_pad_pos_mm": [
+        55.0,
+        10.0
+      ],
+      "footprint_at_mm": [
+        55.0,
+        10.0,
+        0.0
+      ],
+      "kicad_pad_pos_mm": [
+        55.0,
+        10.0
+      ],
+      "layer": "F.Cu",
+      "net": "AUDIT_ROT",
+      "pad": "1",
+      "pad_offset_mm": [
+        0.0,
+        0.0
+      ],
+      "ref": "J6"
+    },
+    {
+      "app_canvas_pad_pos_mm": [
+        20.0,
+        45.0
+      ],
+      "footprint_at_mm": [
+        20.0,
+        45.0,
+        0.0
+      ],
+      "kicad_pad_pos_mm": [
+        20.0,
+        45.0
+      ],
+      "layer": "F.Cu",
+      "net": "AUDIT_OPEN",
+      "pad": "1",
+      "pad_offset_mm": [
+        0.0,
+        0.0
+      ],
+      "ref": "J3"
+    },
+    {
+      "app_canvas_pad_pos_mm": [
+        60.0,
+        25.0
+      ],
+      "footprint_at_mm": [
+        60.0,
+        25.0,
+        0.0
+      ],
+      "kicad_pad_pos_mm": [
+        60.0,
+        25.0
+      ],
+      "layer": "F.Cu",
+      "net": "AUDIT_OPEN",
+      "pad": "1",
+      "pad_offset_mm": [
+        0.0,
+        0.0
+      ],
+      "ref": "J4"
+    }
+  ],
+  "ratsnest": [
+    {
+      "app_is_routed": true,
+      "from": "J7:1",
+      "from_pos_mm": [
+        30.0,
+        50.0
+      ],
+      "net": "AUDIT_OK",
+      "to": "J8:1",
+      "to_pos_mm": [
+        50.0,
+        50.0
+      ]
+    },
+    {
+      "app_is_routed": false,
+      "from": "J1:1",
+      "from_pos_mm": [
+        20.0,
+        20.0
+      ],
+      "net": "AUDIT_NET",
+      "to": "J2:1",
+      "to_pos_mm": [
+        60.0,
+        40.0
+      ]
+    },
+    {
+      "app_is_routed": true,
+      "from": "J5:1",
+      "from_pos_mm": [
+        20.0,
+        14.0
+      ],
+      "net": "AUDIT_ROT",
+      "to": "J6:1",
+      "to_pos_mm": [
+        55.0,
+        10.0
+      ]
+    },
+    {
+      "app_is_routed": false,
+      "from": "J3:1",
+      "from_pos_mm": [
+        20.0,
+        45.0
+      ],
+      "net": "AUDIT_OPEN",
+      "to": "J4:1",
+      "to_pos_mm": [
+        60.0,
+        25.0
+      ]
+    }
+  ],
+  "scenario": "pcb-route-audit",
+  "traces": [
+    {
+      "end_mm": [
+        30.0,
+        30.0
+      ],
+      "id": 9,
+      "layer": "F.Cu",
+      "net": "AUDIT_NET",
+      "start_mm": [
+        20.0,
+        20.0
+      ],
+      "width_mm": 0.25
+    },
+    {
+      "end_mm": [
+        40.0,
+        30.0
+      ],
+      "id": 10,
+      "layer": "F.Cu",
+      "net": "AUDIT_NET",
+      "start_mm": [
+        30.0,
+        30.0
+      ],
+      "width_mm": 0.25
+    },
+    {
+      "end_mm": [
+        50.0,
+        40.0
+      ],
+      "id": 12,
+      "layer": "B.Cu",
+      "net": "AUDIT_NET",
+      "start_mm": [
+        40.0,
+        30.0
+      ],
+      "width_mm": 0.25
+    },
+    {
+      "end_mm": [
+        60.0,
+        40.0
+      ],
+      "id": 13,
+      "layer": "B.Cu",
+      "net": "AUDIT_NET",
+      "start_mm": [
+        50.0,
+        40.0
+      ],
+      "width_mm": 0.25
+    },
+    {
+      "end_mm": [
+        50.0,
+        50.0
+      ],
+      "id": 14,
+      "layer": "F.Cu",
+      "net": "AUDIT_OK",
+      "start_mm": [
+        30.0,
+        50.0
+      ],
+      "width_mm": 0.25
+    },
+    {
+      "end_mm": [
+        24.0,
+        10.0
+      ],
+      "id": 15,
+      "layer": "F.Cu",
+      "net": "AUDIT_ROT",
+      "start_mm": [
+        20.0,
+        14.0
+      ],
+      "width_mm": 0.25
+    },
+    {
+      "end_mm": [
+        55.0,
+        10.0
+      ],
+      "id": 16,
+      "layer": "F.Cu",
+      "net": "AUDIT_ROT",
+      "start_mm": [
+        24.0,
+        10.0
+      ],
+      "width_mm": 0.25
+    }
+  ],
+  "vias": [
+    {
+      "diameter_mm": 0.6,
+      "drill_mm": 0.3,
+      "id": 11,
+      "layers": [
+        "F.Cu",
+        "B.Cu"
+      ],
+      "net": "AUDIT_NET",
+      "pos_mm": [
+        40.0,
+        30.0
+      ]
+    }
+  ]
+}

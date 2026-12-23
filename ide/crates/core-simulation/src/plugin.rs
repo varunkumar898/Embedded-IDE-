@@ -42,7 +42,15 @@ impl CustomComponentPlugin {
                 if p.extension().and_then(|e| e.to_str()) == Some("json") {
                     if let Ok(data) = std::fs::read_to_string(&p) {
                         if let Ok(plugin) = serde_json::from_str::<Self>(&data) {
-                            out.push(plugin);
+                            if crate::sanitiser::sanitize_netlist(
+                                &plugin.spice_model,
+                                &[],
+                                crate::sanitiser::DEFAULT_MAX_NETLIST_BYTES,
+                            )
+                            .is_ok()
+                            {
+                                out.push(plugin);
+                            }
                         }
                     }
                 }

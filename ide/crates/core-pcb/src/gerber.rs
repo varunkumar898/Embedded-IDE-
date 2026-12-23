@@ -197,6 +197,65 @@ impl GerberExporter {
                     }
                 }
             }
+            PcbLayer::TopPaste | PcbLayer::BottomPaste => {
+                let target_cu = if layer == PcbLayer::TopPaste {
+                    PcbLayer::TopCopper
+                } else {
+                    PcbLayer::BottomCopper
+                };
+                for fp in &board.footprints {
+                    for pad in &fp.pads {
+                        if !matches!(pad.pad_type, crate::footprint::PadType::Smd)
+                            || pad.layer != target_cu
+                        {
+                            continue;
+                        }
+                        match pad.shape {
+                            PadShape::Rect { width, height } => {
+                                let key = format!("R_{:.4}_{:.4}", width, height);
+                                if !apertures.contains_key(&key) {
+                                    apertures.insert(
+                                        key,
+                                        (next_aperture_id, ApertureDef::Rect { width, height }),
+                                    );
+                                    next_aperture_id += 1;
+                                }
+                            }
+                            PadShape::Circle { diameter } => {
+                                let key = format!("C_{:.4}", diameter);
+                                if !apertures.contains_key(&key) {
+                                    apertures.insert(
+                                        key,
+                                        (next_aperture_id, ApertureDef::Circle { diameter }),
+                                    );
+                                    next_aperture_id += 1;
+                                }
+                            }
+                            PadShape::Oval { width, height } => {
+                                let key = format!("O_{:.4}_{:.4}", width, height);
+                                if !apertures.contains_key(&key) {
+                                    apertures.insert(
+                                        key,
+                                        (next_aperture_id, ApertureDef::Rect { width, height }),
+                                    );
+                                    next_aperture_id += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            PcbLayer::TopCourtyard
+            | PcbLayer::BottomCourtyard
+            | PcbLayer::TopFab
+            | PcbLayer::BottomFab => {
+                let line_w = 0.05;
+                let key = format!("C_{:.4}", line_w);
+                apertures.insert(
+                    key,
+                    (next_aperture_id, ApertureDef::Circle { diameter: line_w }),
+                );
+            }
             PcbLayer::EdgeCuts => {
                 let outline_w = 0.10;
                 let key = format!("C_{:.4}", outline_w);
@@ -340,6 +399,78 @@ impl GerberExporter {
                                 "X{:010}Y{:010}D03*\n",
                                 format_coord(pos.x),
                                 format_coord(pos.y)
+                            ));
+                        }
+                    }
+                }
+            }
+            PcbLayer::TopPaste | PcbLayer::BottomPaste => {
+                let target_cu = if layer == PcbLayer::TopPaste {
+                    PcbLayer::TopCopper
+                } else {
+                    PcbLayer::BottomCopper
+                };
+                for fp in &board.footprints {
+                    for pad in &fp.pads {
+                        if !matches!(pad.pad_type, crate::footprint::PadType::Smd)
+                            || pad.layer != target_cu
+                        {
+                            continue;
+                        }
+                        let pos = fp.pad_absolute_position(pad);
+                        let key = match pad.shape {
+                            PadShape::Rect { width, height } => {
+                                format!("R_{:.4}_{:.4}", width, height)
+                            }
+                            PadShape::Circle { diameter } => format!("C_{:.4}", diameter),
+                            PadShape::Oval { width, height } => {
+                                format!("O_{:.4}_{:.4}", width, height)
+                            }
+                        };
+                        if let Some(&(ap_id, _)) = apertures.get(&key) {
+                            out.push_str(&format!("D{}*\n", ap_id));
+                            out.push_str(&format!(
+                                "X{:010}Y{:010}D03*\n",
+                                format_coord(pos.x),
+                                format_coord(pos.y)
+                            ));
+                        }
+                    }
+                }
+            }
+            PcbLayer::TopCourtyard
+            | PcbLayer::BottomCourtyard
+            | PcbLayer::TopFab
+            | PcbLayer::BottomFab => {
+                let line_w = 0.05;
+                let key = format!("C_{:.4}", line_w);
+                if let Some(&(ap_id, _)) = apertures.get(&key) {
+                    out.push_str(&format!("D{}*\n", ap_id));
+                    let is_bottom_layer =
+                        matches!(layer, PcbLayer::BottomCourtyard | PcbLayer::BottomFab);
+                    for fp in &board.footprints {
+                        if fp.is_bottom != is_bottom_layer || fp.courtyard.len() < 2 {
+                            continue;
+                        }
+                        let center = Point2D::new(fp.pos_x, fp.pos_y);
+                        let rot = |lx: f64, ly: f64| -> (f64, f64) {
+                            let p = Point2D::new(fp.pos_x + lx, fp.pos_y + ly)
+                                .rotate_around_kicad(center, fp.rotation_deg);
+                            (p.x, p.y)
+                        };
+                        for i in 0..fp.courtyard.len() {
+                            let (x1, y1) = rot(fp.courtyard[i].0, fp.courtyard[i].1);
+                            let next = fp.courtyard[(i + 1) % fp.courtyard.len()];
+                            let (x2, y2) = rot(next.0, next.1);
+                            out.push_str(&format!(
+                                "X{:010}Y{:010}D02*\n",
+                                format_coord(x1),
+                                format_coord(y1)
+                            ));
+                            out.push_str(&format!(
+                                "X{:010}Y{:010}D01*\n",
+                                format_coord(x2),
+                                format_coord(y2)
                             ));
                         }
                     }
@@ -575,5 +706,38 @@ mod tests {
 
         // 1 via pad + 2 resistor pads = 3 pads
         assert_eq!(pads.len(), 3);
+    }
+
+    /// Known-answer Gerber regression from the Step 0 audit: J5 at (20,10) with
+    /// rotation 90 and pad offset (4,0) must flash at board (20,6), matching the
+    /// real KiCad Gerber flash at `X20 Y-6` (Gerber Y-up).
+    #[test]
+    fn test_rotated_pad_gerber_flash_matches_kicad_board_position() {
+        use crate::footprint::{PcbFootprint, PcbPad};
+
+        let mut board = PcbBoard::new(80.0, 60.0);
+        let mut fp = PcbFootprint::new(1, "J5", "AUDIT", "AUDIT_PAD", 20.0, 10.0);
+        fp.rotation_deg = 90.0;
+        fp.pads.push(PcbPad::new_smd_rect(
+            "1",
+            4.0,
+            0.0,
+            2.0,
+            2.0,
+            PcbLayer::TopCopper,
+        ));
+        board.footprints.push(fp);
+
+        let gerber_text = GerberExporter::export_layer(&board, PcbLayer::TopCopper);
+        let parsed = GerberParser::parse(&gerber_text).expect("Gerber parsing must succeed");
+        let flash = parsed
+            .iter()
+            .find_map(|p| match p {
+                ParsedGerberPrimitive::FlashedPad { position, .. } => Some(*position),
+                _ => None,
+            })
+            .expect("rotated pad must be flashed");
+        assert!((flash.x - 20.0).abs() < 1e-6, "x={}", flash.x);
+        assert!((flash.y - 6.0).abs() < 1e-6, "y={}", flash.y);
     }
 }

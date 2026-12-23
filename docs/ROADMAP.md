@@ -128,3 +128,16 @@ timeline
 ### 5.4 Silicon Target Expansion
 - [ ] **Automotive & Industrial Silicon**: Enhanced register models for TI C2000, Infineon AURIX, and Renesas RH850.
 - [ ] **Emerging Open RISC-V**: Expanded support for Espressif ESP32-P4/C6 and WCH QingKe microcontrollers.
+
+---
+
+## Electronics-First Product Phases (P0–P8)
+- [x] **P0**: Baseline gates, `LICENSE-MIT` / `LICENSE-APACHE`, `scratch/` untracked, monolith splits (`app/`, `pcb_view/`, `simulation_view/`), ADRs `0001`–`0004`.
+- [x] **P1**: `core-simulation` netlist sanitiser, `-r` rawfile parser, decimation & measurements, `.dc`/`.noise`/`.tf`/`.four`/`.meas`/`.temp`, Monte Carlo, Tellegen power-balance check, basic ERC.
+- [x] **P2**: `core-protocol` UART/I2C/SPI decoders, STM32F1 BRR baud check, I2C pull-up bounds & ngspice RC edge check, CSV/VCD import, PWL stimulus.
+- [x] **P3**: `core-pdn` Jacobi PCG copper IR-drop solver & `core-signal` IPC-2141/Hammerstad-Jensen Z0/delay, RLC ringing & T-line reflection ngspice checks.
+- [x] **P4**: `core-cosim` Renode capability matrix, generalized `.resc` generation, quantum lockstep, `VirtualDevice` trait, 8-fault diagnosis.
+- [x] **P5**: `core-fab` TOML fab profiles (`resources/fabs/generic.toml`), DFM checker, deterministic SHA-256 hardware manifest, board diff.
+- [x] **P6**: `core-release` A/B firmware image header + pure-Rust SHA-256, provisioning CSV, TOML production-test runner, CycloneDX 1.5 SBOM.
+- [x] **P7**: `core-rules` TOML rule engine (`resources/rules/default.toml`), crystal load caps, LDO thermal dissipation, stress derating, real-vs-simulated RMSE correlation.
+- [x] **P8**: `deny.toml` license policy, `docs/third-party-licenses.txt` updates, hostile-input parser regression tests.

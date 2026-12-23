@@ -14,6 +14,12 @@ pub enum PcbLayer {
     BottomSilkscreen,
     TopSoldermask,
     BottomSoldermask,
+    TopPaste,
+    BottomPaste,
+    TopCourtyard,
+    BottomCourtyard,
+    TopFab,
+    BottomFab,
     EdgeCuts,
 }
 
@@ -30,6 +36,12 @@ impl PcbLayer {
             Self::BottomSilkscreen => "B.SilkS (Bottom Silkscreen)",
             Self::TopSoldermask => "F.Mask (Top Soldermask)",
             Self::BottomSoldermask => "B.Mask (Bottom Soldermask)",
+            Self::TopPaste => "F.Paste (Top Solder Paste)",
+            Self::BottomPaste => "B.Paste (Bottom Solder Paste)",
+            Self::TopCourtyard => "F.CrtYd (Top Courtyard)",
+            Self::BottomCourtyard => "B.CrtYd (Bottom Courtyard)",
+            Self::TopFab => "F.Fab (Top Fabrication)",
+            Self::BottomFab => "B.Fab (Bottom Fabrication)",
             Self::EdgeCuts => "Edge.Cuts (Board Outline)",
         }
     }
@@ -46,6 +58,12 @@ impl PcbLayer {
             Self::BottomSilkscreen => "B.SilkS",
             Self::TopSoldermask => "F.Mask",
             Self::BottomSoldermask => "B.Mask",
+            Self::TopPaste => "F.Paste",
+            Self::BottomPaste => "B.Paste",
+            Self::TopCourtyard => "F.CrtYd",
+            Self::BottomCourtyard => "B.CrtYd",
+            Self::TopFab => "F.Fab",
+            Self::BottomFab => "B.Fab",
             Self::EdgeCuts => "Edge.Cuts",
         }
     }
@@ -62,7 +80,32 @@ impl PcbLayer {
             Self::BottomSilkscreen => "gbo",
             Self::TopSoldermask => "gts",
             Self::BottomSoldermask => "gbs",
+            Self::TopPaste => "gtp",
+            Self::BottomPaste => "gbp",
+            Self::TopCourtyard => "gm1",
+            Self::BottomCourtyard => "gm2",
+            Self::TopFab => "fab",
+            Self::BottomFab => "bfab",
             Self::EdgeCuts => "gko",
+        }
+    }
+
+    /// KiCad `FlipLayer`: maps Front <-> Back layers while leaving inner/edge layers unchanged.
+    pub fn flip_side(&self) -> Self {
+        match self {
+            Self::TopCopper => Self::BottomCopper,
+            Self::BottomCopper => Self::TopCopper,
+            Self::TopSilkscreen => Self::BottomSilkscreen,
+            Self::BottomSilkscreen => Self::TopSilkscreen,
+            Self::TopSoldermask => Self::BottomSoldermask,
+            Self::BottomSoldermask => Self::TopSoldermask,
+            Self::TopPaste => Self::BottomPaste,
+            Self::BottomPaste => Self::TopPaste,
+            Self::TopCourtyard => Self::BottomCourtyard,
+            Self::BottomCourtyard => Self::TopCourtyard,
+            Self::TopFab => Self::BottomFab,
+            Self::BottomFab => Self::TopFab,
+            other => *other,
         }
     }
 
@@ -78,7 +121,7 @@ impl PcbLayer {
         )
     }
 
-    pub const ALL: [PcbLayer; 11] = [
+    pub const ALL: [PcbLayer; 17] = [
         PcbLayer::TopCopper,
         PcbLayer::InnerCopper1,
         PcbLayer::InnerCopper2,
@@ -89,8 +132,18 @@ impl PcbLayer {
         PcbLayer::BottomSilkscreen,
         PcbLayer::TopSoldermask,
         PcbLayer::BottomSoldermask,
+        PcbLayer::TopPaste,
+        PcbLayer::BottomPaste,
+        PcbLayer::TopCourtyard,
+        PcbLayer::BottomCourtyard,
+        PcbLayer::TopFab,
+        PcbLayer::BottomFab,
         PcbLayer::EdgeCuts,
     ];
+}
+
+fn default_false() -> bool {
+    false
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -105,6 +158,18 @@ pub struct LayerVisibility {
     pub bottom_silkscreen: bool,
     pub top_soldermask: bool,
     pub bottom_soldermask: bool,
+    #[serde(default = "default_false")]
+    pub top_paste: bool,
+    #[serde(default = "default_false")]
+    pub bottom_paste: bool,
+    #[serde(default = "default_false")]
+    pub top_courtyard: bool,
+    #[serde(default = "default_false")]
+    pub bottom_courtyard: bool,
+    #[serde(default = "default_false")]
+    pub top_fab: bool,
+    #[serde(default = "default_false")]
+    pub bottom_fab: bool,
     pub edge_cuts: bool,
 }
 
@@ -121,6 +186,12 @@ impl Default for LayerVisibility {
             bottom_silkscreen: false,
             top_soldermask: false,
             bottom_soldermask: false,
+            top_paste: false,
+            bottom_paste: false,
+            top_courtyard: true,
+            bottom_courtyard: false,
+            top_fab: false,
+            bottom_fab: false,
             edge_cuts: true,
         }
     }
@@ -139,6 +210,12 @@ impl LayerVisibility {
             PcbLayer::BottomSilkscreen => self.bottom_silkscreen,
             PcbLayer::TopSoldermask => self.top_soldermask,
             PcbLayer::BottomSoldermask => self.bottom_soldermask,
+            PcbLayer::TopPaste => self.top_paste,
+            PcbLayer::BottomPaste => self.bottom_paste,
+            PcbLayer::TopCourtyard => self.top_courtyard,
+            PcbLayer::BottomCourtyard => self.bottom_courtyard,
+            PcbLayer::TopFab => self.top_fab,
+            PcbLayer::BottomFab => self.bottom_fab,
             PcbLayer::EdgeCuts => self.edge_cuts,
         }
     }
@@ -155,6 +232,12 @@ impl LayerVisibility {
             PcbLayer::BottomSilkscreen => self.bottom_silkscreen = visible,
             PcbLayer::TopSoldermask => self.top_soldermask = visible,
             PcbLayer::BottomSoldermask => self.bottom_soldermask = visible,
+            PcbLayer::TopPaste => self.top_paste = visible,
+            PcbLayer::BottomPaste => self.bottom_paste = visible,
+            PcbLayer::TopCourtyard => self.top_courtyard = visible,
+            PcbLayer::BottomCourtyard => self.bottom_courtyard = visible,
+            PcbLayer::TopFab => self.top_fab = visible,
+            PcbLayer::BottomFab => self.bottom_fab = visible,
             PcbLayer::EdgeCuts => self.edge_cuts = visible,
         }
     }

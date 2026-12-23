@@ -1,0 +1,15 @@
+[[rules]]
+id = "DERATE-RES-001"
+severity = "Warning"
+rationale = "Operating resistors above 80% rated power accelerates drift and thermal stress."
+fix_hint = "Upgrade package size (e.g. 0603 -> 0805/1206) or split power across parallel resistors."
+citation = "MIL-STD-975 / IPC-9592 derating guideline"
+accuracy_badge = "Approximation"
+
+[[rules]]
+id = "PWR-LDO-THERMAL"
+severity = "Error"
+rationale = "Linear regulator junction temperature Tj = Ta + (Vin - Vout)*I*thetaJA must remain below Tj_max."
+fix_hint = "Reduce Vin, add copper thermal vias, or switch to a buck converter."
+citation = "JEDEC JESD51-2A thermal model"
+accuracy_badge = "DatasheetGrade"

@@ -26,6 +26,7 @@ pub mod glass;
 pub mod icons;
 pub mod keyboard;
 pub mod license;
+mod pcb_audit;
 pub mod theme;
 mod views;
 
@@ -357,6 +358,8 @@ fn main() {
     let mut sim_marquee_demo_arg = false;
     let mut sim_marquee_delete_demo_arg = false;
     let mut pcb_mode_arg = false;
+    let mut pcb_audit_dir: Option<String> = None;
+    let mut pcb_audit_view = "pcb".to_string();
     let mut sim_single_mcu_arg = false;
     let mut sim_multi_comp_arg = false;
     let mut width = 1100.0_f32;
@@ -380,6 +383,14 @@ fn main() {
             }
             "--pcb" | "--pcb-mode" => {
                 pcb_mode_arg = true;
+            }
+            "--pcb-audit" if i + 1 < args.len() => {
+                pcb_audit_dir = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--pcb-audit-view" if i + 1 < args.len() => {
+                pcb_audit_view = args[i + 1].clone();
+                i += 1;
             }
             "--keyboard-scheme" if i + 1 < args.len() => {
                 keyboard_scheme_arg = match args[i + 1].to_lowercase().as_str() {
@@ -552,6 +563,8 @@ fn main() {
     };
 
     let shot_req = screenshot_path.clone();
+    let audit_dir = pcb_audit_dir.clone();
+    let audit_view = pcb_audit_view.clone();
     let ws_for_runner = ws_root.clone();
 
     let res = eframe::run_native(
@@ -681,6 +694,14 @@ fn main() {
             } else if app.screenshot_request.is_some() {
                 app.is_license_accepted = true;
                 app.initialize_workbench_subsystems();
+            }
+            if let Some(ref dir) = audit_dir {
+                if app.is_license_accepted {
+                    if let Err(e) = pcb_audit::run(&mut app, std::path::Path::new(dir), &audit_view)
+                    {
+                        eprintln!("[PCB-AUDIT] failed: {e}");
+                    }
+                }
             }
             if let Some(p) = perspective_arg {
                 app.active_perspective = p;

@@ -1,0 +1,261 @@
+{
+    "$schema": "https://schemas.kicad.org/drc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-12-15T10:42:44",
+    "ignored_checks": [
+        {
+            "description": "Footprint has no courtyard defined",
+            "key": "missing_courtyard"
+        },
+        {
+            "description": "Track endpoint not centered on via",
+            "key": "track_not_centered_on_via"
+        },
+        {
+            "description": "Tuning profile track geometries",
+            "key": "tuning_profile_track_geometries"
+        },
+        {
+            "description": "Footprint doesn't match symbol's footprint filters",
+            "key": "footprint_filters_mismatch"
+        },
+        {
+            "description": "Footprint component type doesn't match footprint pads",
+            "key": "footprint_type_mismatch"
+        }
+    ],
+    "included_severities": [
+        "error",
+        "warning",
+        "exclusion"
+    ],
+    "kicad_version": "10.0.8",
+    "schematic_parity": [],
+    "source": "board.kicad_pcb",
+    "unconnected_items": [
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Pad 1 [AUDIT_NET] of J2 on F.Cu",
+                    "pos": {
+                        "x": 60.0,
+                        "y": 40.0
+                    },
+                    "uuid": "e18867c2-a378-4986-95c2-b9ea1b5f49e2"
+                },
+                {
+                    "description": "Track [AUDIT_NET] on B.Cu, length 10.0000 mm",
+                    "pos": {
+                        "x": 50.0,
+                        "y": 40.0
+                    },
+                    "uuid": "037c719d-6a51-40cc-9ad8-550a40fa3e40"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Pad 1 [AUDIT_OPEN] of J3 on F.Cu",
+                    "pos": {
+                        "x": 20.0,
+                        "y": 45.0
+                    },
+                    "uuid": "5de25e80-7fb2-4941-87bd-3b2d3aab8e53"
+                },
+                {
+                    "description": "Pad 1 [AUDIT_OPEN] of J4 on F.Cu",
+                    "pos": {
+                        "x": 60.0,
+                        "y": 25.0
+                    },
+                    "uuid": "cec72c01-f079-4f15-a8fc-3fff0a63ec63"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        }
+    ],
+    "violations": [
+        {
+            "description": "Track has unconnected end",
+            "items": [
+                {
+                    "description": "Track [AUDIT_NET] on B.Cu, length 10.0000 mm",
+                    "pos": {
+                        "x": 50.0,
+                        "y": 40.0
+                    },
+                    "uuid": "037c719d-6a51-40cc-9ad8-550a40fa3e40"
+                }
+            ],
+            "severity": "warning",
+            "type": "track_dangling"
+        },
+        {
+            "description": "Silkscreen clipped by solder mask",
+            "items": [
+                {
+                    "description": "Reference field of J7",
+                    "pos": {
+                        "x": 30.0,
+                        "y": 48.5
+                    },
+                    "uuid": "7c84f9a7-b726-4b7d-953a-d555bda61e02"
+                },
+                {
+                    "description": "Pad 1 [AUDIT_OK] of J7 on F.Cu",
+                    "pos": {
+                        "x": 30.0,
+                        "y": 50.0
+                    },
+                    "uuid": "ea6f5f41-2e5a-4f9f-978e-227f5929c75f"
+                }
+            ],
+            "severity": "warning",
+            "type": "silk_over_copper"
+        },
+        {
+            "description": "Silkscreen clipped by solder mask",
+            "items": [
+                {
+                    "description": "Reference field of J8",
+                    "pos": {
+                        "x": 50.0,
+                        "y": 48.5
+                    },
+                    "uuid": "41c16ec5-c721-456c-b803-ce71bf91300d"
+                },
+                {
+                    "description": "Pad 1 [AUDIT_OK] of J8 on F.Cu",
+                    "pos": {
+                        "x": 50.0,
+                        "y": 50.0
+                    },
+                    "uuid": "8b704028-a3a9-4c84-abba-7fc595ca3a7c"
+                }
+            ],
+            "severity": "warning",
+            "type": "silk_over_copper"
+        },
+        {
+            "description": "Silkscreen clipped by solder mask",
+            "items": [
+                {
+                    "description": "Reference field of J3",
+                    "pos": {
+                        "x": 20.0,
+                        "y": 43.5
+                    },
+                    "uuid": "90196e4a-1cfa-46e3-82d2-b2c1e1ab41f5"
+                },
+                {
+                    "description": "Pad 1 [AUDIT_OPEN] of J3 on F.Cu",
+                    "pos": {
+                        "x": 20.0,
+                        "y": 45.0
+                    },
+                    "uuid": "5de25e80-7fb2-4941-87bd-3b2d3aab8e53"
+                }
+            ],
+            "severity": "warning",
+            "type": "silk_over_copper"
+        },
+        {
+            "description": "Silkscreen clipped by solder mask",
+            "items": [
+                {
+                    "description": "Reference field of J1",
+                    "pos": {
+                        "x": 20.0,
+                        "y": 18.5
+                    },
+                    "uuid": "078dc803-7eef-4c01-9202-f73e6f116bd3"
+                },
+                {
+                    "description": "Pad 1 [AUDIT_NET] of J1 on F.Cu",
+                    "pos": {
+                        "x": 20.0,
+                        "y": 20.0
+                    },
+                    "uuid": "82bff6a1-dd4d-4ab8-bd53-23f4969c393c"
+                }
+            ],
+            "severity": "warning",
+            "type": "silk_over_copper"
+        },
+        {
+            "description": "Silkscreen clipped by solder mask",
+            "items": [
+                {
+                    "description": "Reference field of J6",
+                    "pos": {
+                        "x": 55.0,
+                        "y": 8.5
+                    },
+                    "uuid": "70c6a4e4-14f4-48ab-a3a3-e43e91847799"
+                },
+                {
+                    "description": "Pad 1 [AUDIT_ROT] of J6 on F.Cu",
+                    "pos": {
+                        "x": 55.0,
+                        "y": 10.0
+                    },
+                    "uuid": "5e7998c6-6d51-447a-be6f-3c56f9dfc4b8"
+                }
+            ],
+            "severity": "warning",
+            "type": "silk_over_copper"
+        },
+        {
+            "description": "Silkscreen clipped by solder mask",
+            "items": [
+                {
+                    "description": "Reference field of J2",
+                    "pos": {
+                        "x": 60.0,
+                        "y": 38.5
+                    },
+                    "uuid": "cdaf3157-0d1e-4bfe-b4b9-478bd714190b"
+                },
+                {
+                    "description": "Pad 1 [AUDIT_NET] of J2 on F.Cu",
+                    "pos": {
+                        "x": 60.0,
+                        "y": 40.0
+                    },
+                    "uuid": "e18867c2-a378-4986-95c2-b9ea1b5f49e2"
+                }
+            ],
+            "severity": "warning",
+            "type": "silk_over_copper"
+        },
+        {
+            "description": "Silkscreen clipped by solder mask",
+            "items": [
+                {
+                    "description": "Reference field of J4",
+                    "pos": {
+                        "x": 60.0,
+                        "y": 23.5
+                    },
+                    "uuid": "e246398c-fd0a-4d9f-be3e-f7328738280b"
+                },
+                {
+                    "description": "Pad 1 [AUDIT_OPEN] of J4 on F.Cu",
+                    "pos": {
+                        "x": 60.0,
+                        "y": 25.0
+                    },
+                    "uuid": "cec72c01-f079-4f15-a8fc-3fff0a63ec63"
+                }
+            ],
+            "severity": "warning",
+            "type": "silk_over_copper"
+        }
+    ]
+}

@@ -1,0 +1,10 @@
+name = "Generic Unverified Fab Profile"
+source_url = "UNVERIFIED"
+verified_date = "UNVERIFIED"
+min_trace_mm = 0.15
+min_space_mm = 0.15
+min_drill_mm = 0.30
+min_annular_ring_mm = 0.15
+max_board_width_mm = 100.0
+max_board_height_mm = 100.0
+verified = false

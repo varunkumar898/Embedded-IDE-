@@ -1,0 +1,16 @@
+{
+  "board": {
+    "design_settings": {
+      "rules": {
+        "min_clearance": 0.2,
+        "min_track_width": 0.2,
+        "min_via_annular_ring": 0.125,
+        "min_via_diameter": 0.6
+      }
+    }
+  },
+  "meta": {
+    "filename": "Routing_Audit.kicad_pro",
+    "version": 1
+  }
+}

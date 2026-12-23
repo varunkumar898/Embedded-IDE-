@@ -2,7 +2,7 @@
 
 This document tracks the features that exist in the current codebase, the crates that implement them, and their verification status. It describes Embedded Studio's own capabilities; it is not a comparison against any other product.
 
-**Workspace root:** 18 crates under `ide/crates/` (see `Cargo.toml`).
+**Workspace root:** 25 crates under `ide/crates/` (see `Cargo.toml`).
 **Primary host target:** Windows on ARM64 (`aarch64-pc-windows-gnullvm`).
 
 ---
@@ -45,7 +45,7 @@ This document tracks the features that exist in the current codebase, the crates
 | **Circuit simulation** | Done | `core-simulation`, `app/views/simulation_view.rs` | Schematic documents, netlist generation, ngspice discovery and execution, transient / AC / DC parsing, validation. |
 | **PCB layout** | Done | `core-pcb`, `app/views/pcb_view.rs` | Board, layers, stackup, nets, traces, vias, ratsnest, alignment/distribution, 3D model view. |
 | **Footprints & libraries** | Done | `core-pcb` | IPC-7351 synthesis, MCU footprint generation, curated library, unified component model. |
-| **KiCad interoperability** | Done | `core-pcb` | `.kicad_mod` / `.kicad_sym` / `.kicad_pcb` parse and serialize; project, schematic, and PCB export. |
+| **KiCad interoperability** | Done | `core-pcb`, `app/views/pcb_view/` | `.kicad_mod` / `.kicad_sym` / `.kicad_pcb` parse and serialize; project, schematic, and PCB export; additive KiCad Inspector (CLI status, board summary, project bundle export, `.kicad_mod` import preview) in the PCB workspace. |
 | **KiCad DRC & fabrication** | Done | `core-pcb::kicad_cli`, `gerber`, `excellon`, `bom` | Real `kicad-cli pcb drc`, RS-274X Gerber export/parse, Excellon drill export, BOM generation. |
 | **Remote build backend** | Retained, not selected | `core-build::RemoteBuildBackend` | The dispatcher always selects the local backend. The remote path is not reachable from the current UI build flow. |
 
@@ -87,11 +87,11 @@ cargo clippy --workspace -- -D warnings
 cargo fmt --all -- --check
 ```
 
-Current status from the latest local run:
+Current status from the latest local run (2026-12-13):
 
-- `cargo clippy --workspace -- -D warnings`: **pass** (exit 0).
+- `cargo clippy --workspace --all-targets -- -D warnings`: **pass** (exit 0).
 - `cargo fmt --all -- --check`: **pass** (exit 0).
-- `cargo test --workspace --no-fail-fast`: all suites pass except the two pre-existing, environment-dependent failures documented below.
+- `cargo test --workspace --no-fail-fast -- --test-threads=1`: **279 passed, 4 failed, 0 ignored across 41 test targets** (24 unit/integration + 17 doc-test targets). Including pre-existing `core-build --test real_cmake_e2e` (2 failures), `core-pcb --test integration_self_check` (1), and `core-transport::session_log::tests::test_civil_calendar_algorithm` (1).
   - **Passing:** `test_local_build_runs_natively_without_wsl_or_docker`, the multi-vendor selector tests, the Cortex-M project-generation tests, the flash attempt-reporting tests, and all `core-build`, `core-debug`, `core-detect`, `core-devconfig`, `core-device-db`, `core-disasm`, `core-flash`, `core-framework`, `core-lsp`, `core-pcb` library, `core-project`, `core-re`, `core-serial`, `core-simulation`, `core-toolchain`, `core-winusb`, and app suites.
   - **Pre-existing failure:** `core-pcb --test integration_self_check` reports 54 catalog entries with an intentionally unassigned default footprint (generic symbols and MCU symbols are meant to be assigned later), so its "no orphans" assertion conflicts with the catalog design. Reproduced with the Part A edits stashed at HEAD.
   - **Pre-existing failure:** `core-transport::session_log::test_civil_calendar_algorithm` asserts the current month is `2026-11-`; it fails from 2026-12 onward. The formatter itself is correct for the fixed test vector.

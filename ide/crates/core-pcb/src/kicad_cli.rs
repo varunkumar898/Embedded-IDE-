@@ -128,7 +128,7 @@ impl KiCadCli {
             return Err(format!("PCB board file not found: {}", pcb_path.display()));
         }
 
-        // kicad-cli pcb drc --output <out_report_json> --format json --units mm --severity-all <pcb_path>
+        // kicad-cli pcb drc --output <out_report_json> --format json --units mm --severity-all --refill-zones <pcb_path>
         let output = Command::new(&self.binary_path)
             .arg("pcb")
             .arg("drc")
@@ -139,6 +139,7 @@ impl KiCadCli {
             .arg("--units")
             .arg("mm")
             .arg("--severity-all")
+            .arg("--refill-zones")
             .arg(pcb_path)
             .output()
             .map_err(|e| format!("Failed to execute kicad-cli: {}", e))?;
@@ -224,6 +225,7 @@ impl KiCadCli {
             .arg("pcb")
             .arg("export")
             .arg("gerbers")
+            .arg("--check-zones")
             .arg("--output")
             .arg(out_dir)
             .arg(pcb_path)
@@ -295,6 +297,107 @@ impl KiCadCli {
         }
 
         Ok(drill_files)
+    }
+
+    /// Run Electrical Rules Check (ERC) on a `.kicad_sch` schematic using `kicad-cli sch erc`.
+    pub fn run_erc(&self, sch_path: &Path, out_report_json: &Path) -> Result<String, String> {
+        if !sch_path.exists() {
+            return Err(format!("Schematic file not found: {}", sch_path.display()));
+        }
+        let output = Command::new(&self.binary_path)
+            .arg("sch")
+            .arg("erc")
+            .arg("--output")
+            .arg(out_report_json)
+            .arg("--format")
+            .arg("json")
+            .arg("--units")
+            .arg("mm")
+            .arg("--severity-all")
+            .arg(sch_path)
+            .output()
+            .map_err(|e| format!("Failed to execute kicad-cli sch erc: {}", e))?;
+        if !out_report_json.exists() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("kicad-cli sch erc failed: {}", stderr));
+        }
+        std::fs::read_to_string(out_report_json)
+            .map_err(|e| format!("Failed to read ERC report: {}", e))
+    }
+
+    /// Export KiCad XML netlist from `.kicad_sch` using `kicad-cli sch export netlist`.
+    pub fn export_netlist(
+        &self,
+        sch_path: &Path,
+        out_netlist_xml: &Path,
+    ) -> Result<String, String> {
+        if !sch_path.exists() {
+            return Err(format!("Schematic file not found: {}", sch_path.display()));
+        }
+        let output = Command::new(&self.binary_path)
+            .arg("sch")
+            .arg("export")
+            .arg("netlist")
+            .arg("--format")
+            .arg("kicadxml")
+            .arg("--output")
+            .arg(out_netlist_xml)
+            .arg(sch_path)
+            .output()
+            .map_err(|e| format!("Failed to execute kicad-cli sch export netlist: {}", e))?;
+        if !output.status.success() || !out_netlist_xml.exists() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("kicad-cli sch export netlist failed: {}", stderr));
+        }
+        std::fs::read_to_string(out_netlist_xml)
+            .map_err(|e| format!("Failed to read exported netlist: {}", e))
+    }
+
+    /// Export Pick-and-Place position CSV using `kicad-cli pcb export pos`.
+    pub fn export_pos(&self, pcb_path: &Path, out_csv: &Path) -> Result<String, String> {
+        if !pcb_path.exists() {
+            return Err(format!("PCB board file not found: {}", pcb_path.display()));
+        }
+        let output = Command::new(&self.binary_path)
+            .arg("pcb")
+            .arg("export")
+            .arg("pos")
+            .arg("--format")
+            .arg("csv")
+            .arg("--units")
+            .arg("mm")
+            .arg("--output")
+            .arg(out_csv)
+            .arg(pcb_path)
+            .output()
+            .map_err(|e| format!("Failed to execute kicad-cli pcb export pos: {}", e))?;
+        if !output.status.success() || !out_csv.exists() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("kicad-cli pcb export pos failed: {}", stderr));
+        }
+        std::fs::read_to_string(out_csv)
+            .map_err(|e| format!("Failed to read exported pos CSV: {}", e))
+    }
+
+    /// Export 3D STEP model using `kicad-cli pcb export step`.
+    pub fn export_step(&self, pcb_path: &Path, out_step: &Path) -> Result<PathBuf, String> {
+        if !pcb_path.exists() {
+            return Err(format!("PCB board file not found: {}", pcb_path.display()));
+        }
+        let output = Command::new(&self.binary_path)
+            .arg("pcb")
+            .arg("export")
+            .arg("step")
+            .arg("--output")
+            .arg(out_step)
+            .arg(pcb_path)
+            .output()
+            .map_err(|e| format!("Failed to execute kicad-cli pcb export step: {}", e))?;
+        if !output.status.success() || !out_step.exists() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("kicad-cli pcb export step failed: {}", stderr));
+        }
+        Ok(out_step.to_path_buf())
     }
 
     /// Internal probe helper to execute `<path> --version` and read stdout
@@ -582,6 +685,44 @@ mod tests {
         );
 
         // Cleanup
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    pub fn test_kicad_cli_sch_erc_and_netlist_integration() {
+        let cli = match KiCadCli::detect() {
+            KiCadStatus::Available { binary_path, .. } => {
+                KiCadCli::new(binary_path).expect("Init KiCadCli")
+            }
+            KiCadStatus::NotInstalled { .. } => return,
+        };
+        let mut sch = core_simulation::schematic::SchematicDocument::new("sch_cli_test");
+        sch.add_component(
+            core_simulation::components::ComponentKind::Resistor,
+            40.0,
+            40.0,
+        );
+        sch.add_net_label("SIG_TEST", 40.0, 20.0, None);
+
+        let temp_dir = std::env::temp_dir().join("embedded_studio_kicad_sch_test");
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let sch_file = temp_dir.join("test.kicad_sch");
+        let erc_file = temp_dir.join("erc.json");
+        let net_file = temp_dir.join("netlist.xml");
+
+        std::fs::write(&sch_file, crate::kicad_pcb_export::export_kicad_sch(&sch))
+            .expect("Write .kicad_sch");
+
+        let erc_json = cli
+            .run_erc(&sch_file, &erc_file)
+            .expect("Run kicad-cli sch erc");
+        assert!(erc_json.contains("kicad_version"));
+
+        let net_xml = cli
+            .export_netlist(&sch_file, &net_file)
+            .expect("Run kicad-cli sch export netlist");
+        assert!(net_xml.contains("<export") || net_xml.contains("<components"));
+
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
