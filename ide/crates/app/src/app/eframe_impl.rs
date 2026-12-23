@@ -1664,6 +1664,9 @@ impl eframe::App for EmbeddedIdeApp {
                 }
             });
 
+        // 4.5 Requirements, traceability, and electrical-rules checks windows.
+        crate::views::checks_view::ChecksView::integrate(self, ctx);
+
         // 5. Vendor Driver Installer Modal (if requested)
         if let Some(installer) = self.active_driver_installer_modal.clone() {
             let base_dir = core_toolchain::BundledToolchainManager::base_app_dir();

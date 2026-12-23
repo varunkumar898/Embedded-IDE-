@@ -6,6 +6,7 @@
 #![allow(clippy::doc_lazy_continuation)]
 
 pub mod components;
+pub mod electrical_rules;
 pub mod engine;
 pub mod erc;
 pub mod layout;
@@ -21,6 +22,10 @@ pub mod validation;
 pub use components::{
     BjtPolarity, ComponentKind, ComponentProps, DiodeModel, McuConfig, McuConfigTab, MotorParams,
     VoltageSourceWaveform,
+};
+pub use electrical_rules::{
+    rule_title, run_electrical_rules, run_electrical_rules_default, ElectricalFinding,
+    ElectricalRulesReport, FindingTarget, ERC_RULE_IDS,
 };
 pub use engine::{
     AcSweepResult, DcOperatingPointResult, NgspiceEngine, NgspiceStatus, SimulationOutput,

@@ -295,6 +295,8 @@ pub struct EmbeddedIdeApp {
     pub workspace_picker_project_name: String,
     pub simulation_view_state: crate::views::simulation_view::SimulationViewState,
     pub pcb_view_state: crate::views::pcb_view::PcbViewState,
+    pub requirements_plan: core_project::RequirementPlan,
+    pub checks_view_state: crate::views::checks_view::ChecksViewState,
     pub keyboard_scheme: crate::keyboard::KeyboardScheme,
     pub startup_detect_rx: Option<std::sync::mpsc::Receiver<StartupDetectMsg>>,
     pub last_hardware_poll: Option<std::time::Instant>,
@@ -347,6 +349,8 @@ impl EmbeddedIdeApp {
         let family_registry = ChipFamilyRegistry::default();
         let simulation_view_state = crate::views::simulation_view::SimulationViewState::default();
         let pcb_view_state = crate::views::pcb_view::PcbViewState::default();
+        let requirements_plan = core_project::RequirementPlan::new("Requirements");
+        let checks_view_state = crate::views::checks_view::ChecksViewState::default();
 
         Self {
             active_perspective: Perspective::Develop,
@@ -504,6 +508,8 @@ impl EmbeddedIdeApp {
             workspace_picker_project_name: "my_project".into(),
             simulation_view_state,
             pcb_view_state,
+            requirements_plan,
+            checks_view_state,
             keyboard_scheme: crate::keyboard::KeyboardScheme::Default,
             startup_detect_rx: None,
             last_hardware_poll: None,

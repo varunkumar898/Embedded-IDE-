@@ -853,20 +853,14 @@ impl PcbView {
                 if icon_button(ui, IconKind::Drc, Some("ERC"), "Electrical Rules Check")
                     .clicked()
                 {
-                    let has_gnd = sim_state
-                        .schematic
-                        .components
-                        .iter()
-                        .any(|c| c.kind == core_simulation::components::ComponentKind::Ground);
-                    state.status_message = if has_gnd {
-                        format!(
-                            "ERC OK: {} components, {} wires, Ground reference present",
-                            sim_state.schematic.components.len(),
-                            sim_state.schematic.wires.len()
-                        )
-                    } else {
-                        "ERC Warning: No Ground (0V) reference symbol on schematic".into()
-                    };
+                    sim_state.request_erc_run = true;
+                }
+                if ui
+                    .button("Requirements")
+                    .on_hover_text("Open Requirements & Traceability")
+                    .clicked()
+                {
+                    sim_state.request_open_requirements = true;
                 }
                 if icon_button(
                     ui,
