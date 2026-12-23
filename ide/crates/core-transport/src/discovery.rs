@@ -178,7 +178,7 @@ impl DeviceDiscovery {
         drives
     }
 
-    /// Discovers active OS serial ports (SetupAPI + Registry fallback on Windows, /dev/tty* on Linux)
+    /// Discovers active OS serial ports (SetupAPI + Registry on Windows, serialport on Linux/macOS)
     pub fn scan_serial_ports() -> Vec<SerialPortDescriptor> {
         let mut ports = Vec::new();
 
@@ -198,10 +198,45 @@ impl DeviceDiscovery {
             }
         }
 
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "windows"))]
         {
-            if let Ok(linux_ports) = linux_sysfs_scan() {
-                ports.extend(linux_ports);
+            if let Ok(found) = serialport::available_ports() {
+                for p in found {
+                    let (usb_vid, usb_pid, manufacturer, product, hardware_id) = match p.port_type {
+                        serialport::SerialPortType::UsbPort(info) => (
+                            Some(info.vid),
+                            Some(info.pid),
+                            info.manufacturer,
+                            info.product,
+                            format!("USB\\VID_{:04X}&PID_{:04X}", info.vid, info.pid),
+                        ),
+                        serialport::SerialPortType::PciPort => (
+                            None,
+                            None,
+                            None,
+                            Some("PCI Serial Port".into()),
+                            "PCI".into(),
+                        ),
+                        serialport::SerialPortType::BluetoothPort => (
+                            None,
+                            None,
+                            None,
+                            Some("Bluetooth Serial".into()),
+                            "BT".into(),
+                        ),
+                        serialport::SerialPortType::Unknown => {
+                            (None, None, None, None, String::new())
+                        }
+                    };
+                    ports.push(SerialPortDescriptor {
+                        port_name: p.port_name,
+                        hardware_id,
+                        usb_vid,
+                        usb_pid,
+                        manufacturer,
+                        product,
+                    });
+                }
             }
         }
 

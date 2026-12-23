@@ -322,6 +322,23 @@ pub struct An3155UartFlashingBackend {
     pub baud_rate: u32,
 }
 
+impl An3155UartFlashingBackend {
+    /// AN3155 mandates 8 data bits, EVEN parity, 1 stop bit (8E1).
+    pub fn serial_config(port_name: &str, baud_rate: u32) -> core_serial::SerialPortConfig {
+        core_serial::SerialPortConfig {
+            port_name: port_name.to_string(),
+            baud_rate,
+            data_bits: 8,
+            parity: core_serial::Parity::Even,
+            stop_bits: core_serial::StopBits::One,
+            flow_control: core_serial::FlowControl::None,
+            dtr: false,
+            rts: false,
+            auto_reconnect: false,
+        }
+    }
+}
+
 impl FlashingBackend for An3155UartFlashingBackend {
     fn name(&self) -> &'static str {
         "STM32 AN3155 UART ISP"
@@ -341,7 +358,7 @@ impl FlashingBackend for An3155UartFlashingBackend {
         let mut progress = Vec::new();
         progress.push(FlashProgress {
             stage: format!(
-                "Connecting to STM32 UART Bootloader on {} (0x7F Sync)...",
+                "Connecting to STM32 UART Bootloader on {} (8E1, 0x7F Sync)...",
                 self.port_name
             ),
             percentage: 15.0,
@@ -349,156 +366,144 @@ impl FlashingBackend for An3155UartFlashingBackend {
             total_bytes: binary_data.len(),
         });
 
-        #[cfg(target_os = "windows")]
-        {
-            // AN3155 mandates 8 data bits, EVEN parity, 1 stop bit (8E1).
-            // The old `..Default::default()` opened 8N1 and would never sync
-            // on a real STM32 system bootloader.
-            let cfg = core_serial::SerialPortConfig {
-                port_name: self.port_name.clone(),
-                baud_rate: self.baud_rate,
-                data_bits: 8,
-                parity: core_serial::Parity::Even,
-                stop_bits: core_serial::StopBits::One,
-                ..Default::default()
-            };
-            let port = core_serial::Win32SerialPort::open(&cfg).map_err(|e| {
+        let cfg = Self::serial_config(&self.port_name, self.baud_rate);
+        let mut port = core_serial::SystemSerialPort::open(&cfg).map_err(|e| {
+            FlashError::Probe(format!(
+                "Failed to open UART port {}: {}",
+                self.port_name, e
+            ))
+        })?;
+        // Discard any bytes left over from the previous run before the
+        // autobaud 0x7F handshake.
+        let _ = port.purge();
+        let mut bootloader = crate::stm32_uart::An3155Bootloader::new(port);
+
+        if options.uart_boot_mode == crate::UartBootMode::AutomaticDtrRts {
+            bootloader.enter_bootloader_hardware().map_err(|e| {
                 FlashError::Probe(format!(
-                    "Failed to open UART port {}: {}",
+                    "Automatic DTR/RTS bootloader entry failed on {}: {}",
                     self.port_name, e
                 ))
             })?;
-            // Discard any bytes left over from the previous run before the
-            // autobaud 0x7F handshake.
-            let _ = port.purge();
-            let mut bootloader = crate::stm32_uart::An3155Bootloader::new(port);
-            bootloader.sync()
-                .map_err(|e| FlashError::Probe(format!("AN3155 bootloader sync (0x7F) failed on {}: {}. Ensure BOOT0 is HIGH and target was reset.", self.port_name, e)))?;
+        }
 
-            // The GET reply tells us which erase command this bootloader
-            // actually supports. STM32F1 generally advertises only 0x43.
-            let (_, commands) = bootloader.get_commands().map_err(|e| {
-                FlashError::Probe(format!(
-                    "AN3155 GET command failed on {}: {}",
-                    self.port_name, e
-                ))
+        bootloader.sync().map_err(|e| {
+            FlashError::Probe(format!(
+                "AN3155 bootloader sync (0x7F) failed on {}: {}. Set BOOT0=HIGH and press Reset, then retry.",
+                self.port_name, e
+            ))
+        })?;
+
+        // The GET reply tells us which erase command this bootloader
+        // actually supports. STM32F1 generally advertises only 0x43.
+        let (_, commands) = bootloader.get_commands().map_err(|e| {
+            FlashError::Probe(format!(
+                "AN3155 GET command failed on {}: {}",
+                self.port_name, e
+            ))
+        })?;
+        let supports_extended_erase =
+            commands.contains(&(crate::stm32_uart::An3155Command::ExtendedErase as u8));
+
+        let pid = bootloader
+            .get_chip_id()
+            .map_err(|e| FlashError::Probe(format!("Failed to read chip ID: {}", e)))?;
+        progress.push(FlashProgress {
+            stage: format!(
+                "Identified chip ID 0x{:04X} ({})",
+                pid,
+                crate::stm32_uart::Stm32UartProtocol::chip_pid_to_name(pid)
+            ),
+            percentage: 30.0,
+            bytes_written: 0,
+            total_bytes: binary_data.len(),
+        });
+
+        if supports_extended_erase {
+            bootloader.extended_erase_all().map_err(|e| {
+                FlashError::Probe(format!("Target flash mass erase (0x44) failed: {}", e))
             })?;
-            let supports_extended_erase =
-                commands.contains(&(crate::stm32_uart::An3155Command::ExtendedErase as u8));
+        } else {
+            bootloader.erase_all_standard().map_err(|e| {
+                FlashError::Probe(format!("Target flash mass erase (0x43) failed: {}", e))
+            })?;
+        }
+        progress.push(FlashProgress {
+            stage: format!(
+                "Target flash erased via AN3155 ({}) on {}.",
+                if supports_extended_erase {
+                    "extended erase 0x44"
+                } else {
+                    "standard erase 0x43"
+                },
+                device.part_number
+            ),
+            percentage: 50.0,
+            bytes_written: 0,
+            total_bytes: binary_data.len(),
+        });
 
-            let pid = bootloader
-                .get_chip_id()
-                .map_err(|e| FlashError::Probe(format!("Failed to read chip ID: {}", e)))?;
-            progress.push(FlashProgress {
-                stage: format!(
-                    "Identified chip ID 0x{:04X} ({})",
-                    pid,
-                    crate::stm32_uart::Stm32UartProtocol::chip_pid_to_name(pid)
-                ),
-                percentage: 30.0,
-                bytes_written: 0,
-                total_bytes: binary_data.len(),
-            });
+        let chunk_size = 256;
+        let mut bytes_written = 0;
+        let base_addr = options.target_base_address as u32;
+        for (i, chunk) in binary_data.chunks(chunk_size).enumerate() {
+            let addr = base_addr + (i * chunk_size) as u32;
+            bootloader.write_memory_chunk(addr, chunk).map_err(|e| {
+                FlashError::WriteFailed(
+                    addr as u64,
+                    format!("Write chunk at 0x{:08X} failed: {}", addr, e),
+                )
+            })?;
+            bytes_written += chunk.len();
+        }
 
-            if supports_extended_erase {
-                bootloader.extended_erase_all().map_err(|e| {
-                    FlashError::Probe(format!("Target flash mass erase (0x44) failed: {}", e))
-                })?;
-            } else {
-                bootloader.erase_all_standard().map_err(|e| {
-                    FlashError::Probe(format!("Target flash mass erase (0x43) failed: {}", e))
-                })?;
-            }
-            progress.push(FlashProgress {
-                stage: format!(
-                    "Target flash erased via AN3155 ({}) on {}.",
-                    if supports_extended_erase {
-                        "extended erase 0x44"
-                    } else {
-                        "standard erase 0x43"
-                    },
-                    device.part_number
-                ),
-                percentage: 50.0,
-                bytes_written: 0,
-                total_bytes: binary_data.len(),
-            });
-
-            let chunk_size = 256;
-            let mut bytes_written = 0;
-            let base_addr = options.target_base_address as u32;
+        if options.verify {
             for (i, chunk) in binary_data.chunks(chunk_size).enumerate() {
                 let addr = base_addr + (i * chunk_size) as u32;
-                bootloader.write_memory_chunk(addr, chunk).map_err(|e| {
-                    FlashError::WriteFailed(
-                        addr as u64,
-                        format!("Write chunk at 0x{:08X} failed: {}", addr, e),
-                    )
-                })?;
-                bytes_written += chunk.len();
-            }
-
-            // `FlashOptions.verify` was previously ignored on this path. Read
-            // the image back over the same AN3155 link and compare before
-            // reporting success, so a "success" message is evidence, not a
-            // guess. The trailing 0xFF padding is not compared.
-            if options.verify {
-                for (i, chunk) in binary_data.chunks(chunk_size).enumerate() {
-                    let addr = base_addr + (i * chunk_size) as u32;
-                    let readback =
-                        bootloader
-                            .read_memory(addr, chunk.len() as u16)
-                            .map_err(|e| {
-                                FlashError::WriteFailed(
-                                    addr as u64,
-                                    format!("Readback at 0x{:08X} failed: {}", addr, e),
-                                )
-                            })?;
-                    if readback.as_slice() != chunk {
-                        return Err(FlashError::WriteFailed(
+                let readback = bootloader
+                    .read_memory(addr, chunk.len() as u16)
+                    .map_err(|e| {
+                        FlashError::WriteFailed(
                             addr as u64,
-                            "Readback verification mismatch: flash contents differ from the image"
-                                .into(),
-                        ));
-                    }
+                            format!("Readback at 0x{:08X} failed: {}", addr, e),
+                        )
+                    })?;
+                if readback.as_slice() != chunk {
+                    return Err(FlashError::WriteFailed(
+                        addr as u64,
+                        "Readback verification mismatch: flash contents differ from the image"
+                            .into(),
+                    ));
                 }
-                progress.push(FlashProgress {
-                    stage: format!("Readback verification passed for {} bytes.", bytes_written),
-                    percentage: 95.0,
-                    bytes_written,
-                    total_bytes: binary_data.len(),
-                });
             }
-
-            if options.reset_after_flash {
-                let _ = bootloader.go(base_addr);
-            }
-
             progress.push(FlashProgress {
-                stage: format!(
-                    "UART bootloader programmed {} bytes successfully{}.",
-                    bytes_written,
-                    if options.verify {
-                        " (readback verification passed)"
-                    } else {
-                        ""
-                    }
-                ),
-                percentage: 100.0,
+                stage: format!("Readback verification passed for {} bytes.", bytes_written),
+                percentage: 95.0,
                 bytes_written,
                 total_bytes: binary_data.len(),
             });
-
-            Ok(progress)
         }
 
-        #[cfg(not(target_os = "windows"))]
-        {
-            Err(FlashError::Probe(format!(
-                "AN3155 UART flashing is only supported on Windows in this build. Port: {}",
-                self.port_name
-            )))
+        if options.reset_after_flash {
+            let _ = bootloader.go(base_addr);
         }
+
+        progress.push(FlashProgress {
+            stage: format!(
+                "UART bootloader programmed {} bytes successfully{}.",
+                bytes_written,
+                if options.verify {
+                    " (readback verification passed)"
+                } else {
+                    ""
+                }
+            ),
+            percentage: 100.0,
+            bytes_written,
+            total_bytes: binary_data.len(),
+        });
+
+        Ok(progress)
     }
 }
 
@@ -927,5 +932,19 @@ mod tests {
             "Flash attempts: missing-tool: skipped (tool or port not available)"
         );
         assert_eq!(progress[1].stage, "Flashed 4 bytes");
+    }
+
+    #[test]
+    fn test_an3155_serial_config_uses_even_parity_and_manual_boot_default() {
+        let cfg = An3155UartFlashingBackend::serial_config("COM7", 115200);
+        assert_eq!(cfg.port_name, "COM7");
+        assert_eq!(cfg.baud_rate, 115200);
+        assert_eq!(cfg.data_bits, 8);
+        assert_eq!(cfg.parity, core_serial::Parity::Even);
+        assert_eq!(cfg.stop_bits, core_serial::StopBits::One);
+        assert_eq!(cfg.flow_control, core_serial::FlowControl::None);
+
+        let opts = crate::FlashOptions::default();
+        assert_eq!(opts.uart_boot_mode, crate::UartBootMode::Manual);
     }
 }

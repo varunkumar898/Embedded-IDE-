@@ -2,6 +2,7 @@ use crate::glass::GlassPrimitives;
 use crate::theme::ObsidianTokens;
 use core_flash::{
     EraseMode, FlashOptions, FlashProgress, FlashingProtocol, RdpLevel, Stm32OptionBytes,
+    UartBootMode,
 };
 use core_transport::{ProbeDescriptor, SerialPortDescriptor};
 use egui::Ui;
@@ -119,6 +120,28 @@ impl FlasherView {
                                         ui.end_row();
                                     }
                                     _ => {}
+                                }
+
+                                if state.options.protocol == FlashingProtocol::Stm32UartTtl {
+                                    ui.colored_label(ObsidianTokens::TEXT_3, "BOOT0 / Reset:");
+                                    egui::ComboBox::from_id_salt("flasher_uart_boot_mode")
+                                        .selected_text(match state.options.uart_boot_mode {
+                                            UartBootMode::Manual => "Manual (set BOOT0 & Reset)",
+                                            UartBootMode::AutomaticDtrRts => "Automatic (DTR/RTS)",
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(
+                                                &mut state.options.uart_boot_mode,
+                                                UartBootMode::Manual,
+                                                "Manual (Default: set BOOT0=1 and press Reset)",
+                                            );
+                                            ui.selectable_value(
+                                                &mut state.options.uart_boot_mode,
+                                                UartBootMode::AutomaticDtrRts,
+                                                "Automatic (DTR=BOOT0, RTS=NRST)",
+                                            );
+                                        });
+                                    ui.end_row();
                                 }
 
                                 ui.colored_label(ObsidianTokens::TEXT_3, "Base Address:");

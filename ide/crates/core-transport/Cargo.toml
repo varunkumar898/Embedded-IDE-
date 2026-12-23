@@ -7,5 +7,6 @@ license.workspace = true
 [dependencies]
 thiserror = { workspace = true }
 serde = { workspace = true }
+serialport = { version = "4.10", default-features = false }
 core-winusb = { path = "../core-winusb" }
 probe-rs = { workspace = true }

@@ -1,7 +1,8 @@
 use crate::glass::GlassPrimitives;
 use crate::theme::ObsidianTokens;
 use core_serial::{
-    ChannelKind, LineEnding, PlotPoint, SerialDisplayMode, SerialMacro, SerialPortConfig,
+    ChannelKind, FlowControl, LineEnding, Parity, PlotPoint, SerialDisplayMode, SerialMacro,
+    SerialPortConfig, StopBits,
 };
 use core_transport::SerialPortDescriptor;
 use egui::{CornerRadius, Pos2, Stroke, Ui, Vec2};
@@ -130,6 +131,51 @@ impl SerialView {
                         for b in bauds {
                             ui.selectable_value(&mut state.config.baud_rate, b, format!("{}", b));
                         }
+                    });
+
+                ui.add_space(ObsidianTokens::SPACE_8);
+                ui.colored_label(ObsidianTokens::TEXT_3, "Frame:");
+                egui::ComboBox::from_id_salt("databits_select")
+                    .width(42.0)
+                    .selected_text(format!("{}b", state.config.data_bits))
+                    .show_ui(ui, |ui| {
+                        for bits in [5u8, 6, 7, 8] {
+                            ui.selectable_value(&mut state.config.data_bits, bits, format!("{} bits", bits));
+                        }
+                    });
+                egui::ComboBox::from_id_salt("parity_select")
+                    .width(56.0)
+                    .selected_text(match state.config.parity {
+                        Parity::None => "N",
+                        Parity::Even => "E",
+                        Parity::Odd => "O",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut state.config.parity, Parity::None, "None (N)");
+                        ui.selectable_value(&mut state.config.parity, Parity::Even, "Even (E)");
+                        ui.selectable_value(&mut state.config.parity, Parity::Odd, "Odd (O)");
+                    });
+                egui::ComboBox::from_id_salt("stopbits_select")
+                    .width(46.0)
+                    .selected_text(match state.config.stop_bits {
+                        StopBits::One => "1",
+                        StopBits::Two => "2",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut state.config.stop_bits, StopBits::One, "1 stop");
+                        ui.selectable_value(&mut state.config.stop_bits, StopBits::Two, "2 stop");
+                    });
+                egui::ComboBox::from_id_salt("flow_select")
+                    .width(80.0)
+                    .selected_text(match state.config.flow_control {
+                        FlowControl::None => "No Flow",
+                        FlowControl::Software => "XON/XOFF",
+                        FlowControl::Hardware => "RTS/CTS",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut state.config.flow_control, FlowControl::None, "None");
+                        ui.selectable_value(&mut state.config.flow_control, FlowControl::Software, "Software (XON/XOFF)");
+                        ui.selectable_value(&mut state.config.flow_control, FlowControl::Hardware, "Hardware (RTS/CTS)");
                     });
             });
 
