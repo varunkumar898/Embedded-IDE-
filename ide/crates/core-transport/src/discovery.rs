@@ -1,5 +1,6 @@
 use crate::{ProbeDescriptor, ProbeType, SerialPortDescriptor};
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "windows")]
 use std::path::Path;
 
 pub const STLINK_VID: u16 = 0x0483;
@@ -36,7 +37,7 @@ pub struct DeviceDiscovery;
 impl DeviceDiscovery {
     /// Discovers connected USB debug probes with full ST-LINK PID coverage
     pub fn scan_probes() -> Vec<ProbeDescriptor> {
-        let mut probes = Vec::new();
+        let mut probes: Vec<ProbeDescriptor> = Vec::new();
 
         #[cfg(target_os = "windows")]
         {
@@ -158,6 +159,7 @@ impl DeviceDiscovery {
 
     /// Detects USB mass-storage volumes used for Nucleo drag-and-drop programming (e.g. "NODE_F401RE")
     pub fn scan_mass_storage_drives() -> Vec<String> {
+        #[allow(unused_mut)]
         let mut drives = Vec::new();
 
         #[cfg(target_os = "windows")]
