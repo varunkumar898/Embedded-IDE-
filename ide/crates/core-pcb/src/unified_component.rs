@@ -1310,6 +1310,7 @@ impl UnifiedComponentCatalog {
         ];
 
         for (id, desc, cat, pref, val, fp, pkg, h, mfg, ds, pins, kind, sp) in extras {
+            let resolved_fp = if fp.is_empty() { pkg } else { fp };
             items.push(UnifiedComponent {
                 id: id.into(),
                 name: id.into(),
@@ -1317,7 +1318,7 @@ impl UnifiedComponentCatalog {
                 category: cat.into(),
                 ref_prefix: pref.into(),
                 default_value: val.into(),
-                default_footprint: fp.into(),
+                default_footprint: resolved_fp.into(),
                 package: pkg.into(),
                 package_height_mm: h,
                 manufacturer: mfg.into(),

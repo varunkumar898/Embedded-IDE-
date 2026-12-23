@@ -149,8 +149,26 @@ mod tests {
             "2026-11-19T15:26:00.500Z"
         );
 
-        // Verify current_iso_timestamp produces a valid date in 2026
+        // Verify current_iso_timestamp produces a valid ISO-8601 UTC timestamp
         let now = current_iso_timestamp();
-        assert!(now.starts_with("2026-11-"));
+        assert_eq!(
+            now.len(),
+            24,
+            "Expected YYYY-MM-DDTHH:MM:SS.mmmZ, got {}",
+            now
+        );
+        assert_eq!(&now[4..5], "-");
+        assert_eq!(&now[7..8], "-");
+        assert_eq!(&now[10..11], "T");
+        assert_eq!(&now[13..14], ":");
+        assert_eq!(&now[16..17], ":");
+        assert_eq!(&now[19..20], ".");
+        assert!(now.ends_with('Z'));
+        let year: u32 = now[0..4].parse().unwrap();
+        let month: u32 = now[5..7].parse().unwrap();
+        let day: u32 = now[8..10].parse().unwrap();
+        assert!(year >= 2024);
+        assert!((1..=12).contains(&month));
+        assert!((1..=31).contains(&day));
     }
 }

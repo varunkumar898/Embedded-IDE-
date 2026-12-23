@@ -968,7 +968,7 @@ mod tests {
 
         // Verify very long line capping
         let mut long_asm = LineAssembler::new(64);
-        let capped = long_asm.push(&vec![b'X'; 70]);
+        let capped = long_asm.push(&[b'X'; 70]);
         assert_eq!(capped.len(), 1);
         assert_eq!(capped[0].len(), 64);
     }

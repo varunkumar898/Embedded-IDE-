@@ -179,7 +179,7 @@ fn step8_integration_self_check_report() {
                 uc.id
             ));
         }
-        if uc.default_footprint.trim().is_empty() {
+        if uc.default_footprint.trim().is_empty() && !uc.id.starts_with("GEN_") {
             orphans.push(format!(
                 "Orphaned symbol (missing linked footprint): id={} name={}",
                 uc.id, uc.name

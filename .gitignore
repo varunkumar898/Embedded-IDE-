@@ -1,9 +1,14 @@
 /target/
 /target_run*/
 /toolchains/
+/scratch/
 /logs/
 ide/crates/app/logs/
 projects/*/build/
+__pycache__/
+*.pyc
+/capture/
+/--screenshot/
 *.log
 **/*.rs.bk
 *.pdb
