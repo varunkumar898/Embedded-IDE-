@@ -32,24 +32,15 @@ impl PcbView {
             .id_salt("pcb_schematic_hierarchy")
             .default_open(true)
             .show(ui, |ui| {
+                if let Some(doc) = schematic_mut.as_deref() {
+                    state.ensure_default_sheet(doc);
+                }
                 if ui.small_button("+ New Schematic").clicked() {
-                    if let (Some(cur_doc), Some(active)) = (
-                        schematic_mut.as_deref(),
-                        state.multi_sheet.sheets.get_mut(state.active_sheet_idx),
-                    ) {
-                        active.doc = cur_doc.clone();
-                    }
-                    let next_num = state.multi_sheet.sheets.len() + 1;
-                    let sid = format!("{}_sheet", next_num);
-                    let title = format!("Sheet {}", next_num);
-                    let new_doc = SchematicDocument::new(&title);
-                    state.multi_sheet.add_sheet(&sid, &title, new_doc.clone());
-                    state.active_sheet_idx = state.multi_sheet.sheets.len() - 1;
                     if let Some(doc_mut) = schematic_mut.as_deref_mut() {
-                        *doc_mut = new_doc;
+                        let (_, title) = state.create_sheet(doc_mut, "");
+                        state.sub_mode = PcbSubMode::Schematic;
+                        state.status_message = format!("Created schematic '{}'", title);
                     }
-                    state.sub_mode = PcbSubMode::Schematic;
-                    state.status_message = format!("Created schematic '{}'", title);
                 }
                 let mut jump_to: Option<usize> = None;
                 let mut delete_sheet_idx: Option<usize> = None;
@@ -95,47 +86,34 @@ impl PcbView {
                     }
                 }
                 if let Some(didx) = delete_sheet_idx {
-                    if state.multi_sheet.sheets.len() > 1 && didx < state.multi_sheet.sheets.len() {
-                        let removed = state.multi_sheet.sheets.remove(didx);
-                        state.active_sheet_idx = state
-                            .active_sheet_idx
-                            .min(state.multi_sheet.sheets.len() - 1);
-                        if let (Some(doc_mut), Some(next_sheet)) = (
-                            schematic_mut.as_deref_mut(),
-                            state.multi_sheet.sheets.get(state.active_sheet_idx),
-                        ) {
-                            *doc_mut = next_sheet.doc.clone();
+                    if let Some(doc_mut) = schematic_mut.as_deref_mut() {
+                        if let Some(title) = state.delete_sheet(doc_mut, didx) {
+                            state.status_message = format!("Deleted schematic '{}'", title);
                         }
-                        state.status_message = format!("Deleted schematic '{}'", removed.title);
                     }
                 }
                 if let Some(idx) = jump_to {
-                    if let (Some(cur_doc), Some(active)) = (
-                        schematic_mut.as_deref(),
-                        state.multi_sheet.sheets.get_mut(state.active_sheet_idx),
-                    ) {
-                        active.doc = cur_doc.clone();
-                    }
-                    state.active_sheet_idx = idx;
-                    state.sub_mode = PcbSubMode::Schematic;
-                    if let Some(sheet) = state.multi_sheet.sheets.get(idx) {
-                        if let Some(doc_mut) = schematic_mut.as_deref_mut() {
-                            *doc_mut = sheet.doc.clone();
+                    if let Some(doc_mut) = schematic_mut.as_deref_mut() {
+                        if state.switch_to_sheet(doc_mut, idx) {
+                            state.sub_mode = PcbSubMode::Schematic;
+                            if let Some(sheet) = state.multi_sheet.sheets.get(idx) {
+                                let refs: std::collections::HashSet<&str> = sheet
+                                    .doc
+                                    .components
+                                    .iter()
+                                    .map(|c| c.ref_des.as_str())
+                                    .collect();
+                                state.selected_footprint_ids = state
+                                    .board
+                                    .footprints
+                                    .iter()
+                                    .filter(|fp| refs.contains(fp.ref_des.as_str()))
+                                    .map(|fp| fp.id)
+                                    .collect();
+                                state.selected_footprint_id =
+                                    state.selected_footprint_ids.first().copied();
+                            }
                         }
-                        let refs: std::collections::HashSet<&str> = sheet
-                            .doc
-                            .components
-                            .iter()
-                            .map(|c| c.ref_des.as_str())
-                            .collect();
-                        state.selected_footprint_ids = state
-                            .board
-                            .footprints
-                            .iter()
-                            .filter(|fp| refs.contains(fp.ref_des.as_str()))
-                            .map(|fp| fp.id)
-                            .collect();
-                        state.selected_footprint_id = state.selected_footprint_ids.first().copied();
                     }
                 }
             });
@@ -159,20 +137,18 @@ impl PcbView {
                             .size(11.0),
                     );
                     if pcb_resp.clicked() {
-                        use core_simulation::components::ComponentKind;
-                        let is_missing = |c: &core_simulation::schematic::SchematicComponent| -> bool {
-                            !matches!(c.kind, ComponentKind::Ground | ComponentKind::VoltageSource)
-                                && c.props.footprint_name.as_deref().unwrap_or("").trim().is_empty()
-                        };
-                        let mut missing = schematic_mut
+                        let active_doc = schematic_mut
                             .as_deref()
-                            .map(|d| d.components.iter().filter(|c| is_missing(c)).count())
-                            .unwrap_or(0);
-                        for (idx, s) in state.multi_sheet.sheets.iter().enumerate() {
-                            if idx != state.active_sheet_idx {
-                                missing += s.doc.components.iter().filter(|c| is_missing(c)).count();
-                            }
-                        }
+                            .cloned()
+                            .or_else(|| {
+                                state
+                                    .multi_sheet
+                                    .sheets
+                                    .get(state.active_sheet_idx)
+                                    .map(|s| s.doc.clone())
+                            })
+                            .unwrap_or_else(|| SchematicDocument::new("Sheet 1"));
+                        let missing = state.missing_footprint_count(&active_doc);
                         if missing > 0 {
                             state.status_message = format!(
                                 "Warning: {} component(s) missing footprints. Click 'Assign Footprints' before entering PCB Layout.",

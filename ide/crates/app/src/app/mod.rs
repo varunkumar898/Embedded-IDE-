@@ -295,9 +295,21 @@ pub struct EmbeddedIdeApp {
     pub workspace_picker_project_name: String,
     pub simulation_view_state: crate::views::simulation_view::SimulationViewState,
     pub pcb_view_state: crate::views::pcb_view::PcbViewState,
+    pub requirements_plan: core_project::RequirementPlan,
+    pub checks_view_state: crate::views::checks_view::ChecksViewState,
+    pub requirements_dirty: bool,
+    pub requirements_persist_error: Option<String>,
+    pub pending_project_change: Option<PendingProjectChange>,
     pub keyboard_scheme: crate::keyboard::KeyboardScheme,
     pub startup_detect_rx: Option<std::sync::mpsc::Receiver<StartupDetectMsg>>,
     pub last_hardware_poll: Option<std::time::Instant>,
+}
+
+/// A project switch deferred until unsaved requirements are saved or discarded.
+#[derive(Debug, Clone)]
+pub struct PendingProjectChange {
+    pub project: ProjectConfig,
+    pub language: Language,
 }
 
 /// Asynchronous startup detection messages sent from the background probe thread
@@ -347,6 +359,8 @@ impl EmbeddedIdeApp {
         let family_registry = ChipFamilyRegistry::default();
         let simulation_view_state = crate::views::simulation_view::SimulationViewState::default();
         let pcb_view_state = crate::views::pcb_view::PcbViewState::default();
+        let requirements_plan = core_project::RequirementPlan::new("Requirements");
+        let checks_view_state = crate::views::checks_view::ChecksViewState::default();
 
         Self {
             active_perspective: Perspective::Develop,
@@ -504,6 +518,11 @@ impl EmbeddedIdeApp {
             workspace_picker_project_name: "my_project".into(),
             simulation_view_state,
             pcb_view_state,
+            requirements_plan,
+            checks_view_state,
+            requirements_dirty: false,
+            requirements_persist_error: None,
+            pending_project_change: None,
             keyboard_scheme: crate::keyboard::KeyboardScheme::Default,
             startup_detect_rx: None,
             last_hardware_poll: None,
@@ -843,6 +862,7 @@ src/main.c:35:13:MX_GPIO_Init	24	static
         core_transport::init_session_logger(&ws_root);
 
         self.active_project = Some(project);
+        self.load_requirements_for_project();
         self.open_editor_tabs = open_editor_tabs;
         self.active_device = default_device;
 
@@ -1072,13 +1092,189 @@ src/main.c:35:13:MX_GPIO_Init	24	static
         }
     }
 
+    /// Path of the active project's auto-saved requirements plan, if a
+    /// project directory is configured.
+    pub fn requirements_file_path(&self) -> Option<camino::Utf8PathBuf> {
+        self.active_project
+            .as_ref()
+            .and_then(|project| project.project_dir.as_ref())
+            .map(|dir| dir.join("requirements.toml"))
+    }
+
+    pub fn has_unsaved_requirements(&self) -> bool {
+        self.requirements_dirty
+    }
+
+    pub fn has_pending_project_change(&self) -> bool {
+        self.pending_project_change.is_some()
+    }
+
+    /// Load `<project_dir>/requirements.toml` for the active project. Another
+    /// project's requirements are always cleared first.
+    pub fn load_requirements_for_project(&mut self) {
+        self.checks_view_state.reset_for_project_change();
+        self.requirements_dirty = false;
+        self.requirements_persist_error = None;
+
+        let path_opt = self.requirements_file_path();
+        let status = if let Some(path) = &path_opt {
+            self.checks_view_state.requirements_ui.plan_path = path.to_string();
+            if path.as_std_path().exists() {
+                match core_project::RequirementPlan::load_from_path(path.as_std_path()) {
+                    Ok(plan) => {
+                        self.requirements_plan = plan;
+                        Some(format!("Loaded requirements from {path}"))
+                    }
+                    Err(err) => {
+                        self.requirements_plan = core_project::RequirementPlan::new("Requirements");
+                        self.requirements_persist_error = Some(err.to_string());
+                        Some(format!("Failed to load requirements: {err}"))
+                    }
+                }
+            } else {
+                self.requirements_plan = core_project::RequirementPlan::new("Requirements");
+                Some(format!(
+                    "No requirements file yet; changes will auto-save to {path}"
+                ))
+            }
+        } else {
+            self.checks_view_state.requirements_ui.plan_path.clear();
+            self.requirements_plan = core_project::RequirementPlan::new("Requirements");
+            Some("No active project directory: requirements are not auto-saved".into())
+        };
+        self.checks_view_state.requirements_ui.selected_requirement = self
+            .requirements_plan
+            .requirements
+            .first()
+            .map(|req| req.id.clone());
+        self.checks_view_state.requirements_ui.status_message = status;
+    }
+
+    /// Persist the requirements plan now. Returns `true` when written and marks
+    /// the dirty flag/error on failure so project switches still warn.
+    pub fn save_requirements_now(&mut self) -> bool {
+        let Some(path) = self.requirements_file_path() else {
+            self.requirements_dirty = true;
+            let error = "no active project directory".to_string();
+            self.requirements_persist_error = Some(error.clone());
+            self.checks_view_state.requirements_ui.status_message =
+                Some(format!("Save failed: {error}"));
+            return false;
+        };
+        if let Some(parent) = path.parent() {
+            if !parent.as_std_path().exists() {
+                self.requirements_dirty = true;
+                let error = format!("project directory '{parent}' does not exist");
+                self.requirements_persist_error = Some(error.clone());
+                self.checks_view_state.requirements_ui.status_message =
+                    Some(format!("Save failed: {error}"));
+                return false;
+            }
+        }
+        match self.requirements_plan.save_to_path(path.as_std_path()) {
+            Ok(()) => {
+                self.requirements_dirty = false;
+                self.requirements_persist_error = None;
+                self.checks_view_state.requirements_ui.plan_path = path.to_string();
+                self.checks_view_state.requirements_ui.status_message =
+                    Some(format!("Saved requirements to {path}"));
+                true
+            }
+            Err(err) => {
+                let error = err.to_string();
+                self.requirements_dirty = true;
+                self.requirements_persist_error = Some(error.clone());
+                self.checks_view_state.requirements_ui.status_message =
+                    Some(format!("Save failed: {error}"));
+                false
+            }
+        }
+    }
+
+    /// Auto-save after a requirements UI mutation, retaining the dirty flag and
+    /// error when persistence is unavailable or fails.
+    pub fn auto_save_requirements(&mut self) {
+        self.requirements_dirty = true;
+        let _ = self.save_requirements_now();
+    }
+
+    /// Reload the requirements plan from disk, discarding unsaved edits.
+    pub fn discard_requirements_changes(&mut self) {
+        let mut status = String::from("Discarded unsaved requirement changes");
+        self.requirements_persist_error = None;
+        if let Some(path) = self.requirements_file_path() {
+            self.checks_view_state.requirements_ui.plan_path = path.to_string();
+            if path.as_std_path().exists() {
+                match core_project::RequirementPlan::load_from_path(path.as_std_path()) {
+                    Ok(plan) => self.requirements_plan = plan,
+                    Err(err) => {
+                        self.requirements_persist_error = Some(err.to_string());
+                        status = format!("Discard failed to reload requirements: {err}");
+                    }
+                }
+            } else {
+                self.requirements_plan = core_project::RequirementPlan::new("Requirements");
+                status.push_str(" (no saved file yet)");
+            }
+        } else {
+            self.requirements_plan = core_project::RequirementPlan::new("Requirements");
+            self.checks_view_state.requirements_ui.plan_path.clear();
+            status.push_str(" (no project file)");
+        }
+        self.requirements_dirty = false;
+        self.checks_view_state.requirements_ui.selected_requirement = self
+            .requirements_plan
+            .requirements
+            .first()
+            .map(|req| req.id.clone());
+        self.checks_view_state.requirements_ui.status_message = Some(status);
+        self.checks_view_state.cached_report = None;
+    }
+
+    pub fn resolve_pending_project_change_save(&mut self) {
+        if self.pending_project_change.is_none() {
+            return;
+        }
+        if !self.save_requirements_now() {
+            return;
+        }
+        if let Some(pending) = self.pending_project_change.take() {
+            self.apply_target_changed_impl(pending.project, pending.language);
+        }
+    }
+
+    pub fn resolve_pending_project_change_discard(&mut self) {
+        if let Some(pending) = self.pending_project_change.take() {
+            self.requirements_dirty = false;
+            self.requirements_persist_error = None;
+            self.apply_target_changed_impl(pending.project, pending.language);
+        }
+    }
+
+    pub fn cancel_pending_project_change(&mut self) {
+        self.pending_project_change = None;
+    }
+
     pub fn apply_target_changed(&mut self, new_proj: ProjectConfig, language: Language) {
+        if self.has_unsaved_requirements() {
+            self.pending_project_change = Some(PendingProjectChange {
+                project: new_proj,
+                language,
+            });
+            return;
+        }
+        self.apply_target_changed_impl(new_proj, language);
+    }
+
+    fn apply_target_changed_impl(&mut self, new_proj: ProjectConfig, language: Language) {
         let part_num = new_proj.target.part_number.clone();
         let family_name = new_proj.target.family.clone();
         let framework = new_proj.framework;
 
         // 1. Update active project & clear previous project's stale build/flash/analysis state
         self.active_project = Some(new_proj.clone());
+        self.pending_project_change = None;
+        self.load_requirements_for_project();
         self.build_logs.clear();
         self.build_status = "IDLE".into();
         self.last_artifact_path = None;

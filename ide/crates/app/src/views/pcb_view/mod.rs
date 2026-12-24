@@ -19,7 +19,7 @@ use core_pcb::{
 
 use core_project::StudioProject;
 use core_simulation::components::McuConfig;
-use core_simulation::schematic::{MultiSheetSchematic, SchematicDocument};
+use core_simulation::schematic::{MultiSheetSchematic, SchematicDocument, DEFAULT_SHEET_ID};
 use egui::{pos2, vec2, Align, CornerRadius, Key, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui};
 use std::collections::HashMap;
 
@@ -573,6 +573,187 @@ impl Default for PcbViewState {
 }
 
 impl PcbViewState {
+    /// Ensure at least one schematic sheet exists, using the live editor
+    /// document as the default `sheet_1` page.
+    pub fn ensure_default_sheet(&mut self, active_doc: &SchematicDocument) {
+        if self.multi_sheet.sheets.is_empty() {
+            let title = if active_doc.title.trim().is_empty() {
+                "Sheet 1".to_string()
+            } else {
+                active_doc.title.clone()
+            };
+            self.multi_sheet
+                .add_sheet(DEFAULT_SHEET_ID, &title, active_doc.clone());
+            self.active_sheet_idx = 0;
+        } else if self.active_sheet_idx >= self.multi_sheet.sheets.len() {
+            self.active_sheet_idx = self.multi_sheet.sheets.len() - 1;
+        }
+    }
+
+    /// Persist the live active schematic editor document into its sheet.
+    pub fn sync_active_sheet(&mut self, active_doc: &SchematicDocument) {
+        self.ensure_default_sheet(active_doc);
+        if let Some(active) = self.multi_sheet.sheets.get_mut(self.active_sheet_idx) {
+            active.doc = active_doc.clone();
+        }
+    }
+
+    /// The stable ID of the active schematic sheet.
+    pub fn active_sheet_id(&self, _active_doc: &SchematicDocument) -> String {
+        if self.multi_sheet.sheets.is_empty() {
+            return DEFAULT_SHEET_ID.to_string();
+        }
+        self.multi_sheet
+            .sheets
+            .get(self.active_sheet_idx)
+            .or_else(|| self.multi_sheet.sheets.first())
+            .map(|sheet| sheet.sheet_id.clone())
+            .unwrap_or_else(|| DEFAULT_SHEET_ID.to_string())
+    }
+
+    /// Canonical all-sheet view used by ERC, traceability, and revision
+    /// tracking: every stored sheet plus unsaved live edits on the active one.
+    /// An empty sheet list is treated as the single default `sheet_1` page.
+    pub fn canonical_multi_sheet(&self, active_doc: &SchematicDocument) -> MultiSheetSchematic {
+        if self.multi_sheet.sheets.is_empty() {
+            let mut multi = MultiSheetSchematic::new();
+            let title = if active_doc.title.trim().is_empty() {
+                "Sheet 1".to_string()
+            } else {
+                active_doc.title.clone()
+            };
+            multi.add_sheet(DEFAULT_SHEET_ID, &title, active_doc.clone());
+            return multi;
+        }
+        let mut sheets = self.multi_sheet.sheets.clone();
+        let active_idx = self.active_sheet_idx.min(sheets.len() - 1);
+        if let Some(active) = sheets.get_mut(active_idx) {
+            active.doc = active_doc.clone();
+        }
+        MultiSheetSchematic { sheets }
+    }
+
+    /// Save the live active document, create a new sheet with a collision-free
+    /// ID, switch to it, and return `(sheet_id, title)`.
+    pub fn create_sheet(
+        &mut self,
+        active_doc: &mut SchematicDocument,
+        title: &str,
+    ) -> (String, String) {
+        self.ensure_default_sheet(active_doc);
+        let sheet_id = self.multi_sheet.next_sheet_id();
+        let title = if title.trim().is_empty() {
+            format!("Sheet {}", self.multi_sheet.sheets.len() + 1)
+        } else {
+            title.trim().to_string()
+        };
+        let new_doc = SchematicDocument::new(&title);
+        self.sync_active_sheet(active_doc);
+        self.multi_sheet
+            .add_sheet(&sheet_id, &title, new_doc.clone());
+        self.active_sheet_idx = self.multi_sheet.sheets.len() - 1;
+        *active_doc = new_doc;
+        (sheet_id, title)
+    }
+
+    /// Switch to a sheet by index, saving live edits on the current sheet.
+    pub fn switch_to_sheet(&mut self, active_doc: &mut SchematicDocument, idx: usize) -> bool {
+        self.ensure_default_sheet(active_doc);
+        if idx >= self.multi_sheet.sheets.len() {
+            return false;
+        }
+        self.sync_active_sheet(active_doc);
+        self.active_sheet_idx = idx;
+        if let Some(sheet) = self.multi_sheet.sheets.get(idx) {
+            *active_doc = sheet.doc.clone();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Switch to a sheet by stable sheet ID.
+    pub fn switch_to_sheet_by_id(
+        &mut self,
+        active_doc: &mut SchematicDocument,
+        sheet_id: &str,
+    ) -> bool {
+        self.ensure_default_sheet(active_doc);
+        let Some(idx) = self
+            .multi_sheet
+            .sheets
+            .iter()
+            .position(|s| s.sheet_id == sheet_id)
+        else {
+            return false;
+        };
+        self.switch_to_sheet(active_doc, idx)
+    }
+
+    /// Switch to a sheet by title (case-insensitive, matching hierarchy navigation).
+    pub fn switch_to_sheet_by_title(
+        &mut self,
+        active_doc: &mut SchematicDocument,
+        title: &str,
+    ) -> bool {
+        self.ensure_default_sheet(active_doc);
+        let Some(idx) = self
+            .multi_sheet
+            .sheets
+            .iter()
+            .position(|s| s.title.eq_ignore_ascii_case(title))
+        else {
+            return false;
+        };
+        self.switch_to_sheet(active_doc, idx)
+    }
+
+    /// Delete a sheet (never the last one), save live edits, and load the new active sheet.
+    pub fn delete_sheet(
+        &mut self,
+        active_doc: &mut SchematicDocument,
+        idx: usize,
+    ) -> Option<String> {
+        self.ensure_default_sheet(active_doc);
+        if self.multi_sheet.sheets.len() <= 1 || idx >= self.multi_sheet.sheets.len() {
+            return None;
+        }
+        self.sync_active_sheet(active_doc);
+        let removed = self.multi_sheet.sheets.remove(idx);
+        let next_idx = self.active_sheet_idx.min(self.multi_sheet.sheets.len() - 1);
+        self.active_sheet_idx = next_idx;
+        if let Some(sheet) = self.multi_sheet.sheets.get(next_idx) {
+            *active_doc = sheet.doc.clone();
+        }
+        Some(removed.title)
+    }
+
+    /// Count non-power/ground components missing footprints across all sheets.
+    pub fn missing_footprint_count(&self, active_doc: &SchematicDocument) -> usize {
+        use core_simulation::components::ComponentKind;
+        let is_missing = |c: &core_simulation::schematic::SchematicComponent| -> bool {
+            !matches!(c.kind, ComponentKind::Ground | ComponentKind::VoltageSource)
+                && c.props
+                    .footprint_name
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .is_empty()
+        };
+        self.canonical_multi_sheet(active_doc)
+            .sheets
+            .iter()
+            .map(|sheet| {
+                sheet
+                    .doc
+                    .components
+                    .iter()
+                    .filter(|c| is_missing(c))
+                    .count()
+            })
+            .sum()
+    }
+
     /// Compute bounding box of board outline and all placed footprints in mm
     pub fn compute_bounding_box(&self) -> (f64, f64, f64, f64) {
         let mut min_x = 0.0_f64;
@@ -671,28 +852,7 @@ pub struct PcbView;
 impl PcbView {
     /// Count non-power/non-ground components missing a footprint across all schematic sheets.
     fn count_missing_footprints(state: &PcbViewState, sim_state: &SimulationViewState) -> usize {
-        use core_simulation::components::ComponentKind;
-        let is_missing = |c: &core_simulation::schematic::SchematicComponent| -> bool {
-            !matches!(c.kind, ComponentKind::Ground | ComponentKind::VoltageSource)
-                && c.props
-                    .footprint_name
-                    .as_deref()
-                    .unwrap_or("")
-                    .trim()
-                    .is_empty()
-        };
-        let mut missing = sim_state
-            .schematic
-            .components
-            .iter()
-            .filter(|c| is_missing(c))
-            .count();
-        for (idx, s) in state.multi_sheet.sheets.iter().enumerate() {
-            if idx != state.active_sheet_idx {
-                missing += s.doc.components.iter().filter(|c| is_missing(c)).count();
-            }
-        }
-        missing
+        state.missing_footprint_count(&sim_state.schematic)
     }
 
     /// Infer nominal voltage (V) from common power/ground net names
@@ -762,36 +922,14 @@ impl PcbView {
             ui.separator();
 
             if let Some(new_title) = sim_state.newly_created_hier_sheet.take() {
-            if let Some(active) = state.multi_sheet.sheets.get_mut(state.active_sheet_idx) {
-                active.doc = sim_state.schematic.clone();
+                state.create_sheet(&mut sim_state.schematic, &new_title);
+                state.status_message = format!("Created hierarchical sub-sheet '{}'", new_title);
             }
-            let new_id = format!("sheet_{}", state.multi_sheet.sheets.len() + 1);
-            state.multi_sheet.sheets.push(
-                core_simulation::schematic::SchematicSheet {
-                    sheet_id: new_id,
-                    title: new_title.clone(),
-                    doc: core_simulation::schematic::SchematicDocument::new(&new_title),
-                },
-            );
-            state.active_sheet_idx = state.multi_sheet.sheets.len() - 1;
-            sim_state.schematic = state.multi_sheet.sheets[state.active_sheet_idx].doc.clone();
-            state.status_message = format!("Created hierarchical sub-sheet '{}'", new_title);
-        }
-        if let Some(target_title) = sim_state.open_hier_sheet_requested.take() {
-            if let Some(found_idx) = state
-                .multi_sheet
-                .sheets
-                .iter()
-                .position(|s| s.title.eq_ignore_ascii_case(&target_title))
-            {
-                if let Some(active) = state.multi_sheet.sheets.get_mut(state.active_sheet_idx) {
-                    active.doc = sim_state.schematic.clone();
+            if let Some(target_title) = sim_state.open_hier_sheet_requested.take() {
+                if state.switch_to_sheet_by_title(&mut sim_state.schematic, &target_title) {
+                    state.status_message = format!("Opened hierarchical sub-sheet '{}'", target_title);
                 }
-                state.active_sheet_idx = found_idx;
-                sim_state.schematic = state.multi_sheet.sheets[found_idx].doc.clone();
-                state.status_message = format!("Opened hierarchical sub-sheet '{}'", target_title);
             }
-        }
         if state.sub_mode == PcbSubMode::Schematic {
                 if icon_button(
                     ui,
@@ -853,20 +991,14 @@ impl PcbView {
                 if icon_button(ui, IconKind::Drc, Some("ERC"), "Electrical Rules Check")
                     .clicked()
                 {
-                    let has_gnd = sim_state
-                        .schematic
-                        .components
-                        .iter()
-                        .any(|c| c.kind == core_simulation::components::ComponentKind::Ground);
-                    state.status_message = if has_gnd {
-                        format!(
-                            "ERC OK: {} components, {} wires, Ground reference present",
-                            sim_state.schematic.components.len(),
-                            sim_state.schematic.wires.len()
-                        )
-                    } else {
-                        "ERC Warning: No Ground (0V) reference symbol on schematic".into()
-                    };
+                    sim_state.request_erc_run = true;
+                }
+                if ui
+                    .button("Requirements")
+                    .on_hover_text("Open Requirements & Traceability")
+                    .clicked()
+                {
+                    sim_state.request_open_requirements = true;
                 }
                 if icon_button(
                     ui,
@@ -899,10 +1031,7 @@ impl PcbView {
                             missing
                         );
                     } else {
-                        if let Some(active) = state.multi_sheet.sheets.get_mut(state.active_sheet_idx)
-                        {
-                            active.doc = sim_state.schematic.clone();
-                        }
+                        state.sync_active_sheet(&sim_state.schematic);
                         let mut combined_doc = sim_state.schematic.clone();
                         for (idx, s) in state.multi_sheet.sheets.iter().enumerate() {
                             if idx != state.active_sheet_idx {
@@ -1510,34 +1639,11 @@ impl PcbView {
             Self::render_sourcing_modal(ui, state);
         }
         if let Some(new_title) = sim_state.newly_created_hier_sheet.take() {
-            if let Some(active) = state.multi_sheet.sheets.get_mut(state.active_sheet_idx) {
-                active.doc = sim_state.schematic.clone();
-            }
-            let new_id = format!("sheet_{}", state.multi_sheet.sheets.len() + 1);
-            state
-                .multi_sheet
-                .sheets
-                .push(core_simulation::schematic::SchematicSheet {
-                    sheet_id: new_id,
-                    title: new_title.clone(),
-                    doc: core_simulation::schematic::SchematicDocument::new(&new_title),
-                });
-            state.active_sheet_idx = state.multi_sheet.sheets.len() - 1;
-            sim_state.schematic = state.multi_sheet.sheets[state.active_sheet_idx].doc.clone();
+            state.create_sheet(&mut sim_state.schematic, &new_title);
             state.status_message = format!("Created hierarchical sub-sheet '{}'", new_title);
         }
         if let Some(target_title) = sim_state.open_hier_sheet_requested.take() {
-            if let Some(found_idx) = state
-                .multi_sheet
-                .sheets
-                .iter()
-                .position(|s| s.title.eq_ignore_ascii_case(&target_title))
-            {
-                if let Some(active) = state.multi_sheet.sheets.get_mut(state.active_sheet_idx) {
-                    active.doc = sim_state.schematic.clone();
-                }
-                state.active_sheet_idx = found_idx;
-                sim_state.schematic = state.multi_sheet.sheets[found_idx].doc.clone();
+            if state.switch_to_sheet_by_title(&mut sim_state.schematic, &target_title) {
                 state.status_message = format!("Opened hierarchical sub-sheet '{}'", target_title);
             }
         }

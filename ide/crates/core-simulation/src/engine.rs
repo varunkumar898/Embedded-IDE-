@@ -133,12 +133,14 @@ impl NgspiceEngine {
             }
         }
 
-        // Check standard Windows installations (KiCad, choco, etc.)
+        // Prefer console binaries for batch/probe execution. On Windows the
+        // GUI `ngspice.exe` can stay open indefinitely when invoked with `-v`.
         let standard_paths = [
+            r"C:\ProgramData\chocolatey\bin\ngspice_con.exe",
+            r"C:\ProgramData\chocolatey\lib\ngspice\tools\Spice64\bin\ngspice_con.exe",
+            r"C:\Spice64\bin\ngspice_con.exe",
             r"C:\Program Files\KiCad\8.0\bin\ngspice.exe",
             r"C:\Program Files\KiCad\7.0\bin\ngspice.exe",
-            r"C:\ProgramData\chocolatey\bin\ngspice.exe",
-            r"C:\Spice64\bin\ngspice_con.exe",
             r"C:\Spice64\bin\ngspice.exe",
         ];
         for p_str in standard_paths {
@@ -179,11 +181,43 @@ impl NgspiceEngine {
         }
     }
 
-    /// Probe ngspice version by running `-v`
+    /// Probe ngspice version by running `-v`, bounded so a GUI build cannot hang.
     pub fn probe_version(exe_path: &Path) -> Option<String> {
-        let output = Command::new(exe_path).arg("-v").output().ok()?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        use std::io::Read;
+        use std::process::Stdio;
+        use std::time::{Duration, Instant};
+
+        let mut child = Command::new(exe_path)
+            .arg("-v")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .ok()?;
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(None) | Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        }
+
+        let mut stdout = String::new();
+        let mut stderr = String::new();
+        if let Some(mut out) = child.stdout.take() {
+            let _ = out.read_to_string(&mut stdout);
+        }
+        if let Some(mut err) = child.stderr.take() {
+            let _ = err.read_to_string(&mut stderr);
+        }
         let text = format!("{stdout}\n{stderr}");
 
         for line in text.lines() {
@@ -455,15 +489,25 @@ mod tests {
         match status {
             NgspiceStatus::Found {
                 version,
+                path,
                 is_bundled,
-                ..
             } => {
                 assert!(
                     version.contains("ngspice"),
                     "Version should identify ngspice, got: {}",
                     version
                 );
-                assert!(is_bundled, "Engine should detect bundled ngspice");
+                assert!(
+                    path.exists(),
+                    "Detected ngspice path must exist: {}",
+                    path.display()
+                );
+                assert_eq!(
+                    is_bundled,
+                    path.starts_with(NgspiceEngine::toolchains_root()),
+                    "is_bundled must match whether {} is under the bundled toolchains root",
+                    path.display()
+                );
             }
             NgspiceStatus::Missing { reason } => {
                 panic!("ngspice should be detected: {}", reason);

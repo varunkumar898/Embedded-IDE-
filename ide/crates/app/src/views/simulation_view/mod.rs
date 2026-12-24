@@ -272,6 +272,10 @@ pub struct SimulationViewState {
     pub show_power_picker: bool,
     pub selected_power_rail: String,
     pub power_picker_query: String,
+    // Requests handled by the checks/traceability integration hook.
+    pub request_erc_run: bool,
+    pub request_open_requirements: bool,
+    pub request_record_validation_results: bool,
     pub show_assign_footprints: bool,
     pub assign_fp_selected_comp_idx: usize,
     pub assign_fp_selected_lib: String,
@@ -385,6 +389,9 @@ impl Default for SimulationViewState {
             show_power_picker: false,
             selected_power_rail: "+3.3V".into(),
             power_picker_query: String::new(),
+            request_erc_run: false,
+            request_open_requirements: false,
+            request_record_validation_results: false,
             show_assign_footprints: false,
             assign_fp_selected_comp_idx: 0,
             assign_fp_selected_lib: String::new(),
@@ -2030,20 +2037,14 @@ impl SimulationView {
             }
 
             if icon_button(ui, IconKind::Drc, None, "Electrical Rules Check (ERC)").clicked() {
-                let has_gnd = state
-                    .schematic
-                    .components
-                    .iter()
-                    .any(|c| c.kind == ComponentKind::Ground);
-                state.status_message = Some(if has_gnd {
-                    format!(
-                        "ERC OK: {} components, {} wires, Ground reference present",
-                        state.schematic.components.len(),
-                        state.schematic.wires.len()
-                    )
-                } else {
-                    "ERC Warning: No Ground (0V) reference symbol on schematic".into()
-                });
+                state.request_erc_run = true;
+            }
+            if ui
+                .button("Requirements")
+                .on_hover_text("Open Requirements & Traceability")
+                .clicked()
+            {
+                state.request_open_requirements = true;
             }
 
             if icon_button(
@@ -2184,6 +2185,7 @@ impl SimulationView {
                     .filter_map(|r| r.ok())
                     .collect();
                 state.show_validation_modal = true;
+                state.request_record_validation_results = true;
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

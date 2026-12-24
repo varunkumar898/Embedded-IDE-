@@ -438,6 +438,55 @@ impl eframe::App for EmbeddedIdeApp {
             }
         }
 
+        if self.has_pending_project_change() {
+            let mut action: Option<u8> = None;
+            let project_name = self
+                .pending_project_change
+                .as_ref()
+                .map(|pending| pending.project.name.clone())
+                .unwrap_or_default();
+            let persist_error = self.requirements_persist_error.clone();
+            let requirements_path = self
+                .requirements_file_path()
+                .map(|path| path.to_string())
+                .unwrap_or_else(|| "(no active project directory)".into());
+            egui::Window::new("Unsaved Requirements")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .fixed_size(egui::vec2(540.0, 190.0))
+                .show(ctx, |ui| {
+                    ui.label(format!(
+                        "Requirements have unsaved changes. Save them before opening '{project_name}'?"
+                    ));
+                    ui.small(format!("Auto-save file: {requirements_path}"));
+                    if let Some(error) = &persist_error {
+                        ui.colored_label(
+                            MatteBlackTheme::ERR_TEXT,
+                            format!("Last save failed: {error}"),
+                        );
+                    }
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Save and Switch").clicked() {
+                            action = Some(1);
+                        }
+                        if ui.button("Discard and Switch").clicked() {
+                            action = Some(2);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            action = Some(3);
+                        }
+                    });
+                });
+            match action {
+                Some(1) => self.resolve_pending_project_change_save(),
+                Some(2) => self.resolve_pending_project_change_discard(),
+                Some(3) => self.cancel_pending_project_change(),
+                _ => {}
+            }
+        }
+
         if self.show_license_viewer {
             let mut open = true;
             let mut close_requested = false;
@@ -1663,6 +1712,9 @@ impl eframe::App for EmbeddedIdeApp {
                     );
                 }
             });
+
+        // 4.5 Requirements, traceability, and electrical-rules checks windows.
+        crate::views::checks_view::ChecksView::integrate(self, ctx);
 
         // 5. Vendor Driver Installer Modal (if requested)
         if let Some(installer) = self.active_driver_installer_modal.clone() {

@@ -847,3 +847,282 @@ fn test_simulation_canvas_zoom_to_fit_single_and_multi_component() {
     app.simulation_view_state.reset_zoom(canvas_rect);
     assert_eq!(app.simulation_view_state.zoom, 1.0);
 }
+
+fn requirement_project(name: &str, dir: &std::path::Path) -> ProjectConfig {
+    let mut proj = ProjectConfig::default_for(
+        name,
+        TargetMcu {
+            device_key: Some("stm32f030r8".into()),
+            vendor: TargetVendor::Stm32,
+            family: "STM32F0".into(),
+            part_number: "STM32F030R8".into(),
+            core: "Cortex-M0".into(),
+            flash_bytes: 64 * 1024,
+            ram_bytes: 8 * 1024,
+            svd_file: None,
+        },
+        Language::C,
+        Framework::Stm32CubeHal,
+    );
+    proj.project_dir = Some(camino::Utf8PathBuf::from_path_buf(dir.to_path_buf()).unwrap());
+    proj
+}
+
+#[test]
+fn test_requirements_auto_save_load_and_clear_between_projects() {
+    use core_project::{Requirement, RequirementPlan};
+
+    let base =
+        std::env::temp_dir().join(format!("ide_requirements_lifecycle_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let dir_a = base.join("proj_a");
+    let dir_b = base.join("proj_b");
+    let dir_c = base.join("proj_c");
+    for dir in [&dir_a, &dir_b, &dir_c] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+
+    let mut plan_a = RequirementPlan::new("Project A");
+    plan_a
+        .add_requirement(Requirement::new("REQ-A1", "A supply", "3.3 V"))
+        .unwrap();
+    plan_a
+        .save_to_path(&dir_a.join("requirements.toml"))
+        .unwrap();
+    let mut plan_b = RequirementPlan::new("Project B");
+    plan_b
+        .add_requirement(Requirement::new("REQ-B1", "B clock", "48 MHz"))
+        .unwrap();
+    plan_b
+        .save_to_path(&dir_b.join("requirements.toml"))
+        .unwrap();
+
+    let mut app = EmbeddedIdeApp::default();
+    app.apply_target_changed(requirement_project("proj_a", &dir_a), Language::C);
+    assert_eq!(app.requirements_plan.title, "Project A");
+    assert!(app.requirements_plan.requirement("REQ-A1").is_some());
+    assert!(!app.has_unsaved_requirements());
+    assert!(app.requirements_persist_error.is_none());
+    assert_eq!(
+        app.checks_view_state.requirements_ui.plan_path,
+        dir_a
+            .join("requirements.toml")
+            .to_string_lossy()
+            .to_string()
+    );
+    assert_eq!(
+        app.checks_view_state
+            .requirements_ui
+            .selected_requirement
+            .as_deref(),
+        Some("REQ-A1")
+    );
+
+    // UI plan mutation followed by auto-save writes to the active project file.
+    app.requirements_plan
+        .add_requirement(Requirement::new("REQ-A2", "A decoupling", "100 nF"))
+        .unwrap();
+    app.auto_save_requirements();
+    assert!(!app.has_unsaved_requirements());
+    assert!(app.requirements_persist_error.is_none());
+    let reloaded_a = RequirementPlan::load_from_path(&dir_a.join("requirements.toml")).unwrap();
+    assert!(reloaded_a.requirement("REQ-A1").is_some());
+    assert!(reloaded_a.requirement("REQ-A2").is_some());
+    assert_eq!(reloaded_a, app.requirements_plan);
+
+    // Recorded check state from project A must be cleared on project reload.
+    app.checks_view_state
+        .traceability
+        .sync_design_revision("rev-a");
+    app.checks_view_state
+        .traceability
+        .record_erc_run(&app.checks_view_state.catalog, std::iter::empty());
+    app.checks_view_state.erc_report =
+        Some(core_simulation::electrical_rules::ElectricalRulesReport::default());
+    app.checks_view_state.cached_report = None;
+
+    app.apply_target_changed(requirement_project("proj_b", &dir_b), Language::C);
+    assert_eq!(app.requirements_plan.title, "Project B");
+    assert!(app.requirements_plan.requirement("REQ-A1").is_none());
+    assert!(app.requirements_plan.requirement("REQ-A2").is_none());
+    assert!(app.requirements_plan.requirement("REQ-B1").is_some());
+    assert_eq!(
+        app.checks_view_state.requirements_ui.plan_path,
+        dir_b
+            .join("requirements.toml")
+            .to_string_lossy()
+            .to_string()
+    );
+    assert!(!app.has_unsaved_requirements());
+    assert!(app
+        .checks_view_state
+        .traceability
+        .design_revision()
+        .is_none());
+    assert!(app
+        .checks_view_state
+        .traceability
+        .recorded_runs()
+        .is_empty());
+    assert!(app.checks_view_state.erc_report.is_none());
+    assert!(app.checks_view_state.erc_message.is_none());
+
+    // Project C has no requirements file: project B's plan is not retained.
+    app.apply_target_changed(requirement_project("proj_c", &dir_c), Language::C);
+    assert_eq!(app.requirements_plan.title, "Requirements");
+    assert!(app.requirements_plan.requirements.is_empty());
+    assert_eq!(
+        app.checks_view_state.requirements_ui.plan_path,
+        dir_c
+            .join("requirements.toml")
+            .to_string_lossy()
+            .to_string()
+    );
+    assert!(!dir_c.join("requirements.toml").exists());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn test_unsaved_requirements_defer_project_change_with_cancel_save_and_discard() {
+    use core_project::{Requirement, RequirementPlan};
+
+    let base =
+        std::env::temp_dir().join(format!("ide_requirements_pending_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let dir_a = base.join("proj_a");
+    let dir_b = base.join("proj_b");
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::create_dir_all(&dir_b).unwrap();
+
+    let mut app = EmbeddedIdeApp::default();
+    app.apply_target_changed(requirement_project("proj_a", &dir_a), Language::C);
+    app.requirements_plan
+        .add_requirement(Requirement::new("REQ-A1", "A supply", "3.3 V"))
+        .unwrap();
+    app.requirements_dirty = true;
+
+    // Cancel keeps project A active and preserves unsaved edits.
+    app.apply_target_changed(requirement_project("proj_b", &dir_b), Language::C);
+    assert!(app.has_pending_project_change());
+    assert!(app.has_unsaved_requirements());
+    assert_eq!(
+        app.active_project.as_ref().map(|p| p.name.as_str()),
+        Some("proj_a")
+    );
+    assert_eq!(
+        app.pending_project_change
+            .as_ref()
+            .map(|p| p.project.name.as_str()),
+        Some("proj_b")
+    );
+    app.cancel_pending_project_change();
+    assert!(!app.has_pending_project_change());
+    assert_eq!(
+        app.active_project.as_ref().map(|p| p.name.as_str()),
+        Some("proj_a")
+    );
+    assert!(app.requirements_plan.requirement("REQ-A1").is_some());
+
+    // Save writes project A's requirements before switching to project B.
+    app.apply_target_changed(requirement_project("proj_b", &dir_b), Language::C);
+    assert!(app.has_pending_project_change());
+    app.resolve_pending_project_change_save();
+    assert!(!app.has_pending_project_change());
+    assert!(!app.has_unsaved_requirements());
+    assert_eq!(
+        app.active_project.as_ref().map(|p| p.name.as_str()),
+        Some("proj_b")
+    );
+    let saved_a = RequirementPlan::load_from_path(&dir_a.join("requirements.toml")).unwrap();
+    assert!(saved_a.requirement("REQ-A1").is_some());
+    assert!(app.requirements_plan.requirement("REQ-A1").is_none());
+
+    // Discard drops project B's unsaved edits and reloads project A from disk.
+    app.requirements_plan
+        .add_requirement(Requirement::new("REQ-B-UNSAVED", "unsaved", "x"))
+        .unwrap();
+    app.requirements_dirty = true;
+    app.apply_target_changed(requirement_project("proj_a", &dir_a), Language::C);
+    assert!(app.has_pending_project_change());
+    app.resolve_pending_project_change_discard();
+    assert!(!app.has_pending_project_change());
+    assert!(!app.has_unsaved_requirements());
+    assert_eq!(
+        app.active_project.as_ref().map(|p| p.name.as_str()),
+        Some("proj_a")
+    );
+    assert!(app.requirements_plan.requirement("REQ-A1").is_some());
+    assert!(app.requirements_plan.requirement("REQ-B-UNSAVED").is_none());
+    assert!(
+        !dir_b.join("requirements.toml").exists()
+            || RequirementPlan::load_from_path(&dir_b.join("requirements.toml"))
+                .map(|plan| plan.requirement("REQ-B-UNSAVED").is_none())
+                .unwrap_or(false)
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn test_requirements_save_failure_keeps_dirty_flag_and_pending_switch() {
+    use core_project::{Requirement, RequirementPlan};
+
+    let base =
+        std::env::temp_dir().join(format!("ide_requirements_failure_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let missing_dir = base.join("missing_project_dir");
+    let dir_b = base.join("proj_b");
+    std::fs::create_dir_all(&dir_b).unwrap();
+
+    let mut app = EmbeddedIdeApp::default();
+    app.apply_target_changed(
+        requirement_project("proj_missing", &missing_dir),
+        Language::C,
+    );
+    assert!(app.requirements_plan.requirements.is_empty());
+    app.requirements_plan
+        .add_requirement(Requirement::new("REQ-1", "Supply", "3.3 V"))
+        .unwrap();
+    app.auto_save_requirements();
+    assert!(app.has_unsaved_requirements());
+    assert!(app.requirements_persist_error.is_some());
+    assert!(app
+        .checks_view_state
+        .requirements_ui
+        .status_message
+        .as_deref()
+        .unwrap_or("")
+        .contains("Save failed"));
+
+    // Deferred switch: Save fails, so the pending project change is retained.
+    app.apply_target_changed(requirement_project("proj_b", &dir_b), Language::C);
+    assert!(app.has_pending_project_change());
+    app.resolve_pending_project_change_save();
+    assert!(app.has_pending_project_change());
+    assert!(app.has_unsaved_requirements());
+    assert_eq!(
+        app.active_project.as_ref().map(|p| p.name.as_str()),
+        Some("proj_missing")
+    );
+
+    // Discard clears the failed dirty state and completes the switch.
+    app.resolve_pending_project_change_discard();
+    assert!(!app.has_pending_project_change());
+    assert!(!app.has_unsaved_requirements());
+    assert!(app.requirements_persist_error.is_none());
+    assert_eq!(
+        app.active_project.as_ref().map(|p| p.name.as_str()),
+        Some("proj_b")
+    );
+    assert!(app.requirements_plan.requirements.is_empty());
+    assert!(!missing_dir.join("requirements.toml").exists());
+    assert!(
+        !dir_b.join("requirements.toml").exists()
+            || RequirementPlan::load_from_path(&dir_b.join("requirements.toml"))
+                .map(|plan| plan.requirement("REQ-1").is_none())
+                .unwrap_or(false)
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
