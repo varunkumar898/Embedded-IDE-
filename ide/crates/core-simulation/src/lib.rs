@@ -24,8 +24,9 @@ pub use components::{
     VoltageSourceWaveform,
 };
 pub use electrical_rules::{
-    rule_title, run_electrical_rules, run_electrical_rules_default, ElectricalFinding,
-    ElectricalRulesReport, FindingTarget, ERC_RULE_IDS,
+    rule_title, run_electrical_rules, run_electrical_rules_default, run_project_electrical_rules,
+    run_project_electrical_rules_default, ElectricalFinding, ElectricalRulesReport, FindingTarget,
+    ERC_RULE_IDS,
 };
 pub use engine::{
     AcSweepResult, DcOperatingPointResult, NgspiceEngine, NgspiceStatus, SimulationOutput,
@@ -37,6 +38,7 @@ pub use layout::{
 pub use schematic::{
     AnalysisCommand, HierarchicalPort, MultiSheetSchematic, NetLabel, PinAddress, PortDirection,
     SchematicComponent, SchematicDocument, SchematicPin, SchematicSheet, SchematicWire,
+    DEFAULT_SHEET_ID,
 };
 pub use units::{format_spice_unit, parse_spice_unit};
 pub use validation::{CircuitValidator, ValidationCaseResult};

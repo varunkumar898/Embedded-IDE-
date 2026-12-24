@@ -15,16 +15,16 @@ pub use config::{
 pub use generator::{generate_project, generate_project_with_linker, ProjectTemplateOptions};
 pub use importer::import_project;
 pub use requirements::{
-    BlockConnection, BlockDiagram, BlockNode, Requirement, RequirementError, RequirementPlan,
-    RequirementStatus,
+    BlockConnection, BlockDiagram, BlockNode, ComponentKey, Requirement, RequirementError,
+    RequirementPlan, RequirementStatus,
 };
 pub use studio_project::{
     DocumentKind, ProjectVariant, SchematicSheetRef, SourceDocumentsManifest, StudioProject,
     VariantAction, VariantModification,
 };
 pub use traceability::{
-    build_report, design_revision_fingerprint, CheckCatalog, CheckDescriptor, CheckKind, CheckRef,
-    CheckRunStatus, DanglingKind, DanglingLink, DesignComponent, RequirementTrace,
-    ResolvedCheckLink, ResolvedComponentLink, TraceabilityReport, TraceabilityState,
+    build_report, CheckCatalog, CheckDescriptor, CheckKind, CheckRef, CheckRunStatus, DanglingKind,
+    DanglingLink, DesignComponent, RequirementTrace, ResolvedCheckLink, ResolvedComponentLink,
+    TraceabilityReport, TraceabilityState,
 };
 pub use validation::{TargetMismatch, TargetValidator};

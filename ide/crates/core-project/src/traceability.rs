@@ -7,7 +7,7 @@
 //! actually executed, and resets to `not run` whenever the design revision
 //! changes.
 
-use crate::requirements::{Requirement, RequirementPlan};
+use crate::requirements::{ComponentKey, Requirement, RequirementPlan};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -258,22 +258,57 @@ impl fmt::Display for CheckRunStatus {
     }
 }
 
-/// Snapshot of a schematic component used for link resolution. Only the stable
-/// `id` is persisted in links; `ref_des` is read fresh at display time.
+/// Snapshot of a schematic component used for link resolution. Links persist
+/// the stable sheet-scoped `(sheet_id, component_id)` key; `ref_des` and the
+/// sheet title are read fresh at display time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignComponent {
-    pub id: usize,
+    pub sheet_id: String,
+    pub sheet_title: String,
+    pub component_id: usize,
     pub ref_des: String,
     pub kind_name: String,
 }
 
 impl DesignComponent {
+    pub fn new(
+        sheet_id: impl Into<String>,
+        sheet_title: impl Into<String>,
+        component_id: usize,
+        ref_des: impl Into<String>,
+        kind_name: impl Into<String>,
+    ) -> Self {
+        Self {
+            sheet_id: sheet_id.into(),
+            sheet_title: sheet_title.into(),
+            component_id,
+            ref_des: ref_des.into(),
+            kind_name: kind_name.into(),
+        }
+    }
+
+    pub fn key(&self) -> ComponentKey {
+        ComponentKey::new(self.sheet_id.clone(), self.component_id)
+    }
+
     pub fn label(&self) -> String {
         if self.kind_name.trim().is_empty() {
             self.ref_des.clone()
         } else {
             format!("{} ({})", self.ref_des, self.kind_name)
         }
+    }
+
+    pub fn sheet_label(&self) -> String {
+        if self.sheet_title.trim().is_empty() {
+            self.sheet_id.clone()
+        } else {
+            format!("{} [{}]", self.sheet_title, self.sheet_id)
+        }
+    }
+
+    pub fn qualified_label(&self) -> String {
+        format!("{} on {}", self.label(), self.sheet_label())
     }
 }
 
@@ -357,8 +392,28 @@ impl TraceabilityState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedComponentLink {
+    pub sheet_id: String,
+    pub sheet_title: String,
     pub component_id: usize,
     pub label: String,
+}
+
+impl ResolvedComponentLink {
+    pub fn key(&self) -> ComponentKey {
+        ComponentKey::new(self.sheet_id.clone(), self.component_id)
+    }
+
+    pub fn sheet_label(&self) -> String {
+        if self.sheet_title.trim().is_empty() {
+            self.sheet_id.clone()
+        } else {
+            format!("{} [{}]", self.sheet_title, self.sheet_id)
+        }
+    }
+
+    pub fn qualified_label(&self) -> String {
+        format!("{} on {}", self.label, self.sheet_label())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -370,7 +425,7 @@ pub struct ResolvedCheckLink {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DanglingKind {
-    Component(usize),
+    Component(ComponentKey),
     Check(CheckRef),
 }
 
@@ -401,11 +456,11 @@ pub struct TraceabilityReport {
 }
 
 impl TraceabilityReport {
-    pub fn dangling_component_ids(&self) -> Vec<(String, usize)> {
+    pub fn dangling_component_ids(&self) -> Vec<(String, ComponentKey)> {
         self.dangling_links
             .iter()
             .filter_map(|d| match &d.kind {
-                DanglingKind::Component(id) => Some((d.requirement_id.clone(), *id)),
+                DanglingKind::Component(key) => Some((d.requirement_id.clone(), key.clone())),
                 DanglingKind::Check(_) => None,
             })
             .collect()
@@ -429,32 +484,36 @@ impl TraceabilityReport {
 }
 
 /// Resolve a requirement plan against the current design components, check
-/// catalog, and run state. Links are resolved by stable component ID, so
-/// renaming a component's reference designator updates only the display label.
+/// catalog, and run state. Links are resolved by stable sheet-scoped component
+/// key, so renaming a component's reference designator updates only the
+/// display label and identical numeric IDs on different sheets stay distinct.
 pub fn build_report(
     plan: &RequirementPlan,
     design: &[DesignComponent],
     catalog: &CheckCatalog,
     state: &TraceabilityState,
 ) -> TraceabilityReport {
-    let by_id: BTreeMap<usize, &DesignComponent> = design.iter().map(|c| (c.id, c)).collect();
+    let by_key: BTreeMap<ComponentKey, &DesignComponent> =
+        design.iter().map(|c| (c.key(), c)).collect();
     let mut report = TraceabilityReport::default();
 
     for requirement in &plan.requirements {
         let mut resolved_components = Vec::new();
         let mut seen_components = HashSet::new();
-        for component_id in &requirement.linked_components {
-            if !seen_components.insert(*component_id) {
+        for key in &requirement.linked_components {
+            if !seen_components.insert(key.clone()) {
                 continue;
             }
-            match by_id.get(component_id) {
+            match by_key.get(key) {
                 Some(component) => resolved_components.push(ResolvedComponentLink {
-                    component_id: *component_id,
+                    sheet_id: component.sheet_id.clone(),
+                    sheet_title: component.sheet_title.clone(),
+                    component_id: component.component_id,
                     label: component.label(),
                 }),
                 None => report.dangling_links.push(DanglingLink {
                     requirement_id: requirement.id.clone(),
-                    kind: DanglingKind::Component(*component_id),
+                    kind: DanglingKind::Component(key.clone()),
                 }),
             }
         }
@@ -501,34 +560,37 @@ pub fn build_report(
     report
 }
 
-/// Deterministic fingerprint over serialized design state (schematic sheets
-/// and PCB board). Pass the JSON serialization of each design part.
-pub fn design_revision_fingerprint(parts: &[String]) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::hash::DefaultHasher::new();
-    for part in parts {
-        part.hash(&mut hasher);
-    }
-    format!("{:016x}", hasher.finish())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::requirements::{Requirement, RequirementStatus};
+    use crate::requirements::{ComponentKey, Requirement, RequirementStatus};
+
+    fn design_component(sheet_id: &str, ref_des: &str, component_id: usize) -> DesignComponent {
+        DesignComponent::new(
+            sheet_id,
+            format!("Sheet {sheet_id}"),
+            component_id,
+            ref_des,
+            "Resistor",
+        )
+    }
 
     fn design_with_resistor(ref_des: &str) -> Vec<DesignComponent> {
-        vec![DesignComponent {
-            id: 7,
-            ref_des: ref_des.into(),
-            kind_name: "Resistor".into(),
-        }]
+        vec![design_component("sheet_1", ref_des, 7)]
     }
 
     fn plan_linking(component_id: usize, checks: Vec<CheckRef>) -> RequirementPlan {
+        plan_linking_on("sheet_1", component_id, checks)
+    }
+
+    fn plan_linking_on(
+        sheet_id: &str,
+        component_id: usize,
+        checks: Vec<CheckRef>,
+    ) -> RequirementPlan {
         let mut plan = RequirementPlan::new("Trace Test");
         let mut req = Requirement::new("REQ-001", "Divider output", "3.3 V +/- 2%");
-        req.link_component(component_id);
+        req.link_component(ComponentKey::new(sheet_id, component_id));
         for check in checks {
             req.link_check(check);
         }
@@ -566,6 +628,7 @@ mod tests {
         let before = build_report(&plan, &design_with_resistor("R1"), &catalog, &state);
         let trace = before.trace_for("REQ-001").unwrap();
         assert_eq!(trace.components[0].component_id, 7);
+        assert_eq!(trace.components[0].sheet_id, "sheet_1");
         assert_eq!(trace.components[0].label, "R1 (Resistor)");
         assert!(before.dangling_links.is_empty());
         assert!(!trace.unlinked);
@@ -577,16 +640,57 @@ mod tests {
         assert!(after.dangling_links.is_empty());
         assert_eq!(
             plan.requirement("REQ-001").unwrap().linked_components,
-            vec![7]
+            vec![ComponentKey::new("sheet_1", 7)]
         );
 
         let removed = build_report(&plan, &[], &catalog, &state);
         assert_eq!(
             removed.dangling_component_ids(),
-            vec![("REQ-001".into(), 7)]
+            vec![("REQ-001".into(), ComponentKey::new("sheet_1", 7))]
         );
         assert_eq!(removed.incomplete_requirements, vec!["REQ-001".to_string()]);
         assert!(removed.unlinked_requirements.is_empty());
+    }
+
+    #[test]
+    fn same_component_id_on_two_sheets_resolves_independently() {
+        let catalog = CheckCatalog::builtin();
+        let state = TraceabilityState::new();
+        let plan = plan_linking_on("sheet_1", 7, Vec::new());
+        let design = vec![
+            design_component("sheet_1", "R1", 7),
+            design_component("sheet_2", "R2", 7),
+        ];
+        let report = build_report(&plan, &design, &catalog, &state);
+        let trace = report.trace_for("REQ-001").unwrap();
+        assert_eq!(trace.components.len(), 1);
+        assert_eq!(trace.components[0].sheet_id, "sheet_1");
+        assert_eq!(trace.components[0].label, "R1 (Resistor)");
+        assert!(report.dangling_links.is_empty());
+
+        // Keeping only the duplicate ID on the other sheet makes the link
+        // dangling: IDs are never matched across sheet boundaries.
+        let only_other = vec![design_component("sheet_2", "R2", 7)];
+        let report = build_report(&plan, &only_other, &catalog, &state);
+        assert_eq!(
+            report.dangling_component_ids(),
+            vec![("REQ-001".into(), ComponentKey::new("sheet_1", 7))]
+        );
+        assert_eq!(report.incomplete_requirements, vec!["REQ-001".to_string()]);
+
+        // Linking both sheet-scoped keys resolves both distinct components.
+        let mut both_plan = plan.clone();
+        both_plan
+            .requirement_mut("REQ-001")
+            .unwrap()
+            .link_component(ComponentKey::new("sheet_2", 7));
+        let report = build_report(&both_plan, &design, &catalog, &state);
+        let trace = report.trace_for("REQ-001").unwrap();
+        assert_eq!(trace.components.len(), 2);
+        assert_eq!(trace.components[0].sheet_id, "sheet_1");
+        assert_eq!(trace.components[1].sheet_id, "sheet_2");
+        assert_eq!(trace.components[1].label, "R2 (Resistor)");
+        assert!(report.dangling_links.is_empty());
     }
 
     #[test]
@@ -719,19 +823,5 @@ mod tests {
         let reference = state.record_validation_result("Voltage Divider", true);
         assert_eq!(reference, CheckRef::validation("Voltage Divider"));
         assert_eq!(state.status_of(&reference), CheckRunStatus::Passed);
-    }
-
-    #[test]
-    fn design_revision_fingerprint_changes_with_design_content() {
-        let a = design_revision_fingerprint(&[String::from("{\"components\":[]}")]);
-        let b = design_revision_fingerprint(&[String::from("{\"components\":[]}")]);
-        let c = design_revision_fingerprint(&[String::from("{\"components\":[1]}")]);
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-        let d = design_revision_fingerprint(&[
-            String::from("{\"components\":[1]}"),
-            String::from("board"),
-        ]);
-        assert_ne!(c, d);
     }
 }

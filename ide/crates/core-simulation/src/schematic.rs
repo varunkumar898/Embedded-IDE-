@@ -1437,6 +1437,9 @@ impl SchematicDocument {
     }
 }
 
+/// The ID assigned to the synthesized default (or first) schematic sheet.
+pub const DEFAULT_SHEET_ID: &str = "sheet_1";
+
 /// A single schematic sheet in a multi-sheet hierarchical project
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SchematicSheet {
@@ -1462,6 +1465,29 @@ impl MultiSheetSchematic {
             title: title.to_string(),
             doc,
         });
+    }
+
+    /// Return a collision-free `sheet_N` ID, including after sheet deletion.
+    pub fn next_sheet_id(&self) -> String {
+        let max_existing = self
+            .sheets
+            .iter()
+            .filter_map(|sheet| {
+                sheet
+                    .sheet_id
+                    .strip_prefix("sheet_")
+                    .and_then(|suffix| suffix.parse::<usize>().ok())
+            })
+            .max()
+            .unwrap_or(0);
+        let mut next = max_existing.saturating_add(1).max(1);
+        loop {
+            let candidate = format!("sheet_{next}");
+            if !self.sheets.iter().any(|sheet| sheet.sheet_id == candidate) {
+                return candidate;
+            }
+            next += 1;
+        }
     }
 
     /// Resolve global nets across all sheets using both sheet-local wires/labels and cross-sheet hierarchical ports.

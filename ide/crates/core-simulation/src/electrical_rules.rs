@@ -1,21 +1,26 @@
 //! Deterministic Electrical Rules Check (ERC) engine.
 //!
-//! This module adds a real, serializable rule set on top of the schematic
-//! connectivity model. `ERC-001` (output conflict) and `ERC-004` (wired
-//! NoConnect pin) reuse the existing `erc::run_erc` engine; the remaining rules
+//! Runs project-wide over every sheet in a `MultiSheetSchematic`, including
+//! cross-sheet global net labels, hierarchical ports, and ground references.
+//! `ERC-001` (output conflict) and `ERC-004` (wired NoConnect pin) are evaluated
+//! directly over the project connectivity graph; the remaining rules
 //! (unpowered IC, unconnected required pin, unused MCU I/O, missing ground,
 //! duplicate reference designator, missing footprint, missing decoupling, and
-//! missing pull-up) are evaluated here from the schematic graph and the MCU
+//! missing pull-up) are evaluated from the same project graph and the MCU
 //! configuration.
 //!
-//! Every finding carries a clickable target: a component (`SchematicComponent::id`)
-//! or a net (with an owning component when available).
+//! Every finding carries a clickable, sheet-scoped target: a component
+//! (`sheet_id` + `SchematicComponent::id`) or a net (with its owning sheet and
+//! component when available).
 
 use crate::components::{ComponentKind, McuConfig, McuPinRole};
-use crate::erc::{run_erc, ErcSeverity, PinElectricalType};
-use crate::schematic::{PinAddress, SchematicComponent, SchematicDocument, SchematicPin};
+use crate::erc::{ErcSeverity, PinElectricalType};
+use crate::schematic::{
+    MultiSheetSchematic, PinAddress, SchematicComponent, SchematicDocument, SchematicPin,
+    DEFAULT_SHEET_ID,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub const ERC_RULE_IDS: [&str; 10] = [
     "ERC-001", "ERC-002", "ERC-003", "ERC-004", "ERC-005", "ERC-006", "ERC-007", "ERC-008",
@@ -38,15 +43,18 @@ pub fn rule_title(rule_id: &str) -> &'static str {
     }
 }
 
-/// Clickable location for a finding.
+/// Clickable, sheet-scoped location for a finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FindingTarget {
     Component {
+        sheet_id: String,
         component_id: usize,
         ref_des: String,
     },
     Net {
+        #[serde(default)]
+        sheet_id: Option<String>,
         net_name: String,
         component_id: Option<usize>,
     },
@@ -58,6 +66,14 @@ impl FindingTarget {
         match self {
             Self::Component { component_id, .. } => Some(*component_id),
             Self::Net { component_id, .. } => *component_id,
+            Self::None => None,
+        }
+    }
+
+    pub fn sheet_id(&self) -> Option<&str> {
+        match self {
+            Self::Component { sheet_id, .. } => Some(sheet_id.as_str()),
+            Self::Net { sheet_id, .. } => sheet_id.as_deref(),
             Self::None => None,
         }
     }
@@ -142,31 +158,74 @@ impl ElectricalRulesReport {
     }
 }
 
-/// Run all electrical rules using inferred pin electrical types plus optional
-/// explicit pin type overrides.
+/// Run all electrical rules on a single schematic document by wrapping it as a
+/// one-sheet project.
 pub fn run_electrical_rules(
     doc: &SchematicDocument,
     mcu_config: Option<&McuConfig>,
     pin_type_overrides: &HashMap<PinAddress, PinElectricalType>,
 ) -> ElectricalRulesReport {
-    analyze(doc, mcu_config, pin_type_overrides)
+    let mut multi = MultiSheetSchematic::new();
+    multi.add_sheet(DEFAULT_SHEET_ID, &doc.title, doc.clone());
+    let project_overrides: HashMap<(String, PinAddress), PinElectricalType> = pin_type_overrides
+        .iter()
+        .map(|(addr, ptype)| ((DEFAULT_SHEET_ID.to_string(), addr.clone()), *ptype))
+        .collect();
+    run_project_electrical_rules(&multi, mcu_config, &project_overrides)
 }
 
-/// Convenience wrapper with no explicit pin type overrides.
+/// Convenience single-sheet wrapper with no explicit pin type overrides.
 pub fn run_electrical_rules_default(
     doc: &SchematicDocument,
     mcu_config: Option<&McuConfig>,
 ) -> ElectricalRulesReport {
-    analyze(doc, mcu_config, &HashMap::new())
+    let mut multi = MultiSheetSchematic::new();
+    multi.add_sheet(DEFAULT_SHEET_ID, &doc.title, doc.clone());
+    run_project_electrical_rules(&multi, mcu_config, &HashMap::new())
+}
+
+/// Run all electrical rules project-wide across every sheet. Pin type overrides
+/// are keyed by `(sheet_id, PinAddress)`.
+pub fn run_project_electrical_rules(
+    multi_sheet: &MultiSheetSchematic,
+    mcu_config: Option<&McuConfig>,
+    pin_type_overrides: &HashMap<(String, PinAddress), PinElectricalType>,
+) -> ElectricalRulesReport {
+    analyze(multi_sheet, mcu_config, pin_type_overrides)
+}
+
+/// Convenience project-wide wrapper with no explicit pin type overrides.
+pub fn run_project_electrical_rules_default(
+    multi_sheet: &MultiSheetSchematic,
+    mcu_config: Option<&McuConfig>,
+) -> ElectricalRulesReport {
+    run_project_electrical_rules(multi_sheet, mcu_config, &HashMap::new())
 }
 
 // ---------------------------------------------------------------------------
 // Connectivity
 // ---------------------------------------------------------------------------
 
+/// A pin identity scoped to one sheet. Numeric component IDs are only unique
+/// per sheet, so every connectivity key carries the sheet ID as well.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ProjectPin {
+    sheet_id: String,
+    addr: PinAddress,
+}
+
+impl ProjectPin {
+    fn new(sheet_id: &str, addr: PinAddress) -> Self {
+        Self {
+            sheet_id: sheet_id.to_string(),
+            addr,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct NetGroup {
-    pins: Vec<PinAddress>,
+    pins: Vec<ProjectPin>,
     net_name: String,
     has_port: bool,
     is_ground: bool,
@@ -177,12 +236,11 @@ struct NetGroup {
 #[derive(Debug, Clone, Default)]
 struct Connectivity {
     groups: Vec<NetGroup>,
-    pin_group: HashMap<PinAddress, usize>,
-    pin_net: HashMap<PinAddress, String>,
-    pin_labels: HashMap<PinAddress, Vec<String>>,
+    pin_group: HashMap<ProjectPin, usize>,
+    pin_labels: HashMap<ProjectPin, Vec<String>>,
 }
 
-fn find_root(parent: &mut HashMap<PinAddress, PinAddress>, x: &PinAddress) -> PinAddress {
+fn find_root(parent: &mut HashMap<ProjectPin, ProjectPin>, x: &ProjectPin) -> ProjectPin {
     if let Some(p) = parent.get(x).cloned() {
         if p != *x {
             let root = find_root(parent, &p);
@@ -197,7 +255,7 @@ fn find_root(parent: &mut HashMap<PinAddress, PinAddress>, x: &PinAddress) -> Pi
     }
 }
 
-fn union(parent: &mut HashMap<PinAddress, PinAddress>, a: &PinAddress, b: &PinAddress) {
+fn union(parent: &mut HashMap<ProjectPin, ProjectPin>, a: &ProjectPin, b: &ProjectPin) {
     let ra = find_root(parent, a);
     let rb = find_root(parent, b);
     if ra != rb {
@@ -236,63 +294,114 @@ fn is_ground_net_text(text: &str) -> bool {
     upper == "0" || upper.contains("GND") || upper.contains("EARTH")
 }
 
+fn is_ground_root_text(text: &str) -> bool {
+    text.eq_ignore_ascii_case("GND") || text == "0"
+}
+
 fn is_nc_net_text(text: &str) -> bool {
     let upper = text.trim().to_ascii_uppercase();
     upper == "NC" || upper.starts_with("NC_")
 }
 
-fn analyze_connectivity(doc: &SchematicDocument) -> Connectivity {
-    let mut parent: HashMap<PinAddress, PinAddress> = HashMap::new();
-    for comp in &doc.components {
-        for pin in comp.pins() {
-            let addr = PinAddress {
-                component_id: comp.id,
-                pin_id: pin.pin_id,
-            };
-            parent.insert(addr.clone(), addr);
+fn fallback_project() -> MultiSheetSchematic {
+    let mut multi = MultiSheetSchematic::new();
+    multi.add_sheet(
+        DEFAULT_SHEET_ID,
+        "Sheet 1",
+        SchematicDocument::new("Sheet 1"),
+    );
+    multi
+}
+
+fn analyze_connectivity(multi_sheet: &MultiSheetSchematic) -> Connectivity {
+    let fallback;
+    let multi = if multi_sheet.sheets.is_empty() {
+        fallback = fallback_project();
+        &fallback
+    } else {
+        multi_sheet
+    };
+
+    let mut parent: HashMap<ProjectPin, ProjectPin> = HashMap::new();
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            for pin in comp.pins() {
+                let gp = ProjectPin::new(
+                    &sheet.sheet_id,
+                    PinAddress {
+                        component_id: comp.id,
+                        pin_id: pin.pin_id,
+                    },
+                );
+                parent.insert(gp.clone(), gp);
+            }
         }
     }
 
-    for wire in &doc.wires {
-        union(&mut parent, &wire.from, &wire.to);
-    }
-
-    // Labels (explicitly attached or snapped to the nearest pin).
-    let mut label_pins_by_text: HashMap<String, Vec<PinAddress>> = HashMap::new();
-    let mut resolved_labels: Vec<(String, PinAddress)> = Vec::new();
-    for label in &doc.net_labels {
-        let pin = label
-            .attached_pin
-            .clone()
-            .or_else(|| find_closest_pin(doc, label.pos_x, label.pos_y));
-        if let Some(pin) = pin {
-            label_pins_by_text
-                .entry(label.text.clone())
-                .or_default()
-                .push(pin.clone());
-            resolved_labels.push((label.text.clone(), pin));
+    // Intra-sheet wires.
+    for sheet in &multi.sheets {
+        for wire in &sheet.doc.wires {
+            let a = ProjectPin::new(&sheet.sheet_id, wire.from.clone());
+            let b = ProjectPin::new(&sheet.sheet_id, wire.to.clone());
+            union(&mut parent, &a, &b);
         }
     }
-    for pins in label_pins_by_text.values() {
+
+    // Labels: same text unions within a sheet; Global-scope labels union
+    // across all sheets as well.
+    let mut resolved_labels: Vec<(ProjectPin, String)> = Vec::new();
+    let mut global_label_pins: HashMap<String, Vec<ProjectPin>> = HashMap::new();
+    for sheet in &multi.sheets {
+        let mut label_pins_by_text: HashMap<String, Vec<ProjectPin>> = HashMap::new();
+        for label in &sheet.doc.net_labels {
+            let pin = label
+                .attached_pin
+                .clone()
+                .or_else(|| find_closest_pin(&sheet.doc, label.pos_x, label.pos_y));
+            if let Some(pin) = pin {
+                let gp = ProjectPin::new(&sheet.sheet_id, pin);
+                label_pins_by_text
+                    .entry(label.text.clone())
+                    .or_default()
+                    .push(gp.clone());
+                if label.scope == crate::schematic::NetLabelScope::Global {
+                    global_label_pins
+                        .entry(label.text.clone())
+                        .or_default()
+                        .push(gp.clone());
+                }
+                resolved_labels.push((gp, label.text.clone()));
+            }
+        }
+        for pins in label_pins_by_text.values() {
+            for i in 1..pins.len() {
+                union(&mut parent, &pins[0], &pins[i]);
+            }
+        }
+    }
+    for pins in global_label_pins.values() {
         for i in 1..pins.len() {
             union(&mut parent, &pins[0], &pins[i]);
         }
     }
 
-    // Hierarchical ports (explicitly attached or snapped to the nearest pin).
-    let mut port_pins_by_name: HashMap<String, Vec<PinAddress>> = HashMap::new();
-    let mut resolved_ports: Vec<(String, PinAddress)> = Vec::new();
-    for port in &doc.ports {
-        let pin = port
-            .attached_pin
-            .clone()
-            .or_else(|| find_closest_pin(doc, port.pos_x, port.pos_y));
-        if let Some(pin) = pin {
-            port_pins_by_name
-                .entry(port.name.clone())
-                .or_default()
-                .push(pin.clone());
-            resolved_ports.push((port.name.clone(), pin));
+    // Hierarchical ports union by name across sheets.
+    let mut resolved_ports: Vec<(ProjectPin, String)> = Vec::new();
+    let mut port_pins_by_name: HashMap<String, Vec<ProjectPin>> = HashMap::new();
+    for sheet in &multi.sheets {
+        for port in &sheet.doc.ports {
+            let pin = port
+                .attached_pin
+                .clone()
+                .or_else(|| find_closest_pin(&sheet.doc, port.pos_x, port.pos_y));
+            if let Some(pin) = pin {
+                let gp = ProjectPin::new(&sheet.sheet_id, pin);
+                port_pins_by_name
+                    .entry(port.name.clone())
+                    .or_default()
+                    .push(gp.clone());
+                resolved_ports.push((gp, port.name.clone()));
+            }
         }
     }
     for pins in port_pins_by_name.values() {
@@ -301,110 +410,122 @@ fn analyze_connectivity(doc: &SchematicDocument) -> Connectivity {
         }
     }
 
-    // Ground roots follow the same rules as `SchematicDocument::resolve_nets`:
-    // every Ground-kind component, plus GND/0 labels and ports.
-    let mut gnd_roots: HashSet<PinAddress> = HashSet::new();
-    for comp in &doc.components {
-        if comp.kind == ComponentKind::Ground {
-            let addr = PinAddress {
-                component_id: comp.id,
-                pin_id: 0,
-            };
-            gnd_roots.insert(find_root(&mut parent, &addr));
+    // Ground roots follow the same rules as net resolution: every Ground
+    // component, plus GND/0 labels and ports.
+    let mut gnd_roots: HashSet<ProjectPin> = HashSet::new();
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            if comp.kind == ComponentKind::Ground {
+                let gp = ProjectPin::new(
+                    &sheet.sheet_id,
+                    PinAddress {
+                        component_id: comp.id,
+                        pin_id: 0,
+                    },
+                );
+                gnd_roots.insert(find_root(&mut parent, &gp));
+            }
         }
     }
-    for (text, pin) in &resolved_labels {
-        if text.eq_ignore_ascii_case("GND") || text == "0" {
-            gnd_roots.insert(find_root(&mut parent, pin));
+    for (gp, text) in &resolved_labels {
+        if is_ground_root_text(text) {
+            gnd_roots.insert(find_root(&mut parent, gp));
         }
     }
-    for (name, pin) in &resolved_ports {
-        if name.eq_ignore_ascii_case("GND") || name == "0" {
-            gnd_roots.insert(find_root(&mut parent, pin));
+    for (gp, name) in &resolved_ports {
+        if is_ground_root_text(name) {
+            gnd_roots.insert(find_root(&mut parent, gp));
         }
     }
 
-    // Custom net names, deterministic in document order.
-    let mut root_to_custom_name: HashMap<PinAddress, String> = HashMap::new();
-    for (text, pin) in &resolved_labels {
-        if !text.eq_ignore_ascii_case("GND") && text != "0" {
-            let root = find_root(&mut parent, pin);
+    // Custom net names, deterministic in sheet/label/port order.
+    let mut root_to_custom_name: HashMap<ProjectPin, String> = HashMap::new();
+    for (gp, text) in &resolved_labels {
+        if !is_ground_root_text(text) {
+            let root = find_root(&mut parent, gp);
             root_to_custom_name
                 .entry(root)
                 .or_insert_with(|| text.clone());
         }
     }
-    for (name, pin) in &resolved_ports {
-        if !name.eq_ignore_ascii_case("GND") && name != "0" {
-            let root = find_root(&mut parent, pin);
+    for (gp, name) in &resolved_ports {
+        if !is_ground_root_text(name) {
+            let root = find_root(&mut parent, gp);
             root_to_custom_name
                 .entry(root)
                 .or_insert_with(|| name.clone());
         }
     }
 
-    // Assign net names exactly like `resolve_nets` does.
-    let mut pin_net: HashMap<PinAddress, String> = HashMap::new();
-    let mut root_to_net_name: HashMap<PinAddress, String> = HashMap::new();
+    // Assign net names deterministically in sheet/component/pin order.
+    let mut pin_net: HashMap<ProjectPin, String> = HashMap::new();
+    let mut root_to_net_name: HashMap<ProjectPin, String> = HashMap::new();
     let mut next_net_num = 1usize;
-    for comp in &doc.components {
-        for pin in comp.pins() {
-            let addr = PinAddress {
-                component_id: comp.id,
-                pin_id: pin.pin_id,
-            };
-            let root = find_root(&mut parent, &addr);
-            let net_name = if gnd_roots.contains(&root) {
-                "0".to_string()
-            } else if let Some(named) = root_to_custom_name.get(&root) {
-                named.clone()
-            } else {
-                root_to_net_name
-                    .entry(root)
-                    .or_insert_with(|| {
-                        let name = format!("{next_net_num}");
-                        next_net_num += 1;
-                        name
-                    })
-                    .clone()
-            };
-            pin_net.insert(addr, net_name);
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            for pin in comp.pins() {
+                let gp = ProjectPin::new(
+                    &sheet.sheet_id,
+                    PinAddress {
+                        component_id: comp.id,
+                        pin_id: pin.pin_id,
+                    },
+                );
+                let root = find_root(&mut parent, &gp);
+                let net_name = if gnd_roots.contains(&root) {
+                    "0".to_string()
+                } else if let Some(named) = root_to_custom_name.get(&root) {
+                    named.clone()
+                } else {
+                    root_to_net_name
+                        .entry(root)
+                        .or_insert_with(|| {
+                            let name = format!("{next_net_num}");
+                            next_net_num += 1;
+                            name
+                        })
+                        .clone()
+                };
+                pin_net.insert(gp, net_name);
+            }
         }
     }
 
     // Group pins by canonical connectivity root.
-    let mut root_to_gid: HashMap<PinAddress, usize> = HashMap::new();
+    let mut root_to_gid: HashMap<ProjectPin, usize> = HashMap::new();
     let mut groups: Vec<NetGroup> = Vec::new();
-    let mut pin_group: HashMap<PinAddress, usize> = HashMap::new();
-    for comp in &doc.components {
-        for pin in comp.pins() {
-            let addr = PinAddress {
-                component_id: comp.id,
-                pin_id: pin.pin_id,
-            };
-            let root = find_root(&mut parent, &addr);
-            let gid = *root_to_gid.entry(root).or_insert_with(|| {
-                let idx = groups.len();
-                groups.push(NetGroup::default());
-                idx
-            });
-            let group = &mut groups[gid];
-            group.pins.push(addr.clone());
-            if group.net_name.is_empty() {
-                group.net_name = pin_net.get(&addr).cloned().unwrap_or_default();
+    let mut pin_group: HashMap<ProjectPin, usize> = HashMap::new();
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            for pin in comp.pins() {
+                let gp = ProjectPin::new(
+                    &sheet.sheet_id,
+                    PinAddress {
+                        component_id: comp.id,
+                        pin_id: pin.pin_id,
+                    },
+                );
+                let root = find_root(&mut parent, &gp);
+                let gid = *root_to_gid.entry(root).or_insert_with(|| {
+                    let idx = groups.len();
+                    groups.push(NetGroup::default());
+                    idx
+                });
+                let group = &mut groups[gid];
+                group.pins.push(gp.clone());
+                if group.net_name.is_empty() {
+                    group.net_name = pin_net.get(&gp).cloned().unwrap_or_default();
+                }
+                pin_group.insert(gp, gid);
             }
-            pin_group.insert(addr, gid);
         }
     }
 
     // Attach label metadata to groups and remember pin labels for NC detection.
-    let mut pin_labels: HashMap<PinAddress, Vec<String>> = HashMap::new();
-    for (text, pin) in &resolved_labels {
-        pin_labels
-            .entry(pin.clone())
-            .or_default()
-            .push(text.clone());
-        if let Some(&gid) = pin_group.get(pin) {
+    let mut pin_labels: HashMap<ProjectPin, Vec<String>> = HashMap::new();
+    for (gp, text) in &resolved_labels {
+        pin_labels.entry(gp.clone()).or_default().push(text.clone());
+        if let Some(&gid) = pin_group.get(gp) {
             let group = &mut groups[gid];
             group.labels.push(text.clone());
             if is_ground_net_text(text) {
@@ -412,8 +533,8 @@ fn analyze_connectivity(doc: &SchematicDocument) -> Connectivity {
             }
         }
     }
-    for (name, pin) in &resolved_ports {
-        if let Some(&gid) = pin_group.get(pin) {
+    for (gp, name) in &resolved_ports {
+        if let Some(&gid) = pin_group.get(gp) {
             let group = &mut groups[gid];
             group.has_port = true;
             if is_ground_net_text(name) {
@@ -423,27 +544,32 @@ fn analyze_connectivity(doc: &SchematicDocument) -> Connectivity {
     }
 
     // Ground symbols vs power-rail symbols (both are `ComponentKind::Ground`).
-    for comp in &doc.components {
-        if comp.kind != ComponentKind::Ground {
-            continue;
-        }
-        let addr = PinAddress {
-            component_id: comp.id,
-            pin_id: 0,
-        };
-        let Some(&gid) = pin_group.get(&addr) else {
-            continue;
-        };
-        let value = comp.props.value_str.trim();
-        if value.is_empty() || is_ground_net_text(value) {
-            groups[gid].is_ground = true;
-        } else if let Some(group) = groups.get_mut(gid) {
-            if !group
-                .power_rail_names
-                .iter()
-                .any(|r| r.eq_ignore_ascii_case(value))
-            {
-                group.power_rail_names.push(value.to_string());
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            if comp.kind != ComponentKind::Ground {
+                continue;
+            }
+            let gp = ProjectPin::new(
+                &sheet.sheet_id,
+                PinAddress {
+                    component_id: comp.id,
+                    pin_id: 0,
+                },
+            );
+            let Some(&gid) = pin_group.get(&gp) else {
+                continue;
+            };
+            let value = comp.props.value_str.trim();
+            if value.is_empty() || is_ground_net_text(value) {
+                groups[gid].is_ground = true;
+            } else if let Some(group) = groups.get_mut(gid) {
+                if !group
+                    .power_rail_names
+                    .iter()
+                    .any(|r| r.eq_ignore_ascii_case(value))
+                {
+                    group.power_rail_names.push(value.to_string());
+                }
             }
         }
     }
@@ -456,7 +582,6 @@ fn analyze_connectivity(doc: &SchematicDocument) -> Connectivity {
     Connectivity {
         groups,
         pin_group,
-        pin_net,
         pin_labels,
     }
 }
@@ -659,36 +784,39 @@ fn is_power_connector(comp: &SchematicComponent) -> bool {
     })
 }
 
-fn erc_finding_target(
-    doc: &SchematicDocument,
+fn component_message_ref(sheet_id: &str, comp: &SchematicComponent) -> String {
+    format!("{} (sheet '{}', id {})", comp.ref_des, sheet_id, comp.id)
+}
+
+fn net_target_for_group(
     conn: &Connectivity,
-    facts: &HashMap<PinAddress, PinFacts>,
-    violation: &crate::erc::ErcViolation,
+    facts: &HashMap<ProjectPin, PinFacts>,
+    gid: usize,
+    is_nc_rule: bool,
+    fixed_anchor: Option<&ProjectPin>,
 ) -> FindingTarget {
-    let mut candidate: Option<usize> = None;
-    let is_nc_rule = violation.rule_id == "ERC-004";
-    for comp in &doc.components {
-        for pin in comp.pins() {
-            let addr = PinAddress {
-                component_id: comp.id,
-                pin_id: pin.pin_id,
-            };
-            if conn.pin_net.get(&addr).map(String::as_str) != Some(violation.net_name.as_str()) {
-                continue;
-            }
-            if is_nc_rule && !facts.get(&addr).map(|f| f.is_no_connect).unwrap_or(false) {
-                continue;
-            }
-            candidate = Some(comp.id);
-            break;
-        }
-        if candidate.is_some() {
-            break;
-        }
-    }
+    let group = &conn.groups[gid];
+    let candidate = fixed_anchor.cloned().or_else(|| {
+        group
+            .pins
+            .iter()
+            .find(|gp| {
+                if is_nc_rule {
+                    facts.get(*gp).map(|f| f.is_no_connect).unwrap_or(false)
+                } else {
+                    true
+                }
+            })
+            .cloned()
+    });
+    let (sheet_id, component_id) = match candidate {
+        Some(gp) => (Some(gp.sheet_id.clone()), Some(gp.addr.component_id)),
+        None => (None, None),
+    };
     FindingTarget::Net {
-        net_name: violation.net_name.clone(),
-        component_id: candidate,
+        sheet_id,
+        net_name: group.net_name.clone(),
+        component_id,
     }
 }
 
@@ -704,133 +832,196 @@ fn display_net_name(group: &NetGroup) -> String {
     }
 }
 
-fn target_sort_key(target: &FindingTarget) -> (u8, usize, String) {
+fn target_sort_key(target: &FindingTarget) -> (u8, String, usize, String) {
     match target {
         FindingTarget::Component {
+            sheet_id,
             component_id,
             ref_des,
-        } => (0, *component_id, ref_des.clone()),
+        } => (0, sheet_id.clone(), *component_id, ref_des.clone()),
         FindingTarget::Net {
+            sheet_id,
             net_name,
             component_id,
-        } => (1, component_id.unwrap_or(usize::MAX), net_name.clone()),
-        FindingTarget::None => (2, usize::MAX, String::new()),
+        } => (
+            1,
+            sheet_id.clone().unwrap_or_default(),
+            component_id.unwrap_or(usize::MAX),
+            net_name.clone(),
+        ),
+        FindingTarget::None => (2, String::new(), usize::MAX, String::new()),
     }
 }
 
 fn analyze(
-    doc: &SchematicDocument,
+    multi_sheet: &MultiSheetSchematic,
     mcu_config: Option<&McuConfig>,
-    pin_type_overrides: &HashMap<PinAddress, PinElectricalType>,
+    pin_type_overrides: &HashMap<(String, PinAddress), PinElectricalType>,
 ) -> ElectricalRulesReport {
-    let conn = analyze_connectivity(doc);
+    let fallback;
+    let multi = if multi_sheet.sheets.is_empty() {
+        fallback = fallback_project();
+        &fallback
+    } else {
+        multi_sheet
+    };
+
+    let conn = analyze_connectivity(multi);
     let mut findings: Vec<ElectricalFinding> = Vec::new();
 
-    let connectors: HashSet<usize> = doc
-        .components
+    let connectors: HashSet<(String, usize)> = multi
+        .sheets
         .iter()
-        .filter(|c| is_power_connector(c))
-        .map(|c| c.id)
+        .flat_map(|sheet| {
+            sheet
+                .doc
+                .components
+                .iter()
+                .filter(|c| is_power_connector(c))
+                .map(|c| (sheet.sheet_id.clone(), c.id))
+        })
         .collect();
 
-    let mut final_types: HashMap<PinAddress, PinElectricalType> = HashMap::new();
-    let mut facts: HashMap<PinAddress, PinFacts> = HashMap::new();
+    let mut final_types: HashMap<ProjectPin, PinElectricalType> = HashMap::new();
+    let mut facts: HashMap<ProjectPin, PinFacts> = HashMap::new();
+    let mut pin_display: HashMap<ProjectPin, String> = HashMap::new();
 
-    for comp in &doc.components {
-        let cfg = comp.props.mcu_config.as_ref().or(mcu_config);
-        for pin in comp.pins() {
-            let addr = PinAddress {
-                component_id: comp.id,
-                pin_id: pin.pin_id,
-            };
-            let base_type = infer_pin_type(comp, &pin, cfg);
-            let override_type = pin_type_overrides.get(&addr).copied();
-            let label_nc = conn
-                .pin_labels
-                .get(&addr)
-                .map(|labels| labels.iter().any(|l| is_nc_net_text(l)))
-                .unwrap_or(false);
-            let no_connect = override_type == Some(PinElectricalType::NoConnect)
-                || label_nc
-                || is_nc_pin_name(&pin.name);
-            let ptype = if no_connect {
-                PinElectricalType::NoConnect
-            } else {
-                override_type.unwrap_or(base_type)
-            };
-            final_types.insert(addr.clone(), ptype);
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            let cfg = comp.props.mcu_config.as_ref().or(mcu_config);
+            for pin in comp.pins() {
+                let addr = PinAddress {
+                    component_id: comp.id,
+                    pin_id: pin.pin_id,
+                };
+                let gp = ProjectPin::new(&sheet.sheet_id, addr.clone());
+                pin_display.insert(gp.clone(), format!("{}:{}", comp.ref_des, pin.name));
+                let base_type = infer_pin_type(comp, &pin, cfg);
+                let override_type = pin_type_overrides.get(&(sheet.sheet_id.clone(), addr));
+                let label_nc = conn
+                    .pin_labels
+                    .get(&gp)
+                    .map(|labels| labels.iter().any(|l| is_nc_net_text(l)))
+                    .unwrap_or(false);
+                let no_connect = override_type == Some(&PinElectricalType::NoConnect)
+                    || label_nc
+                    || is_nc_pin_name(&pin.name);
+                let ptype = if no_connect {
+                    PinElectricalType::NoConnect
+                } else {
+                    override_type.copied().unwrap_or(base_type)
+                };
+                final_types.insert(gp.clone(), ptype);
 
-            let base_upper = base_pin_name(&pin.name).trim().to_ascii_uppercase();
-            let mcu_category = if comp.kind == ComponentKind::Microcontroller {
-                Some(mcu_pin_category(&base_upper))
-            } else {
-                None
-            };
-            let required_model = match &comp.kind {
-                ComponentKind::Microcontroller => matches!(
-                    mcu_category,
-                    Some(McuPinCategory::Supply | McuPinCategory::Ground)
-                ),
-                ComponentKind::VoltageRegulator => true,
-                ComponentKind::OpAmp => {
-                    matches!(base_upper.as_str(), "VCC" | "VEE" | "VDD" | "VSS")
-                }
-                _ => false,
-            };
-            let mcu_io = mcu_category == Some(McuPinCategory::Io);
-            let i2c_role = cfg
-                .and_then(|c| c.pin_roles.get(&pin.pin_id).copied())
-                .map(|r| matches!(r, McuPinRole::I2cScl | McuPinRole::I2cSda))
-                .unwrap_or(false);
-            facts.insert(
-                addr,
-                PinFacts {
-                    ptype,
-                    required: required_model && !no_connect,
-                    mcu_io,
-                    supply: ptype == PinElectricalType::PowerIn && !no_connect,
-                    i2c_signal: i2c_role || has_scl_sda_token(&pin.name),
-                    is_no_connect: no_connect,
-                },
-            );
+                let base_upper = base_pin_name(&pin.name).trim().to_ascii_uppercase();
+                let mcu_category = if comp.kind == ComponentKind::Microcontroller {
+                    Some(mcu_pin_category(&base_upper))
+                } else {
+                    None
+                };
+                let required_model = match &comp.kind {
+                    ComponentKind::Microcontroller => matches!(
+                        mcu_category,
+                        Some(McuPinCategory::Supply | McuPinCategory::Ground)
+                    ),
+                    ComponentKind::VoltageRegulator => true,
+                    ComponentKind::OpAmp => {
+                        matches!(base_upper.as_str(), "VCC" | "VEE" | "VDD" | "VSS")
+                    }
+                    _ => false,
+                };
+                let mcu_io = mcu_category == Some(McuPinCategory::Io);
+                let i2c_role = cfg
+                    .and_then(|c| c.pin_roles.get(&pin.pin_id).copied())
+                    .map(|r| matches!(r, McuPinRole::I2cScl | McuPinRole::I2cSda))
+                    .unwrap_or(false);
+                facts.insert(
+                    gp,
+                    PinFacts {
+                        ptype,
+                        required: required_model && !no_connect,
+                        mcu_io,
+                        supply: ptype == PinElectricalType::PowerIn && !no_connect,
+                        i2c_signal: i2c_role || has_scl_sda_token(&pin.name),
+                        is_no_connect: no_connect,
+                    },
+                );
+            }
         }
     }
 
-    // ERC-001 (output conflict) and ERC-004 (wired NoConnect pin) reuse the
-    // existing `run_erc` engine. Its ERC-002/ERC-003 variants are not used.
-    for violation in run_erc(doc, &final_types) {
-        if violation.rule_id != "ERC-001" && violation.rule_id != "ERC-004" {
-            continue;
+    // ERC-001 (output conflict) and ERC-004 (wired NoConnect pin) evaluated
+    // directly over the project-wide connectivity groups, preserving the
+    // message and fix-hint wording of the single-sheet ERC engine.
+    for (gid, group) in conn.groups.iter().enumerate() {
+        let net_name = &group.net_name;
+        let outputs: Vec<&str> = group
+            .pins
+            .iter()
+            .filter(|gp| {
+                matches!(
+                    final_types.get(*gp),
+                    Some(PinElectricalType::Output | PinElectricalType::PowerOut)
+                )
+            })
+            .filter_map(|gp| pin_display.get(gp).map(String::as_str))
+            .collect();
+        if outputs.len() > 1 {
+            findings.push(ElectricalFinding {
+                rule_id: "ERC-001".into(),
+                severity: ErcSeverity::Error,
+                message: format!(
+                    "Output-to-output conflict on net '{net_name}': {}",
+                    outputs.join(", ")
+                ),
+                fix_hint: "Ensure only one Output or PowerOut pin drives each net.".into(),
+                target: net_target_for_group(&conn, &facts, gid, false, None),
+            });
         }
-        let target = erc_finding_target(doc, &conn, &facts, &violation);
-        findings.push(ElectricalFinding {
-            rule_id: violation.rule_id,
-            severity: violation.severity,
-            message: violation.message,
-            fix_hint: violation.fix_hint,
-            target,
-        });
+
+        if group.pins.len() > 1 {
+            for gp in &group.pins {
+                if final_types.get(gp) != Some(&PinElectricalType::NoConnect) {
+                    continue;
+                }
+                let lbl = pin_display.get(gp).map(String::as_str).unwrap_or("?");
+                findings.push(ElectricalFinding {
+                    rule_id: "ERC-004".into(),
+                    severity: ErcSeverity::Error,
+                    message: format!("NoConnect pin {lbl} is wired to net '{net_name}'"),
+                    fix_hint: "Remove the wire or NoConnect flag.".into(),
+                    target: net_target_for_group(&conn, &facts, gid, true, None),
+                });
+            }
+        }
     }
 
     // Supply pins per group, excluding power connectors (they supply rather
     // than consume) and ground groups.
-    let mut supply_groups: std::collections::BTreeMap<usize, Vec<usize>> =
-        std::collections::BTreeMap::new();
-    for comp in &doc.components {
-        if connectors.contains(&comp.id) {
-            continue;
-        }
-        for pin in comp.pins() {
-            let addr = PinAddress {
-                component_id: comp.id,
-                pin_id: pin.pin_id,
-            };
-            if let Some(fact) = facts.get(&addr) {
-                if fact.supply && !fact.is_no_connect {
-                    if let Some(&gid) = conn.pin_group.get(&addr) {
-                        let group = &conn.groups[gid];
-                        if !group.is_ground && (group.pins.len() > 1 || group.has_port) {
-                            supply_groups.entry(gid).or_default().push(comp.id);
+    let mut supply_groups: BTreeMap<usize, Vec<(String, usize)>> = BTreeMap::new();
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            if connectors.contains(&(sheet.sheet_id.clone(), comp.id)) {
+                continue;
+            }
+            for pin in comp.pins() {
+                let gp = ProjectPin::new(
+                    &sheet.sheet_id,
+                    PinAddress {
+                        component_id: comp.id,
+                        pin_id: pin.pin_id,
+                    },
+                );
+                if let Some(fact) = facts.get(&gp) {
+                    if fact.supply && !fact.is_no_connect {
+                        if let Some(&gid) = conn.pin_group.get(&gp) {
+                            let group = &conn.groups[gid];
+                            if !group.is_ground && (group.pins.len() > 1 || group.has_port) {
+                                supply_groups
+                                    .entry(gid)
+                                    .or_default()
+                                    .push((sheet.sheet_id.clone(), comp.id));
+                            }
                         }
                     }
                 }
@@ -849,40 +1040,51 @@ fn analyze(
         .map(|r| r.trim().to_ascii_uppercase())
         .filter(|r| !r.is_empty())
         .collect();
-    let mut sources: HashMap<usize, HashSet<Option<usize>>> = HashMap::new();
-    for comp in &doc.components {
-        for pin in comp.pins() {
-            let addr = PinAddress {
-                component_id: comp.id,
-                pin_id: pin.pin_id,
-            };
-            let Some(fact) = facts.get(&addr) else {
-                continue;
-            };
-            if fact.ptype == PinElectricalType::PowerOut && !fact.is_no_connect {
-                if let Some(&gid) = conn.pin_group.get(&addr) {
-                    if !conn.groups[gid].is_ground {
-                        sources.entry(gid).or_default().insert(Some(comp.id));
+    let mut sources: HashMap<usize, HashSet<Option<(String, usize)>>> = HashMap::new();
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            for pin in comp.pins() {
+                let gp = ProjectPin::new(
+                    &sheet.sheet_id,
+                    PinAddress {
+                        component_id: comp.id,
+                        pin_id: pin.pin_id,
+                    },
+                );
+                let Some(fact) = facts.get(&gp) else {
+                    continue;
+                };
+                if fact.ptype == PinElectricalType::PowerOut && !fact.is_no_connect {
+                    if let Some(&gid) = conn.pin_group.get(&gp) {
+                        if !conn.groups[gid].is_ground {
+                            sources
+                                .entry(gid)
+                                .or_default()
+                                .insert(Some((sheet.sheet_id.clone(), comp.id)));
+                        }
                     }
                 }
             }
-        }
-        if connectors.contains(&comp.id) {
-            for pin in comp.pins() {
-                let addr = PinAddress {
-                    component_id: comp.id,
-                    pin_id: pin.pin_id,
-                };
-                let Some(fact) = facts.get(&addr) else {
-                    continue;
-                };
-                let upper = base_pin_name(&pin.name).trim().to_ascii_uppercase();
-                if fact.is_no_connect || is_custom_ground_pin(&upper) {
-                    continue;
-                }
-                if let Some(&gid) = conn.pin_group.get(&addr) {
-                    if !conn.groups[gid].is_ground {
-                        sources.entry(gid).or_default().insert(None);
+            if connectors.contains(&(sheet.sheet_id.clone(), comp.id)) {
+                for pin in comp.pins() {
+                    let gp = ProjectPin::new(
+                        &sheet.sheet_id,
+                        PinAddress {
+                            component_id: comp.id,
+                            pin_id: pin.pin_id,
+                        },
+                    );
+                    let Some(fact) = facts.get(&gp) else {
+                        continue;
+                    };
+                    let upper = base_pin_name(&pin.name).trim().to_ascii_uppercase();
+                    if fact.is_no_connect || is_custom_ground_pin(&upper) {
+                        continue;
+                    }
+                    if let Some(&gid) = conn.pin_group.get(&gp) {
+                        if !conn.groups[gid].is_ground {
+                            sources.entry(gid).or_default().insert(None);
+                        }
                     }
                 }
             }
@@ -901,13 +1103,16 @@ fn analyze(
         }
     }
 
-    let powered_by_other = |gid: usize, comp_id: usize| -> bool {
+    let powered_by_other = |gid: usize, sheet_id: &str, comp_id: usize| -> bool {
         sources
             .get(&gid)
             .map(|owners| {
-                owners
-                    .iter()
-                    .any(|owner| owner.is_none_or(|owner_id| owner_id != comp_id))
+                owners.iter().any(|owner| match owner {
+                    None => true,
+                    Some((owner_sheet, owner_id)) => {
+                        owner_sheet != sheet_id || *owner_id != comp_id
+                    }
+                })
             })
             .unwrap_or(false)
     };
@@ -919,77 +1124,47 @@ fn analyze(
     };
 
     // ERC-002: Unpowered IC.
-    for comp in &doc.components {
-        if connectors.contains(&comp.id) {
-            continue;
-        }
-        let mut supply_pin_names = Vec::new();
-        let mut powered = false;
-        for pin in comp.pins() {
-            let addr = PinAddress {
-                component_id: comp.id,
-                pin_id: pin.pin_id,
-            };
-            let Some(fact) = facts.get(&addr) else {
-                continue;
-            };
-            if !fact.supply || fact.is_no_connect {
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            if connectors.contains(&(sheet.sheet_id.clone(), comp.id)) {
                 continue;
             }
-            supply_pin_names.push(base_pin_name(&pin.name).to_string());
-            if let Some(&gid) = conn.pin_group.get(&addr) {
-                if powered_by_other(gid, comp.id) {
-                    powered = true;
+            let mut supply_pin_names = Vec::new();
+            let mut powered = false;
+            for pin in comp.pins() {
+                let gp = ProjectPin::new(
+                    &sheet.sheet_id,
+                    PinAddress {
+                        component_id: comp.id,
+                        pin_id: pin.pin_id,
+                    },
+                );
+                let Some(fact) = facts.get(&gp) else {
+                    continue;
+                };
+                if !fact.supply || fact.is_no_connect {
+                    continue;
+                }
+                supply_pin_names.push(base_pin_name(&pin.name).to_string());
+                if let Some(&gid) = conn.pin_group.get(&gp) {
+                    if powered_by_other(gid, &sheet.sheet_id, comp.id) {
+                        powered = true;
+                    }
                 }
             }
-        }
-        if !supply_pin_names.is_empty() && !powered {
-            supply_pin_names.sort();
-            findings.push(ElectricalFinding {
-                rule_id: "ERC-002".into(),
-                severity: ErcSeverity::Error,
-                message: format!(
-                    "IC {} is unpowered; supply pin(s) {} are not connected to a power source",
-                    comp.ref_des,
-                    supply_pin_names.join(", ")
-                ),
-                fix_hint: "Connect a supply pin to a regulator output, power connector, voltage source, or power rail symbol.".into(),
-                target: FindingTarget::Component {
-                    component_id: comp.id,
-                    ref_des: comp.ref_des.clone(),
-                },
-            });
-        }
-    }
-
-    // ERC-003: Unconnected required pin.
-    for comp in &doc.components {
-        for pin in comp.pins() {
-            let addr = PinAddress {
-                component_id: comp.id,
-                pin_id: pin.pin_id,
-            };
-            let Some(fact) = facts.get(&addr) else {
-                continue;
-            };
-            if !fact.required || fact.is_no_connect {
-                continue;
-            }
-            let Some(&gid) = conn.pin_group.get(&addr) else {
-                continue;
-            };
-            let connected = conn.groups[gid].pins.len() > 1 || conn.groups[gid].has_port;
-            if !connected {
+            if !supply_pin_names.is_empty() && !powered {
+                supply_pin_names.sort();
                 findings.push(ElectricalFinding {
-                    rule_id: "ERC-003".into(),
+                    rule_id: "ERC-002".into(),
                     severity: ErcSeverity::Error,
                     message: format!(
-                        "Required pin {}:{} is unconnected",
-                        comp.ref_des,
-                        base_pin_name(&pin.name)
+                        "IC {} is unpowered; supply pin(s) {} are not connected to a power source",
+                        component_message_ref(&sheet.sheet_id, comp),
+                        supply_pin_names.join(", ")
                     ),
-                    fix_hint: "Connect required power, ground, and regulator pins, or mark intentionally unused pins as NoConnect.".into(),
+                    fix_hint: "Connect a supply pin to a regulator output, power connector, voltage source, or power rail symbol.".into(),
                     target: FindingTarget::Component {
+                        sheet_id: sheet.sheet_id.clone(),
                         component_id: comp.id,
                         ref_des: comp.ref_des.clone(),
                     },
@@ -998,47 +1173,96 @@ fn analyze(
         }
     }
 
+    // ERC-003: Unconnected required pin.
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            for pin in comp.pins() {
+                let gp = ProjectPin::new(
+                    &sheet.sheet_id,
+                    PinAddress {
+                        component_id: comp.id,
+                        pin_id: pin.pin_id,
+                    },
+                );
+                let Some(fact) = facts.get(&gp) else {
+                    continue;
+                };
+                if !fact.required || fact.is_no_connect {
+                    continue;
+                }
+                let Some(&gid) = conn.pin_group.get(&gp) else {
+                    continue;
+                };
+                let connected = conn.groups[gid].pins.len() > 1 || conn.groups[gid].has_port;
+                if !connected {
+                    findings.push(ElectricalFinding {
+                        rule_id: "ERC-003".into(),
+                        severity: ErcSeverity::Error,
+                        message: format!(
+                            "Required pin {}:{} on {} is unconnected",
+                            comp.ref_des,
+                            base_pin_name(&pin.name),
+                            component_message_ref(&sheet.sheet_id, comp)
+                        ),
+                        fix_hint: "Connect required power, ground, and regulator pins, or mark intentionally unused pins as NoConnect.".into(),
+                        target: FindingTarget::Component {
+                            sheet_id: sheet.sheet_id.clone(),
+                            component_id: comp.id,
+                            ref_des: comp.ref_des.clone(),
+                        },
+                    });
+                }
+            }
+        }
+    }
+
     // ERC-005: Unused MCU I/O (warning, one finding per MCU).
-    for comp in &doc.components {
-        if comp.kind != ComponentKind::Microcontroller {
-            continue;
-        }
-        let mut unused = Vec::new();
-        for pin in comp.pins() {
-            let addr = PinAddress {
-                component_id: comp.id,
-                pin_id: pin.pin_id,
-            };
-            let Some(fact) = facts.get(&addr) else {
-                continue;
-            };
-            if !fact.mcu_io || fact.is_no_connect {
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            if comp.kind != ComponentKind::Microcontroller {
                 continue;
             }
-            let Some(&gid) = conn.pin_group.get(&addr) else {
-                continue;
-            };
-            let connected = conn.groups[gid].pins.len() > 1 || conn.groups[gid].has_port;
-            if !connected {
-                unused.push(base_pin_name(&pin.name).to_string());
+            let mut unused = Vec::new();
+            for pin in comp.pins() {
+                let gp = ProjectPin::new(
+                    &sheet.sheet_id,
+                    PinAddress {
+                        component_id: comp.id,
+                        pin_id: pin.pin_id,
+                    },
+                );
+                let Some(fact) = facts.get(&gp) else {
+                    continue;
+                };
+                if !fact.mcu_io || fact.is_no_connect {
+                    continue;
+                }
+                let Some(&gid) = conn.pin_group.get(&gp) else {
+                    continue;
+                };
+                let connected = conn.groups[gid].pins.len() > 1 || conn.groups[gid].has_port;
+                if !connected {
+                    unused.push(base_pin_name(&pin.name).to_string());
+                }
             }
-        }
-        if !unused.is_empty() {
-            findings.push(ElectricalFinding {
-                rule_id: "ERC-005".into(),
-                severity: ErcSeverity::Warning,
-                message: format!(
-                    "MCU {} has {} unused I/O pin(s): {}",
-                    comp.ref_des,
-                    unused.len(),
-                    unused.join(", ")
-                ),
-                fix_hint: "Mark unused MCU pins as NoConnect (NC) or connect them to their intended circuit.".into(),
-                target: FindingTarget::Component {
-                    component_id: comp.id,
-                    ref_des: comp.ref_des.clone(),
-                },
-            });
+            if !unused.is_empty() {
+                findings.push(ElectricalFinding {
+                    rule_id: "ERC-005".into(),
+                    severity: ErcSeverity::Warning,
+                    message: format!(
+                        "MCU {} has {} unused I/O pin(s): {}",
+                        component_message_ref(&sheet.sheet_id, comp),
+                        unused.len(),
+                        unused.join(", ")
+                    ),
+                    fix_hint: "Mark unused MCU pins as NoConnect (NC) or connect them to their intended circuit.".into(),
+                    target: FindingTarget::Component {
+                        sheet_id: sheet.sheet_id.clone(),
+                        component_id: comp.id,
+                        ref_des: comp.ref_des.clone(),
+                    },
+                });
+            }
         }
     }
 
@@ -1056,27 +1280,33 @@ fn analyze(
         });
     }
 
-    // ERC-007: Duplicate reference designator.
-    let mut refs: std::collections::BTreeMap<String, Vec<(usize, String)>> =
-        std::collections::BTreeMap::new();
-    for comp in &doc.components {
-        let name = comp.ref_des.trim();
-        if name.is_empty() {
-            continue;
+    // ERC-007: Duplicate reference designator (project-wide across sheets).
+    let mut refs: BTreeMap<String, Vec<(String, usize, String)>> = BTreeMap::new();
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            let name = comp.ref_des.trim();
+            if name.is_empty() {
+                continue;
+            }
+            refs.entry(name.to_ascii_lowercase()).or_default().push((
+                sheet.sheet_id.clone(),
+                comp.id,
+                comp.ref_des.clone(),
+            ));
         }
-        refs.entry(name.to_ascii_lowercase())
-            .or_default()
-            .push((comp.id, comp.ref_des.clone()));
     }
     for items in refs.values() {
         if items.len() > 1 {
-            let (first_id, first_name) = items[0].clone();
-            let ids: Vec<String> = items.iter().map(|(id, _)| id.to_string()).collect();
+            let (first_sheet, first_id, first_name) = items[0].clone();
+            let ids: Vec<String> = items
+                .iter()
+                .map(|(sheet_id, id, _)| format!("{sheet_id}#{id}"))
+                .collect();
             findings.push(ElectricalFinding {
                 rule_id: "ERC-007".into(),
                 severity: ErcSeverity::Error,
                 message: format!(
-                    "Duplicate reference designator '{}' used by {} components (ids: {})",
+                    "Duplicate reference designator '{}' used by {} components (sheet#id: {})",
                     first_name,
                     items.len(),
                     ids.join(", ")
@@ -1084,6 +1314,7 @@ fn analyze(
                 fix_hint: "Assign each component a unique reference designator before layout."
                     .into(),
                 target: FindingTarget::Component {
+                    sheet_id: first_sheet,
                     component_id: first_id,
                     ref_des: first_name,
                 },
@@ -1092,67 +1323,81 @@ fn analyze(
     }
 
     // ERC-008: Missing footprint.
-    for comp in &doc.components {
-        if matches!(
-            comp.kind,
-            ComponentKind::Ground
-                | ComponentKind::VoltageSource
-                | ComponentKind::CurrentSource
-                | ComponentKind::CurrentProbe
-        ) {
-            continue;
-        }
-        let has_footprint = comp
-            .props
-            .footprint_name
-            .as_deref()
-            .map(|name| !name.trim().is_empty())
-            .unwrap_or(false);
-        if !has_footprint {
-            findings.push(ElectricalFinding {
-                rule_id: "ERC-008".into(),
-                severity: ErcSeverity::Error,
-                message: format!(
-                    "Component {} ({}) has no footprint assigned",
-                    comp.ref_des,
-                    comp.kind.display_name()
-                ),
-                fix_hint: "Assign a PCB footprint to the component before transferring to layout."
-                    .into(),
-                target: FindingTarget::Component {
-                    component_id: comp.id,
-                    ref_des: comp.ref_des.clone(),
-                },
-            });
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            if matches!(
+                comp.kind,
+                ComponentKind::Ground
+                    | ComponentKind::VoltageSource
+                    | ComponentKind::CurrentSource
+                    | ComponentKind::CurrentProbe
+            ) {
+                continue;
+            }
+            let has_footprint = comp
+                .props
+                .footprint_name
+                .as_deref()
+                .map(|name| !name.trim().is_empty())
+                .unwrap_or(false);
+            if !has_footprint {
+                findings.push(ElectricalFinding {
+                    rule_id: "ERC-008".into(),
+                    severity: ErcSeverity::Error,
+                    message: format!(
+                        "Component {} ({}) has no footprint assigned",
+                        component_message_ref(&sheet.sheet_id, comp),
+                        comp.kind.display_name()
+                    ),
+                    fix_hint:
+                        "Assign a PCB footprint to the component before transferring to layout."
+                            .into(),
+                    target: FindingTarget::Component {
+                        sheet_id: sheet.sheet_id.clone(),
+                        component_id: comp.id,
+                        ref_des: comp.ref_des.clone(),
+                    },
+                });
+            }
         }
     }
 
     // ERC-009: Missing decoupling (warning). Count capacitors between each
     // supply net and ground against the number of supply pins on that net.
+    // Cross-sheet connectivity means a decoupling capacitor on another sheet
+    // connected to the same supply/ground nets counts.
     let mut capacitor_links: Vec<(usize, usize)> = Vec::new();
-    for comp in &doc.components {
-        if comp.kind != ComponentKind::Capacitor {
-            continue;
-        }
-        let pins = comp.pins();
-        if pins.len() < 2 {
-            continue;
-        }
-        let a = PinAddress {
-            component_id: comp.id,
-            pin_id: pins[0].pin_id,
-        };
-        let b = PinAddress {
-            component_id: comp.id,
-            pin_id: pins[1].pin_id,
-        };
-        if facts.get(&a).map(|f| f.is_no_connect).unwrap_or(false)
-            || facts.get(&b).map(|f| f.is_no_connect).unwrap_or(false)
-        {
-            continue;
-        }
-        if let (Some(&ga), Some(&gb)) = (conn.pin_group.get(&a), conn.pin_group.get(&b)) {
-            capacitor_links.push((ga, gb));
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            if comp.kind != ComponentKind::Capacitor {
+                continue;
+            }
+            let pins = comp.pins();
+            if pins.len() < 2 {
+                continue;
+            }
+            let a = ProjectPin::new(
+                &sheet.sheet_id,
+                PinAddress {
+                    component_id: comp.id,
+                    pin_id: pins[0].pin_id,
+                },
+            );
+            let b = ProjectPin::new(
+                &sheet.sheet_id,
+                PinAddress {
+                    component_id: comp.id,
+                    pin_id: pins[1].pin_id,
+                },
+            );
+            if facts.get(&a).map(|f| f.is_no_connect).unwrap_or(false)
+                || facts.get(&b).map(|f| f.is_no_connect).unwrap_or(false)
+            {
+                continue;
+            }
+            if let (Some(&ga), Some(&gb)) = (conn.pin_group.get(&a), conn.pin_group.get(&b)) {
+                capacitor_links.push((ga, gb));
+            }
         }
     }
     for (gid, supply_components) in &supply_groups {
@@ -1166,6 +1411,10 @@ fn analyze(
             .count();
         if cap_count < supply_count {
             let group = &conn.groups[*gid];
+            let (anchor_sheet, anchor_id) = supply_components
+                .first()
+                .map(|(sheet_id, comp_id)| (Some(sheet_id.clone()), Some(*comp_id)))
+                .unwrap_or((None, None));
             findings.push(ElectricalFinding {
                 rule_id: "ERC-009".into(),
                 severity: ErcSeverity::Warning,
@@ -1177,8 +1426,9 @@ fn analyze(
                 ),
                 fix_hint: "Add one decoupling capacitor per supply pin, placed close to each supply pin and returned to ground.".into(),
                 target: FindingTarget::Net {
+                    sheet_id: anchor_sheet,
                     net_name: group.net_name.clone(),
-                    component_id: supply_components.first().copied(),
+                    component_id: anchor_id,
                 },
             });
         }
@@ -1186,29 +1436,37 @@ fn analyze(
 
     // ERC-010: Missing pull-up (warning) for I2C/open-drain/open-emitter nets.
     let mut resistor_links: Vec<(usize, usize)> = Vec::new();
-    for comp in &doc.components {
-        if comp.kind != ComponentKind::Resistor {
-            continue;
-        }
-        let pins = comp.pins();
-        if pins.len() < 2 {
-            continue;
-        }
-        let a = PinAddress {
-            component_id: comp.id,
-            pin_id: pins[0].pin_id,
-        };
-        let b = PinAddress {
-            component_id: comp.id,
-            pin_id: pins[1].pin_id,
-        };
-        if facts.get(&a).map(|f| f.is_no_connect).unwrap_or(false)
-            || facts.get(&b).map(|f| f.is_no_connect).unwrap_or(false)
-        {
-            continue;
-        }
-        if let (Some(&ga), Some(&gb)) = (conn.pin_group.get(&a), conn.pin_group.get(&b)) {
-            resistor_links.push((ga, gb));
+    for sheet in &multi.sheets {
+        for comp in &sheet.doc.components {
+            if comp.kind != ComponentKind::Resistor {
+                continue;
+            }
+            let pins = comp.pins();
+            if pins.len() < 2 {
+                continue;
+            }
+            let a = ProjectPin::new(
+                &sheet.sheet_id,
+                PinAddress {
+                    component_id: comp.id,
+                    pin_id: pins[0].pin_id,
+                },
+            );
+            let b = ProjectPin::new(
+                &sheet.sheet_id,
+                PinAddress {
+                    component_id: comp.id,
+                    pin_id: pins[1].pin_id,
+                },
+            );
+            if facts.get(&a).map(|f| f.is_no_connect).unwrap_or(false)
+                || facts.get(&b).map(|f| f.is_no_connect).unwrap_or(false)
+            {
+                continue;
+            }
+            if let (Some(&ga), Some(&gb)) = (conn.pin_group.get(&a), conn.pin_group.get(&b)) {
+                resistor_links.push((ga, gb));
+            }
         }
     }
     for (gid, group) in conn.groups.iter().enumerate() {
@@ -1222,9 +1480,9 @@ fn analyze(
         let mut needs_pullup =
             has_scl_sda_token(&group.net_name) || group.labels.iter().any(|l| has_scl_sda_token(l));
         if !needs_pullup {
-            needs_pullup = group.pins.iter().any(|addr| {
+            needs_pullup = group.pins.iter().any(|gp| {
                 facts
-                    .get(addr)
+                    .get(gp)
                     .map(|f| {
                         f.i2c_signal
                             || matches!(
@@ -1246,9 +1504,9 @@ fn analyze(
             let anchor = group
                 .pins
                 .iter()
-                .find(|addr| {
+                .find(|gp| {
                     facts
-                        .get(addr)
+                        .get(*gp)
                         .map(|f| {
                             f.i2c_signal
                                 || matches!(
@@ -1259,8 +1517,10 @@ fn analyze(
                         })
                         .unwrap_or(false)
                 })
-                .or_else(|| group.pins.first())
-                .map(|addr| addr.component_id);
+                .or_else(|| group.pins.first());
+            let (anchor_sheet, anchor_id) = anchor
+                .map(|gp| (Some(gp.sheet_id.clone()), Some(gp.addr.component_id)))
+                .unwrap_or((None, None));
             findings.push(ElectricalFinding {
                 rule_id: "ERC-010".into(),
                 severity: ErcSeverity::Warning,
@@ -1270,8 +1530,9 @@ fn analyze(
                 ),
                 fix_hint: "Add a pull-up resistor from the I2C/open-drain net to the supply rail (for example 4.7k to 3V3).".into(),
                 target: FindingTarget::Net {
+                    sheet_id: anchor_sheet,
                     net_name: group.net_name.clone(),
-                    component_id: anchor,
+                    component_id: anchor_id,
                 },
             });
         }
@@ -1294,6 +1555,7 @@ fn analyze(
 mod tests {
     use super::*;
     use crate::components::ComponentKind;
+    use crate::schematic::{NetLabelScope, PortDirection};
     use std::collections::HashMap;
 
     fn addr(component_id: usize, pin_id: usize) -> PinAddress {
@@ -1806,6 +2068,191 @@ mod tests {
         // Findings are deterministic across runs.
         let again = run_electrical_rules_default(&doc, None);
         assert_eq!(report, again);
+    }
+
+    #[test]
+    fn multi_sheet_erc_keeps_same_component_id_distinct_and_targets_owning_sheet() {
+        let mut sheet_a = SchematicDocument::new("Main");
+        add_ground(&mut sheet_a);
+        let comp_a = sheet_a.add_component(ComponentKind::Resistor, 0.0, 0.0);
+        comp_mut(&mut sheet_a, comp_a).ref_des = "R1".into();
+
+        let mut sheet_b = SchematicDocument::new("Power");
+        add_ground(&mut sheet_b);
+        let comp_b = sheet_b.add_component(ComponentKind::Resistor, 0.0, 0.0);
+        comp_mut(&mut sheet_b, comp_b).ref_des = "R1".into();
+        assert_eq!(comp_a, comp_b, "both sheets start component IDs at 0");
+
+        let mut multi = MultiSheetSchematic::new();
+        multi.add_sheet("sheet_a", "Main", sheet_a);
+        multi.add_sheet("sheet_b", "Power", sheet_b);
+
+        let report = run_project_electrical_rules_default(&multi, None);
+
+        let duplicates = report.findings_for_rule("ERC-007");
+        assert!(
+            duplicates.iter().any(|f| f.target
+                == FindingTarget::Component {
+                    sheet_id: "sheet_a".into(),
+                    component_id: comp_a,
+                    ref_des: "R1".into(),
+                }),
+            "{:?}",
+            report.findings
+        );
+        let r1_duplicate = duplicates
+            .iter()
+            .find(|f| {
+                f.target
+                    == FindingTarget::Component {
+                        sheet_id: "sheet_a".into(),
+                        component_id: comp_a,
+                        ref_des: "R1".into(),
+                    }
+            })
+            .expect("R1 duplicate finding");
+        assert_eq!(r1_duplicate.severity, ErcSeverity::Error);
+        assert!(r1_duplicate.message.contains(&format!("sheet_a#{comp_a}")));
+        assert!(r1_duplicate.message.contains(&format!("sheet_b#{comp_b}")));
+
+        let footprints = report.findings_for_rule("ERC-008");
+        assert_eq!(footprints.len(), 2, "{:?}", report.findings);
+        let targets: Vec<&FindingTarget> = footprints.iter().map(|f| &f.target).collect();
+        let expected_a = FindingTarget::Component {
+            sheet_id: "sheet_a".into(),
+            component_id: comp_a,
+            ref_des: "R1".into(),
+        };
+        let expected_b = FindingTarget::Component {
+            sheet_id: "sheet_b".into(),
+            component_id: comp_b,
+            ref_des: "R1".into(),
+        };
+        assert!(targets.contains(&&expected_a), "{:?}", targets);
+        assert!(targets.contains(&&expected_b), "{:?}", targets);
+        assert!(footprints.iter().all(|f| f.target.sheet_id().is_some()));
+
+        assert_eq!(
+            report,
+            run_project_electrical_rules_default(&multi, None),
+            "multi-sheet ERC must be deterministic"
+        );
+    }
+
+    fn output_sheet_with_local_label(
+        title: &str,
+        ref_des: &str,
+    ) -> (SchematicDocument, usize, usize) {
+        let mut doc = SchematicDocument::new(title);
+        add_ground(&mut doc);
+        let comp = doc.add_component(ComponentKind::Resistor, 0.0, 0.0);
+        comp_mut(&mut doc, comp).ref_des = ref_des.into();
+        set_footprint(&mut doc, comp, "R_0603");
+        let pin = pin_index(&doc, comp, "1");
+        attach(&mut doc, comp, pin, "SIG");
+        (doc, comp, pin)
+    }
+
+    fn output_overrides(
+        sheet_a: (&str, usize, usize),
+        sheet_b: (&str, usize, usize),
+    ) -> HashMap<(String, PinAddress), PinElectricalType> {
+        let mut overrides = HashMap::new();
+        overrides.insert(
+            (sheet_a.0.to_string(), addr(sheet_a.1, sheet_a.2)),
+            PinElectricalType::Output,
+        );
+        overrides.insert(
+            (sheet_b.0.to_string(), addr(sheet_b.1, sheet_b.2)),
+            PinElectricalType::Output,
+        );
+        overrides
+    }
+
+    #[test]
+    fn multi_sheet_local_labels_stay_isolated_while_global_labels_connect() {
+        let (sheet_a, comp_a, pin_a) = output_sheet_with_local_label("Main", "R1");
+        let (sheet_b, comp_b, pin_b) = output_sheet_with_local_label("Power", "R2");
+        let overrides = output_overrides(("sheet_a", comp_a, pin_a), ("sheet_b", comp_b, pin_b));
+
+        let mut multi = MultiSheetSchematic::new();
+        multi.add_sheet("sheet_a", "Main", sheet_a);
+        multi.add_sheet("sheet_b", "Power", sheet_b);
+
+        let local = run_project_electrical_rules(&multi, None, &overrides);
+        assert!(
+            local.findings_for_rule("ERC-001").is_empty(),
+            "sheet-local labels with the same text must stay isolated: {:?}",
+            local.findings
+        );
+
+        for sheet in &mut multi.sheets {
+            for label in &mut sheet.doc.net_labels {
+                if label.text == "SIG" {
+                    label.scope = NetLabelScope::Global;
+                }
+            }
+        }
+        let global = run_project_electrical_rules(&multi, None, &overrides);
+        let conflicts = global.findings_for_rule("ERC-001");
+        assert_eq!(conflicts.len(), 1, "{:?}", global.findings);
+        assert_eq!(conflicts[0].severity, ErcSeverity::Error);
+        assert_eq!(
+            conflicts[0].target,
+            FindingTarget::Net {
+                sheet_id: Some("sheet_a".into()),
+                net_name: "SIG".into(),
+                component_id: Some(comp_a),
+            }
+        );
+    }
+
+    #[test]
+    fn multi_sheet_hierarchical_ports_connect_by_name_across_sheets() {
+        let mut sheet_a = SchematicDocument::new("Main");
+        add_ground(&mut sheet_a);
+        let comp_a = sheet_a.add_component(ComponentKind::Resistor, 0.0, 0.0);
+        comp_mut(&mut sheet_a, comp_a).ref_des = "R1".into();
+        set_footprint(&mut sheet_a, comp_a, "R_0603");
+        let pin_a = pin_index(&sheet_a, comp_a, "1");
+        sheet_a.add_port(
+            "BUS_SIG",
+            PortDirection::Output,
+            0.0,
+            0.0,
+            Some(addr(comp_a, pin_a)),
+        );
+
+        let mut sheet_b = SchematicDocument::new("Power");
+        add_ground(&mut sheet_b);
+        let comp_b = sheet_b.add_component(ComponentKind::Resistor, 0.0, 0.0);
+        comp_mut(&mut sheet_b, comp_b).ref_des = "R2".into();
+        set_footprint(&mut sheet_b, comp_b, "R_0603");
+        let pin_b = pin_index(&sheet_b, comp_b, "1");
+        sheet_b.add_port(
+            "BUS_SIG",
+            PortDirection::Input,
+            0.0,
+            0.0,
+            Some(addr(comp_b, pin_b)),
+        );
+
+        let mut multi = MultiSheetSchematic::new();
+        multi.add_sheet("sheet_a", "Main", sheet_a);
+        multi.add_sheet("sheet_b", "Power", sheet_b);
+        let overrides = output_overrides(("sheet_a", comp_a, pin_a), ("sheet_b", comp_b, pin_b));
+        let report = run_project_electrical_rules(&multi, None, &overrides);
+        let conflicts = report.findings_for_rule("ERC-001");
+        assert_eq!(conflicts.len(), 1, "{:?}", report.findings);
+        assert_eq!(
+            conflicts[0].target,
+            FindingTarget::Net {
+                sheet_id: Some("sheet_a".into()),
+                net_name: "BUS_SIG".into(),
+                component_id: Some(comp_a),
+            }
+        );
+        assert_eq!(report.findings_for_rule("ERC-006").len(), 0);
     }
 
     #[test]

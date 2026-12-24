@@ -7,10 +7,81 @@
 //! isolation.
 
 use crate::traceability::CheckRef;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
+use std::fmt;
 use std::path::Path;
 use thiserror::Error;
+
+/// Stable identity of a schematic component across all project sheets.
+///
+/// Component IDs are only unique within one sheet, so every persisted link and
+/// cross-sheet reference uses both the sheet ID and the component ID.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ComponentKey {
+    pub sheet_id: String,
+    pub component_id: usize,
+}
+
+impl ComponentKey {
+    pub fn new(sheet_id: impl Into<String>, component_id: usize) -> Self {
+        Self {
+            sheet_id: sheet_id.into(),
+            component_id,
+        }
+    }
+}
+
+impl fmt::Display for ComponentKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}#{}", self.sheet_id, self.component_id)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawComponentKey {
+    Key(ComponentKey),
+    LegacyId(usize),
+    Text(String),
+}
+
+fn parse_component_key(raw: RawComponentKey) -> Result<ComponentKey, String> {
+    match raw {
+        RawComponentKey::Key(key) => Ok(key),
+        RawComponentKey::LegacyId(component_id) => Ok(ComponentKey::new("sheet_1", component_id)),
+        RawComponentKey::Text(text) => {
+            let trimmed = text.trim();
+            if let Ok(component_id) = trimmed.parse::<usize>() {
+                return Ok(ComponentKey::new("sheet_1", component_id));
+            }
+            let mut parts = trimmed.rsplitn(2, ['#', ':']);
+            let id_text = parts.next().unwrap_or("");
+            let sheet_id = parts.next().unwrap_or("sheet_1").trim();
+            let component_id = id_text
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| format!("invalid component link '{text}'"))?;
+            let sheet_id = if sheet_id.is_empty() {
+                "sheet_1"
+            } else {
+                sheet_id
+            };
+            Ok(ComponentKey::new(sheet_id, component_id))
+        }
+    }
+}
+
+fn deserialize_component_keys<'de, D>(deserializer: D) -> Result<Vec<ComponentKey>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = Vec::<RawComponentKey>::deserialize(deserializer)?;
+    raw.into_iter()
+        .map(parse_component_key)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(serde::de::Error::custom)
+}
 
 /// Lifecycle state of a requirement (not the result of running a check).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -238,11 +309,12 @@ impl BlockDiagram {
 
 /// One engineering requirement.
 ///
-/// `linked_components` contains stable schematic component IDs
-/// (`SchematicComponent::id`), not reference designators, so renaming `R1` to
-/// `R5` does not break a link. `linked_checks` contains structured `CheckRef`s
-/// from the real check/test catalog; arbitrary free text is not accepted as a
-/// verified check.
+/// `linked_components` contains stable sheet-scoped component keys
+/// (`sheet_id` + `SchematicComponent::id`), not reference designators, so
+/// renaming `R1` to `R5` does not break a link and components with the same
+/// numeric ID on different sheets remain distinct. `linked_checks` contains
+/// structured `CheckRef`s from the real check/test catalog; arbitrary free
+/// text is not accepted as a verified check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Requirement {
     pub id: String,
@@ -253,8 +325,8 @@ pub struct Requirement {
     pub status: RequirementStatus,
     #[serde(default)]
     pub block_diagram: BlockDiagram,
-    #[serde(default)]
-    pub linked_components: Vec<usize>,
+    #[serde(default, deserialize_with = "deserialize_component_keys")]
+    pub linked_components: Vec<ComponentKey>,
     #[serde(default)]
     pub linked_checks: Vec<CheckRef>,
 }
@@ -286,18 +358,19 @@ impl Requirement {
         self
     }
 
-    /// Link a stable component ID. Returns `true` when a new link was added.
-    pub fn link_component(&mut self, component_id: usize) -> bool {
-        if self.linked_components.contains(&component_id) {
+    /// Link a stable sheet-scoped component key. Returns `true` when a new
+    /// link was added.
+    pub fn link_component(&mut self, key: ComponentKey) -> bool {
+        if self.linked_components.contains(&key) {
             return false;
         }
-        self.linked_components.push(component_id);
+        self.linked_components.push(key);
         true
     }
 
-    pub fn unlink_component(&mut self, component_id: usize) -> bool {
+    pub fn unlink_component(&mut self, key: &ComponentKey) -> bool {
         let before = self.linked_components.len();
-        self.linked_components.retain(|id| *id != component_id);
+        self.linked_components.retain(|linked| linked != key);
         self.linked_components.len() != before
     }
 
@@ -383,15 +456,15 @@ impl RequirementPlan {
         self.requirements.iter_mut().find(|r| r.id == id)
     }
 
-    pub fn link_component(&mut self, requirement_id: &str, component_id: usize) -> bool {
+    pub fn link_component(&mut self, requirement_id: &str, key: ComponentKey) -> bool {
         self.requirement_mut(requirement_id)
-            .map(|r| r.link_component(component_id))
+            .map(|r| r.link_component(key))
             .unwrap_or(false)
     }
 
-    pub fn unlink_component(&mut self, requirement_id: &str, component_id: usize) -> bool {
+    pub fn unlink_component(&mut self, requirement_id: &str, key: &ComponentKey) -> bool {
         self.requirement_mut(requirement_id)
-            .map(|r| r.unlink_component(component_id))
+            .map(|r| r.unlink_component(key))
             .unwrap_or(false)
     }
 
@@ -489,9 +562,12 @@ mod tests {
         )
         .with_status(RequirementStatus::Approved)
         .with_block_diagram(sample_diagram());
-        req.link_component(7);
-        req.link_component(11);
-        assert!(!req.link_component(7), "duplicate component link ignored");
+        req.link_component(ComponentKey::new("sheet_1", 7));
+        req.link_component(ComponentKey::new("sheet_1", 11));
+        assert!(
+            !req.link_component(ComponentKey::new("sheet_1", 7)),
+            "duplicate component link ignored"
+        );
         req.link_check(CheckRef::erc("ERC-008"));
         req.link_check(CheckRef::validation("Voltage Divider"));
         assert!(!req.link_check(CheckRef::erc("ERC-008")));
@@ -509,7 +585,13 @@ mod tests {
         let parsed_req = parsed.requirement("REQ-001").unwrap();
         assert_eq!(parsed_req.status, RequirementStatus::Approved);
         assert_eq!(parsed_req.limit, "<= 15 mA @ 3.3 V, 25 C");
-        assert_eq!(parsed_req.linked_components, vec![7, 11]);
+        assert_eq!(
+            parsed_req.linked_components,
+            vec![
+                ComponentKey::new("sheet_1", 7),
+                ComponentKey::new("sheet_1", 11)
+            ]
+        );
         assert_eq!(
             parsed_req.linked_checks,
             vec![
@@ -595,10 +677,11 @@ mod tests {
         plan.add_requirement(Requirement::new("REQ-001", "Reset timing", ">= 100 us"))
             .unwrap();
         assert_eq!(plan.suggest_next_id(), "REQ-002");
-        assert!(plan.link_component("REQ-001", 42));
-        assert!(!plan.link_component("REQ-001", 42));
+        let key = ComponentKey::new("sheet_2", 42);
+        assert!(plan.link_component("REQ-001", key.clone()));
+        assert!(!plan.link_component("REQ-001", key.clone()));
         assert!(plan.link_check("REQ-001", CheckRef::erc("ERC-006")));
-        assert!(!plan.unlink_component("REQ-001", 99));
+        assert!(!plan.unlink_component("REQ-001", &ComponentKey::new("sheet_1", 42)));
         assert!(plan.unlink_check("REQ-001", &CheckRef::erc("ERC-006")));
         assert!(!plan.unlink_check("missing", &CheckRef::erc("ERC-006")));
 
@@ -609,9 +692,19 @@ mod tests {
         assert_eq!(loaded, plan);
         assert_eq!(
             loaded.requirement("REQ-001").unwrap().linked_components,
-            vec![42]
+            vec![key]
         );
         assert!(RequirementPlan::load_from_path(&dir.path().join("nope.toml")).is_err());
+
+        // Legacy numeric links resolve onto the default sheet.
+        let legacy = RequirementPlan::from_toml_str(
+            "title = \"Legacy\"\n[[requirements]]\nid = \"REQ-001\"\ndescription = \"d\"\nlimit = \"l\"\nlinked_components = [7]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            legacy.requirement("REQ-001").unwrap().linked_components,
+            vec![ComponentKey::new("sheet_1", 7)]
+        );
 
         plan.remove_requirement("REQ-001");
         assert!(plan.requirements.is_empty());

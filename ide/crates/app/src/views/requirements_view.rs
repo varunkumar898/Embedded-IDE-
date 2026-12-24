@@ -1,16 +1,16 @@
 //! Requirements editor with acceptance limits, block diagram, traceability
-//! links (stable component IDs and catalogued checks), and unlinked reports.
+//! links (sheet-scoped component keys and catalogued checks), and unlinked
+//! reports. Changes are auto-saved by the app shell to the active project.
 
 use crate::theme::MatteBlackTheme;
 use crate::views::checks_view::{
     check_status_color, dangling_link_label, ChecksTab, ChecksViewState, SelectionRequest,
 };
 use core_project::{
-    CheckKind, CheckRef, DesignComponent, Requirement, RequirementPlan, RequirementStatus,
-    TraceabilityReport, TraceabilityState,
+    CheckKind, CheckRef, ComponentKey, DesignComponent, Requirement, RequirementPlan,
+    RequirementStatus, TraceabilityReport, TraceabilityState,
 };
 use egui::{RichText, Ui};
-use std::path::Path;
 
 pub struct RequirementsUiState {
     pub selected_requirement: Option<String>,
@@ -42,10 +42,18 @@ impl Default for RequirementsUiState {
             new_conn_label: String::new(),
             check_search: String::new(),
             component_search: String::new(),
-            plan_path: "requirements.toml".into(),
+            plan_path: String::new(),
             status_message: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RequirementsWindowResponse {
+    pub selection: Option<SelectionRequest>,
+    pub plan_changed: bool,
+    pub save_now: bool,
+    pub discard_changes: bool,
 }
 
 pub struct RequirementsView;
@@ -58,12 +66,14 @@ impl RequirementsView {
         plan: &mut RequirementPlan,
         report: &TraceabilityReport,
         design: &[DesignComponent],
-    ) -> Option<SelectionRequest> {
+        requirements_dirty: bool,
+        persist_error: Option<&str>,
+    ) -> RequirementsWindowResponse {
+        let mut response = RequirementsWindowResponse::default();
         if !workspace.show_requirements_window {
-            return None;
+            return response;
         }
         let mut open = workspace.show_requirements_window;
-        let mut selection = None;
         {
             let catalog = &workspace.catalog;
             let traceability = &workspace.traceability;
@@ -88,13 +98,15 @@ impl RequirementsView {
                             requirements_ui,
                             active_tab,
                             show_checks_window,
-                            &mut selection,
+                            requirements_dirty,
+                            persist_error,
+                            &mut response,
                         );
                     });
                 });
         }
         workspace.show_requirements_window = open;
-        selection
+        response
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -108,63 +120,55 @@ impl RequirementsView {
         ui_state: &mut RequirementsUiState,
         active_tab: &mut ChecksTab,
         show_checks_window: &mut bool,
-        selection: &mut Option<SelectionRequest>,
+        requirements_dirty: bool,
+        persist_error: Option<&str>,
+        response: &mut RequirementsWindowResponse,
     ) {
-        let mut save_requested = false;
-        let mut load_requested = false;
         ui.horizontal_wrapped(|ui| {
             ui.label("Plan:");
-            ui.add(
-                egui::TextEdit::singleline(&mut plan.title)
-                    .hint_text("Requirements plan title")
-                    .desired_width(170.0),
-            );
-            ui.separator();
-            ui.label("TOML file:");
-            ui.add(
-                egui::TextEdit::singleline(&mut ui_state.plan_path)
-                    .hint_text("requirements.toml")
-                    .desired_width(210.0),
-            );
-            if ui.button("Save TOML").clicked() {
-                save_requested = true;
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut plan.title)
+                        .hint_text("Requirements plan title")
+                        .desired_width(170.0),
+                )
+                .changed()
+            {
+                response.plan_changed = true;
             }
-            if ui.button("Load TOML").clicked() {
-                load_requested = true;
+            ui.separator();
+            let file_label = if ui_state.plan_path.trim().is_empty() {
+                "(no project requirements file)".to_string()
+            } else {
+                ui_state.plan_path.clone()
+            };
+            ui.small(format!("Auto-save file: {file_label}"));
+            if ui
+                .button("Save Now")
+                .on_hover_text("Write the requirements plan to the active project file")
+                .clicked()
+            {
+                response.save_now = true;
+            }
+            if ui
+                .add_enabled(requirements_dirty, egui::Button::new("Discard Changes"))
+                .on_hover_text("Reload requirements from the project file, discarding edits")
+                .clicked()
+            {
+                response.discard_changes = true;
             }
         });
-        if save_requested {
-            let path = ui_state.plan_path.trim().to_string();
-            if path.is_empty() {
-                ui_state.status_message = Some("Save failed: enter a TOML file path".into());
-            } else {
-                match plan.save_to_path(Path::new(&path)) {
-                    Ok(()) => {
-                        ui_state.status_message = Some(format!("Saved requirements to {path}"));
-                    }
-                    Err(err) => {
-                        ui_state.status_message = Some(format!("Save failed: {err}"));
-                    }
-                }
-            }
+        if requirements_dirty {
+            ui.colored_label(
+                MatteBlackTheme::WARN_TEXT,
+                "Unsaved requirement changes: save or discard before switching projects.",
+            );
         }
-        if load_requested {
-            let path = ui_state.plan_path.trim().to_string();
-            if path.is_empty() {
-                ui_state.status_message = Some("Load failed: enter a TOML file path".into());
-            } else {
-                match RequirementPlan::load_from_path(Path::new(&path)) {
-                    Ok(loaded) => {
-                        *plan = loaded;
-                        ui_state.selected_requirement =
-                            plan.requirements.first().map(|r| r.id.clone());
-                        ui_state.status_message = Some(format!("Loaded requirements from {path}"));
-                    }
-                    Err(err) => {
-                        ui_state.status_message = Some(format!("Load failed: {err}"));
-                    }
-                }
-            }
+        if let Some(error) = persist_error {
+            ui.colored_label(
+                MatteBlackTheme::ERR_TEXT,
+                format!("Requirement save failed: {error}"),
+            );
         }
         if let Some(message) = &ui_state.status_message {
             ui.small(message);
@@ -214,6 +218,7 @@ impl RequirementsView {
                         ui_state.new_description.clear();
                         ui_state.new_limit.clear();
                         ui_state.status_message = Some(format!("Added requirement {id}"));
+                        response.plan_changed = true;
                     }
                     Err(err) => {
                         ui_state.status_message = Some(format!("Cannot add requirement: {err}"));
@@ -267,6 +272,7 @@ impl RequirementsView {
                         ui_state.selected_requirement = None;
                     }
                     ui_state.status_message = Some(format!("Removed requirement {id}"));
+                    response.plan_changed = true;
                 }
             }
         }
@@ -291,7 +297,7 @@ impl RequirementsView {
                     ui_state,
                     active_tab,
                     show_checks_window,
-                    selection,
+                    response,
                 );
             }
         }
@@ -348,12 +354,13 @@ impl RequirementsView {
         ui_state: &mut RequirementsUiState,
         active_tab: &mut ChecksTab,
         show_checks_window: &mut bool,
-        selection: &mut Option<SelectionRequest>,
+        response: &mut RequirementsWindowResponse,
     ) {
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("Requirement {}", req.id));
             ui.separator();
             ui.label("Status:");
+            let status_before = req.status;
             egui::ComboBox::from_id_salt("requirement_status_combo")
                 .selected_text(req.status.label())
                 .show_ui(ui, |ui| {
@@ -361,45 +368,73 @@ impl RequirementsView {
                         ui.selectable_value(&mut req.status, status, status.label());
                     }
                 });
+            if req.status != status_before {
+                response.plan_changed = true;
+            }
             ui.separator();
             ui.small("Check run status is tracked separately from requirement status.");
         });
         ui.horizontal(|ui| {
             ui.label("Description:");
-            ui.add(egui::TextEdit::singleline(&mut req.description).desired_width(f32::INFINITY));
+            if ui
+                .add(egui::TextEdit::singleline(&mut req.description).desired_width(f32::INFINITY))
+                .changed()
+            {
+                response.plan_changed = true;
+            }
         });
         ui.horizontal(|ui| {
             ui.label("Limit:");
-            ui.add(
-                egui::TextEdit::singleline(&mut req.limit)
-                    .hint_text("Measurable acceptance limit / criterion")
-                    .desired_width(f32::INFINITY),
-            );
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut req.limit)
+                        .hint_text("Measurable acceptance limit / criterion")
+                        .desired_width(f32::INFINITY),
+                )
+                .changed()
+            {
+                response.plan_changed = true;
+            }
         });
 
-        // Linked components (stable IDs, labels resolved live from the design).
+        // Linked components (sheet-scoped keys, labels resolved live from the design).
         ui.add_space(4.0);
-        let mut unlink_component: Option<usize> = None;
+        let mut unlink_component: Option<ComponentKey> = None;
         ui.horizontal_wrapped(|ui| {
             ui.small("Linked components:");
             if req.linked_components.is_empty() {
                 ui.small("none");
             }
-            for &component_id in &req.linked_components {
-                match design.iter().find(|c| c.id == component_id) {
+            for key in &req.linked_components {
+                match design
+                    .iter()
+                    .find(|c| c.sheet_id == key.sheet_id && c.component_id == key.component_id)
+                {
                     Some(comp) => {
+                        let label = format!(
+                            "{} [{}#{}]",
+                            comp.qualified_label(),
+                            comp.sheet_id,
+                            comp.component_id
+                        );
                         if ui
-                            .link(comp.label())
-                            .on_hover_text("Select this component in the schematic view")
+                            .link(label)
+                            .on_hover_text("Select this component on its schematic sheet")
                             .clicked()
                         {
-                            *selection = Some(SelectionRequest::Component { component_id });
+                            response.selection = Some(SelectionRequest::Component {
+                                sheet_id: key.sheet_id.clone(),
+                                component_id: key.component_id,
+                            });
                         }
                     }
                     None => {
                         ui.colored_label(
                             MatteBlackTheme::ERR_TEXT,
-                            format!("missing component id {component_id}"),
+                            format!(
+                                "missing component {} on sheet {}",
+                                key.component_id, key.sheet_id
+                            ),
                         );
                     }
                 }
@@ -408,24 +443,25 @@ impl RequirementsView {
                     .on_hover_text("Unlink this component")
                     .clicked()
                 {
-                    unlink_component = Some(component_id);
+                    unlink_component = Some(key.clone());
                 }
             }
         });
-        if let Some(component_id) = unlink_component {
-            if req.unlink_component(component_id) {
-                ui_state.status_message = Some(format!("Unlinked component id {component_id}"));
+        if let Some(key) = unlink_component {
+            if req.unlink_component(&key) {
+                ui_state.status_message = Some(format!("Unlinked component {key}"));
+                response.plan_changed = true;
             }
         }
 
-        let mut link_component: Option<usize> = None;
+        let mut link_component: Option<ComponentKey> = None;
         egui::CollapsingHeader::new("Link a component")
             .default_open(false)
             .show(ui, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut ui_state.component_search)
-                        .hint_text("Filter components by refdes or kind")
-                        .desired_width(240.0),
+                        .hint_text("Filter components by refdes, kind, or sheet")
+                        .desired_width(260.0),
                 );
                 let filter = ui_state.component_search.trim().to_ascii_lowercase();
                 egui::ScrollArea::vertical()
@@ -433,24 +469,40 @@ impl RequirementsView {
                     .max_height(110.0)
                     .show(ui, |ui| {
                         for comp in design {
-                            if req.linked_components.contains(&comp.id) {
+                            let already_linked = req.linked_components.iter().any(|key| {
+                                key.sheet_id == comp.sheet_id
+                                    && key.component_id == comp.component_id
+                            });
+                            if already_linked {
                                 continue;
                             }
                             if !filter.is_empty()
                                 && !comp.ref_des.to_ascii_lowercase().contains(&filter)
                                 && !comp.kind_name.to_ascii_lowercase().contains(&filter)
+                                && !comp.sheet_id.to_ascii_lowercase().contains(&filter)
+                                && !comp.sheet_title.to_ascii_lowercase().contains(&filter)
                             {
                                 continue;
                             }
-                            if ui.button(format!("+ {}", comp.label())).clicked() {
-                                link_component = Some(comp.id);
+                            let label = format!(
+                                "+ {} [{}#{}]",
+                                comp.qualified_label(),
+                                comp.sheet_id,
+                                comp.component_id
+                            );
+                            if ui.button(label).clicked() {
+                                link_component = Some(ComponentKey::new(
+                                    comp.sheet_id.clone(),
+                                    comp.component_id,
+                                ));
                             }
                         }
                     });
             });
-        if let Some(component_id) = link_component {
-            if req.link_component(component_id) {
-                ui_state.status_message = Some(format!("Linked component id {component_id}"));
+        if let Some(key) = link_component {
+            if req.link_component(key.clone()) {
+                ui_state.status_message = Some(format!("Linked component {key}"));
+                response.plan_changed = true;
             }
         }
 
@@ -511,6 +563,7 @@ impl RequirementsView {
         if let Some(check) = unlink_check {
             if req.unlink_check(&check) {
                 ui_state.status_message = Some(format!("Unlinked check {}", check.key()));
+                response.plan_changed = true;
             }
         }
 
@@ -586,6 +639,7 @@ impl RequirementsView {
         if let Some(check) = link_check {
             if req.link_check(check.clone()) {
                 ui_state.status_message = Some(format!("Linked check {}", check.key()));
+                response.plan_changed = true;
             }
         }
 
@@ -620,6 +674,7 @@ impl RequirementsView {
                         ui_state.new_block_id.clear();
                         ui_state.new_block_label.clear();
                         ui_state.status_message = Some(format!("Added block '{id}'"));
+                        response.plan_changed = true;
                     }
                     Err(err) => {
                         ui_state.status_message = Some(format!("Add block failed: {err}"));
@@ -686,6 +741,7 @@ impl RequirementsView {
                             Ok(()) => {
                                 ui_state.new_conn_label.clear();
                                 ui_state.status_message = Some("Added block connection".into());
+                                response.plan_changed = true;
                             }
                             Err(err) => {
                                 ui_state.status_message = Some(format!("Connect failed: {err}"));
@@ -713,6 +769,7 @@ impl RequirementsView {
             if let Some(id) = remove_block {
                 req.block_diagram.remove_block(&id);
                 ui_state.status_message = Some(format!("Removed block '{id}'"));
+                response.plan_changed = true;
             }
         }
         if !req.block_diagram.connections.is_empty() {
@@ -741,6 +798,7 @@ impl RequirementsView {
                         "Removed connection {} -> {}",
                         removed.from, removed.to
                     ));
+                    response.plan_changed = true;
                 }
             }
         }
