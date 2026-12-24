@@ -175,9 +175,8 @@ CMAKE_GENERATOR:INTERNAL=NMake Makefiles
     let _ = fs::remove_dir_all(&temp_base);
 }
 
-#[test]
-fn test_projects_stm32f401_blink_cleans_stale_nmake_cache() {
-    let proj_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+fn copy_fixture_to_temp(fixture_name: &str) -> PathBuf {
+    let repo_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .parent()
@@ -185,13 +184,46 @@ fn test_projects_stm32f401_blink_cleans_stale_nmake_cache() {
         .parent()
         .unwrap()
         .join("projects")
-        .join("stm32f401_blink");
+        .join(fixture_name);
+    assert!(repo_dir.exists(), "projects/{} must exist", fixture_name);
 
+    let dest = std::env::temp_dir().join(format!(
+        "embedded_ide_e2e_{}_{}",
+        fixture_name,
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dest);
+    copy_dir_no_build(&repo_dir, &dest).expect("Failed to copy fixture to temp dir");
+    dest
+}
+
+fn copy_dir_no_build(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == "build" {
+            continue;
+        }
+        let src_path = entry.path();
+        let dst_path = dst.join(&name);
+        if src_path.is_dir() {
+            copy_dir_no_build(&src_path, &dst_path)?;
+        } else {
+            fs::copy(&src_path, &dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn test_projects_stm32f401_blink_cleans_stale_nmake_cache() {
+    let proj_dir = copy_fixture_to_temp("stm32f401_blink");
     let build_dir = proj_dir.join("build").join("Debug");
     let cache_file = build_dir.join("CMakeCache.txt");
-
-    // Verify the project directory exists
-    assert!(proj_dir.exists(), "projects/stm32f401_blink must exist");
+    fs::create_dir_all(&build_dir).expect("Failed to create temp build dir");
+    fs::write(&cache_file, "CMAKE_GENERATOR:INTERNAL=NMake Makefiles\n")
+        .expect("Failed to seed stale NMake CMakeCache.txt");
 
     let target = TargetMcu {
         device_key: Some("stm32f401re".into()),
@@ -251,6 +283,7 @@ fn test_projects_stm32f401_blink_cleans_stale_nmake_cache() {
         !content.contains("CMAKE_GENERATOR:INTERNAL=NMake Makefiles"),
         "CMakeCache.txt must NOT contain NMake Makefiles"
     );
+    let _ = fs::remove_dir_all(&proj_dir);
 }
 
 #[test]
@@ -343,26 +376,16 @@ fn test_relative_project_dir_resolves_absolute_toolchain_file() {
 
 #[test]
 fn test_stm32f401_app_cross_compiles_to_arm_elf() {
-    let proj_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("projects")
-        .join("stm32f401_app");
-
-    assert!(proj_dir.exists(), "projects/stm32f401_app must exist");
+    let proj_dir = copy_fixture_to_temp("stm32f401_app");
 
     let target = TargetMcu {
-        device_key: Some("stm32f030r8".into()),
+        device_key: Some("stm32f401re".into()),
         vendor: TargetVendor::Stm32,
-        family: "STM32F0".into(),
-        part_number: "STM32F030R8".into(),
-        core: "Cortex-M0".into(),
-        flash_bytes: 64 * 1024,
-        ram_bytes: 8 * 1024,
+        family: "STM32F4".into(),
+        part_number: "STM32F401RE".into(),
+        core: "Cortex-M4".into(),
+        flash_bytes: 512 * 1024,
+        ram_bytes: 96 * 1024,
         svd_file: None,
     };
     let mut project = ProjectConfig::default_for(
@@ -423,21 +446,12 @@ fn test_stm32f401_app_cross_compiles_to_arm_elf() {
     let proof = validation_res.unwrap();
     assert!(proof.contains("ARM Cortex-M ELF32 little-endian"));
     assert!(proof.contains("EM_ARM 0x0028"));
+    let _ = fs::remove_dir_all(&proj_dir);
 }
 
 #[test]
 fn test_stm32f030_blink_cross_compiles_to_arm_elf() {
-    let proj_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("projects")
-        .join("stm32f030_blink");
-
-    assert!(proj_dir.exists(), "projects/stm32f030_blink must exist");
+    let proj_dir = copy_fixture_to_temp("stm32f030_blink");
 
     let target = TargetMcu {
         device_key: Some("stm32f030r8".into()),
@@ -517,4 +531,5 @@ fn test_stm32f030_blink_cross_compiles_to_arm_elf() {
     let proof = validation_res.unwrap();
     assert!(proof.contains("ARM Cortex-M ELF32 little-endian"));
     assert!(proof.contains("EM_ARM 0x0028"));
+    let _ = fs::remove_dir_all(&proj_dir);
 }

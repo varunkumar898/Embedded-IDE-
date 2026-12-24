@@ -879,7 +879,18 @@ mod tests {
         let temp_dir = std::env::temp_dir().join(format!("test_tc_gen_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp_dir);
         let tc_path = temp_dir.join("arm-none-eabi-toolchain.cmake");
-        let fake_gcc = std::path::PathBuf::from(r"C:\fake\toolchain\bin\arm-none-eabi-gcc.exe");
+        #[cfg(windows)]
+        let (fake_gcc, expected_bin_dir, expected_c_compiler) = (
+            std::path::PathBuf::from(r"C:\fake\toolchain\bin\arm-none-eabi-gcc.exe"),
+            r#"set(TOOLCHAIN_BIN_DIR "C:/fake/toolchain/bin")"#,
+            r#"set(CMAKE_C_COMPILER "${TOOLCHAIN_BIN_DIR}/arm-none-eabi-gcc.exe")"#,
+        );
+        #[cfg(not(windows))]
+        let (fake_gcc, expected_bin_dir, expected_c_compiler) = (
+            std::path::PathBuf::from("/fake/toolchain/bin/arm-none-eabi-gcc"),
+            r#"set(TOOLCHAIN_BIN_DIR "/fake/toolchain/bin")"#,
+            r#"set(CMAKE_C_COMPILER "${TOOLCHAIN_BIN_DIR}/arm-none-eabi-gcc")"#,
+        );
 
         generate_arm_toolchain_file(&tc_path, &fake_gcc, "Cortex-M0")
             .expect("Failed to write toolchain file");
@@ -889,9 +900,8 @@ mod tests {
         assert!(content.contains("set(CMAKE_SYSTEM_NAME Generic)"));
         assert!(content.contains("set(CMAKE_SYSTEM_PROCESSOR arm)"));
         assert!(content.contains("set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)"));
-        assert!(content.contains("set(TOOLCHAIN_BIN_DIR \"C:/fake/toolchain/bin\")"));
-        assert!(content
-            .contains("set(CMAKE_C_COMPILER \"${TOOLCHAIN_BIN_DIR}/arm-none-eabi-gcc.exe\")"));
+        assert!(content.contains(expected_bin_dir));
+        assert!(content.contains(expected_c_compiler));
         assert!(content.contains("-mcpu=cortex-m0 -mthumb"));
         assert!(content.contains("--specs=nano.specs --specs=nosys.specs"));
         assert!(content.contains("set(CMAKE_EXECUTABLE_SUFFIX \".elf\")"));
