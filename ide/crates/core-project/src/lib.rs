@@ -23,8 +23,8 @@ pub use studio_project::{
     VariantAction, VariantModification,
 };
 pub use traceability::{
-    build_report, design_revision_fingerprint, CheckCatalog, CheckDescriptor, CheckKind,
-    CheckRef, CheckRunStatus, DanglingKind, DanglingLink, DesignComponent, RequirementTrace,
+    build_report, design_revision_fingerprint, CheckCatalog, CheckDescriptor, CheckKind, CheckRef,
+    CheckRunStatus, DanglingKind, DanglingLink, DesignComponent, RequirementTrace,
     ResolvedCheckLink, ResolvedComponentLink, TraceabilityReport, TraceabilityState,
 };
 pub use validation::{TargetMismatch, TargetValidator};
