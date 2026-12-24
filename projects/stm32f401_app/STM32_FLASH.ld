@@ -17,6 +17,8 @@ SECTIONS
     _etext = .;
   } > FLASH
 
+  _sidata = LOADADDR(.data);
+
   .data :
   {
     _sdata = .;
