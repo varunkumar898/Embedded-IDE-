@@ -6,6 +6,34 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn relative_path_from(base: &Path, dest: &Path) -> PathBuf {
+    let base_components: Vec<_> = base.components().collect();
+    let dest_components: Vec<_> = dest.components().collect();
+    let mut common = 0;
+    while common < base_components.len()
+        && common < dest_components.len()
+        && base_components[common] == dest_components[common]
+    {
+        common += 1;
+    }
+    let mut rel = PathBuf::new();
+    for _ in common..base_components.len() {
+        rel.push("..");
+    }
+    for component in &dest_components[common..] {
+        rel.push(component.as_os_str());
+    }
+    rel
+}
+
 #[test]
 fn test_real_cmake_e2e_recovers_from_stale_nmake_cache() {
     // 1. Create a temporary project directory
@@ -292,11 +320,22 @@ fn test_relative_project_dir_resolves_absolute_toolchain_file() {
     // interprets a relative CMAKE_TOOLCHAIN_FILE relative to the build dir,
     // which produced "Could not find toolchain file". The runner must anchor
     // the path before invoking CMake.
-    let rel_dir = PathBuf::from("target").join(format!(
+    //
+    // Keep the fixture and build output under Cargo's target tmp directory so
+    // the test never leaves build folders inside the source tree.
+    let target_tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    fs::create_dir_all(&target_tmp).expect("Failed to create Cargo target tmp dir");
+    let abs_proj_dir = target_tmp.join(format!(
         "relative_toolchain_regression_{}",
         std::process::id()
     ));
-    let _ = fs::remove_dir_all(&rel_dir);
+    let _cleanup = TempDirGuard(abs_proj_dir.clone());
+    let _ = fs::remove_dir_all(&abs_proj_dir);
+
+    let rel_dir = relative_path_from(
+        &std::env::current_dir().expect("Failed to resolve current dir"),
+        &abs_proj_dir,
+    );
     fs::create_dir_all(&rel_dir).expect("Failed to create relative project dir");
     fs::write(
         rel_dir.join("CMakeLists.txt"),
@@ -370,8 +409,6 @@ fn test_relative_project_dir_resolves_absolute_toolchain_file() {
         "Toolchain path passed to CMake must be absolute, got: {}",
         toolchain_path
     );
-
-    let _ = fs::remove_dir_all(&rel_dir);
 }
 
 #[test]

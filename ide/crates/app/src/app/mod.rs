@@ -627,6 +627,10 @@ impl EmbeddedIdeApp {
     }
 
     pub fn initialize_workbench_subsystems(&mut self) {
+        self.initialize_workbench_subsystems_in(Path::new("projects"));
+    }
+
+    pub(crate) fn initialize_workbench_subsystems_in(&mut self, projects_root: &Path) {
         if self.is_workbench_initialized {
             return;
         }
@@ -646,96 +650,30 @@ impl EmbeddedIdeApp {
                 svd_file: None,
             });
 
-        // Initialize default project directory and real files on disk
-        let default_proj_dir = std::path::PathBuf::from("projects").join("stm32f401_blink");
-        let src_dir = default_proj_dir.join("src");
-        let inc_dir = default_proj_dir.join("include");
-        let _ = std::fs::create_dir_all(&src_dir);
-        let _ = std::fs::create_dir_all(&inc_dir);
-
-        let main_c_path = src_dir.join("main.c");
-        let main_h_path = inc_dir.join("main.h");
-        let cmake_path = default_proj_dir.join("CMakeLists.txt");
-        let ide_toml_path = default_proj_dir.join("stm32f401_blink.ide.toml");
-
-        let default_main_c = r#"/*
- * STM32F401RE Embedded IDE Firmware
- * Target: STM32F401RE (ARM Cortex-M4 @ 84MHz)
- */
-
-#include "main.h"
-
-static void SystemClock_Config(void);
-static void MX_GPIO_Init(void);
-
-int main(void)
-{
-    /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
-    HAL_Init();
-
-    /* Configure the system clock to 84 MHz */
-    SystemClock_Config();
-
-    /* Initialize all configured peripherals */
-    MX_GPIO_Init();
-
-    /* Infinite loop: Blink LD2 (PA5) */
-    while (1)
-    {
-        HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_5);
-        HAL_Delay(500);
-    }
-}
-"#;
-
-        let default_main_h = r#"#pragma once
-#include <stdint.h>
-#include <stdbool.h>
-
-#define GPIOA 0x40020000
-#define GPIO_PIN_5 0x0020
-
-void HAL_Init(void);
-void HAL_GPIO_TogglePin(uint32_t port, uint32_t pin);
-void HAL_Delay(uint32_t ms);
-"#;
-
-        let default_cmake = r#"cmake_minimum_required(VERSION 3.20)
-project(stm32f401_blink C ASM)
-
-set(CMAKE_C_STANDARD 11)
-include_directories(include)
-
-add_executable(stm32f401_blink.elf
-    src/main.c
-)
-"#;
-
-        if !main_c_path.exists() {
-            let _ = std::fs::write(&main_c_path, default_main_c);
-        }
-        if !main_h_path.exists() {
-            let _ = std::fs::write(&main_h_path, default_main_h);
-        }
-        if !cmake_path.exists() {
-            let _ = std::fs::write(&cmake_path, default_cmake);
-        }
-
-        let mut project = ProjectConfig::default_for(
-            "stm32f401_blink",
+        // Initialize default project directory and real files on disk. Existing
+        // user files are preserved; only missing starter files are created.
+        let default_project::ScaffoldedProject {
+            project,
+            project_dir: default_proj_dir,
+            src_dir,
+            inc_dir,
+            main_c_path,
+        } = default_project::scaffold_default_project(
+            projects_root,
+            default_project::DEFAULT_PROJECT_NAME,
             target,
-            Language::C,
-            Framework::Stm32CubeHal,
         );
-        project.project_dir =
-            Some(camino::Utf8PathBuf::from_path_buf(default_proj_dir.clone()).unwrap());
-        let _ = std::fs::write(&ide_toml_path, project.to_toml().unwrap_or_default());
 
         let mut open_editor_tabs = Vec::new();
         if let Ok(tab) = EditorTab::from_file(&main_c_path) {
             open_editor_tabs.push(tab);
         } else {
-            open_editor_tabs.push(EditorTab::new("main.c", "src/main.c", default_main_c, "C"));
+            open_editor_tabs.push(EditorTab::new(
+                "main.c",
+                "src/main.c",
+                default_project::DEFAULT_MAIN_C,
+                "C",
+            ));
         }
 
         self.explorer_expanded_dirs.insert(default_proj_dir.clone());
@@ -753,7 +691,7 @@ src/main.c:35:13:MX_GPIO_Init	24	static
 "#;
         self.stack_records = StackUsageParser::parse(sample_su);
         self.complexity_records =
-            CyclomaticAnalyzer::analyze_c_source("src/main.c", default_main_c);
+            CyclomaticAnalyzer::analyze_c_source("src/main.c", default_project::DEFAULT_MAIN_C);
 
         let (disassembly, disasm_dwarf_table) = DisassemblyEngine::generate_sample_stm32_blink();
         self.disassembly = disassembly;
@@ -3035,6 +2973,7 @@ pub(crate) fn current_hms() -> (u64, u64, u64) {
     (secs / 3600, (secs % 3600) / 60, secs % 60)
 }
 
+pub(crate) mod default_project;
 mod eframe_impl;
 mod tab_viewer;
 pub use tab_viewer::WorkbenchTabViewer;

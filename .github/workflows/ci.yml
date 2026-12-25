@@ -11,6 +11,7 @@ jobs:
   ci:
     name: Clippy & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -44,3 +45,21 @@ jobs:
 
       - name: Run workspace tests
         run: cargo test --workspace --no-fail-fast
+
+      - name: Verify tests left the source tree clean
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::Test run modified tracked files or left untracked files in the source tree"
+            git status --porcelain
+            git diff --stat
+            exit 1
+          fi
+
+          stray=$(find projects ide -type d \( -name build -o -name target \) -print)
+          if [ -n "$stray" ]; then
+            echo "::error::Test run left build/target folders in the source tree:"
+            echo "$stray"
+            exit 1
+          fi

@@ -274,6 +274,14 @@ impl Default for LicenseDialogState {
 mod tests {
     use super::*;
 
+    struct TempProjectsRoot(std::path::PathBuf);
+
+    impl Drop for TempProjectsRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn test_sha256_known_vector() {
         assert_eq!(
@@ -479,9 +487,17 @@ mod tests {
             "Toolchains must not be scanned before acceptance"
         );
 
-        // 2. Explicit acceptance transitions and initializes workbench subsystems
+        // 2. Explicit acceptance transitions and initializes workbench subsystems.
+        // Initialize into an isolated temp projects root so the test never writes
+        // into the tracked repository fixture.
+        let projects_root = TempProjectsRoot(std::env::temp_dir().join(format!(
+            "embedded_ide_license_acceptance_{}",
+            std::process::id()
+        )));
+        let _ = std::fs::remove_dir_all(&projects_root.0);
+
         app.is_license_accepted = true;
-        app.initialize_workbench_subsystems();
+        app.initialize_workbench_subsystems_in(&projects_root.0);
 
         assert!(
             app.is_workbench_initialized,
@@ -490,6 +506,30 @@ mod tests {
         assert!(
             app.active_project.is_some(),
             "Default project must be loaded after acceptance"
+        );
+        let active_project_dir = app
+            .active_project
+            .as_ref()
+            .and_then(|project| project.project_dir.as_ref())
+            .map(|dir| dir.as_std_path().to_path_buf());
+        assert_eq!(
+            active_project_dir.as_deref(),
+            Some(
+                projects_root
+                    .0
+                    .join(crate::app::default_project::DEFAULT_PROJECT_NAME)
+                    .as_path()
+            ),
+            "Default project must be scaffolded under the isolated projects root"
+        );
+        assert!(
+            projects_root
+                .0
+                .join(crate::app::default_project::DEFAULT_PROJECT_NAME)
+                .join("src")
+                .join("main.c")
+                .exists(),
+            "Default project files must be created in the isolated projects root"
         );
         assert!(
             !app.open_editor_tabs.is_empty(),
