@@ -25,6 +25,7 @@ members = [
     "ide/crates/core-fab",
     "ide/crates/core-release",
     "ide/crates/core-rules",
+    "ide/crates/eda-model",
     "ide/crates/app",
 ]
 

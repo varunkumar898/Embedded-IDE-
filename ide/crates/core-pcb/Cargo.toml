@@ -12,3 +12,4 @@ flate2 = "1"
 core-project = { path = "../core-project" }
 core-device-db = { path = "../core-device-db" }
 core-simulation = { path = "../core-simulation" }
+eda-model = { path = "../eda-model" }

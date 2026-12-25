@@ -8,6 +8,7 @@ pub mod board;
 pub mod bom;
 pub mod curated_library;
 pub mod drc;
+pub mod eda_bridge;
 pub mod excellon;
 pub mod footprint;
 pub mod geometry;
