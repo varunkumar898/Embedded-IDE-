@@ -480,6 +480,7 @@ pub fn generate_arm_toolchain_file(
     let bin_dir = gcc_path.parent().unwrap_or(Path::new("."));
     let bin_dir_str = bin_dir.to_string_lossy().replace('\\', "/");
     let cpu_flags = core_to_cpu_flags(core);
+    let exe = std::env::consts::EXE_SUFFIX;
 
     let content = format!(
         r#"# Antigravity Embedded IDE - Auto-generated ARM Toolchain
@@ -488,12 +489,12 @@ set(CMAKE_SYSTEM_PROCESSOR arm)
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 
 set(TOOLCHAIN_BIN_DIR "{bin_dir_str}")
-set(CMAKE_C_COMPILER "${{TOOLCHAIN_BIN_DIR}}/arm-none-eabi-gcc.exe")
-set(CMAKE_CXX_COMPILER "${{TOOLCHAIN_BIN_DIR}}/arm-none-eabi-g++.exe")
-set(CMAKE_ASM_COMPILER "${{TOOLCHAIN_BIN_DIR}}/arm-none-eabi-gcc.exe")
-set(CMAKE_OBJCOPY "${{TOOLCHAIN_BIN_DIR}}/arm-none-eabi-objcopy.exe" CACHE INTERNAL "objcopy")
-set(CMAKE_OBJDUMP "${{TOOLCHAIN_BIN_DIR}}/arm-none-eabi-objdump.exe" CACHE INTERNAL "objdump")
-set(CMAKE_SIZE "${{TOOLCHAIN_BIN_DIR}}/arm-none-eabi-size.exe" CACHE INTERNAL "size")
+set(CMAKE_C_COMPILER "${{TOOLCHAIN_BIN_DIR}}/arm-none-eabi-gcc{exe}")
+set(CMAKE_CXX_COMPILER "${{TOOLCHAIN_BIN_DIR}}/arm-none-eabi-g++{exe}")
+set(CMAKE_ASM_COMPILER "${{TOOLCHAIN_BIN_DIR}}/arm-none-eabi-gcc{exe}")
+set(CMAKE_OBJCOPY "${{TOOLCHAIN_BIN_DIR}}/arm-none-eabi-objcopy{exe}" CACHE INTERNAL "objcopy")
+set(CMAKE_OBJDUMP "${{TOOLCHAIN_BIN_DIR}}/arm-none-eabi-objdump{exe}" CACHE INTERNAL "objdump")
+set(CMAKE_SIZE "${{TOOLCHAIN_BIN_DIR}}/arm-none-eabi-size{exe}" CACHE INTERNAL "size")
 
 set(CMAKE_EXECUTABLE_SUFFIX ".elf")
 set(CMAKE_EXECUTABLE_SUFFIX_C ".elf")

@@ -133,12 +133,40 @@ impl NgspiceEngine {
             }
         }
 
-        // Check standard Windows installations (KiCad, choco, etc.)
+        // Check standard Windows console installations before GUI binaries or PATH
+        let console_paths = [
+            r"C:\ProgramData\chocolatey\bin\ngspice_con.exe",
+            r"C:\Spice64\bin\ngspice_con.exe",
+        ];
+        for p_str in console_paths {
+            let p = PathBuf::from(p_str);
+            if p.exists() {
+                if let Some(ver) = Self::probe_version(&p) {
+                    return NgspiceStatus::Found {
+                        version: ver,
+                        path: p,
+                        is_bundled: false,
+                    };
+                }
+            }
+        }
+
+        // Check system PATH for console binary first
+        if let Ok(path) = which::which("ngspice_con") {
+            if let Some(ver) = Self::probe_version(&path) {
+                return NgspiceStatus::Found {
+                    version: ver,
+                    path,
+                    is_bundled: false,
+                };
+            }
+        }
+
+        // Check standard Windows GUI installations (KiCad, choco, etc.)
         let standard_paths = [
             r"C:\Program Files\KiCad\8.0\bin\ngspice.exe",
             r"C:\Program Files\KiCad\7.0\bin\ngspice.exe",
             r"C:\ProgramData\chocolatey\bin\ngspice.exe",
-            r"C:\Spice64\bin\ngspice_con.exe",
             r"C:\Spice64\bin\ngspice.exe",
         ];
         for p_str in standard_paths {
@@ -154,16 +182,7 @@ impl NgspiceEngine {
             }
         }
 
-        // Check system PATH
-        if let Ok(path) = which::which("ngspice_con") {
-            if let Some(ver) = Self::probe_version(&path) {
-                return NgspiceStatus::Found {
-                    version: ver,
-                    path,
-                    is_bundled: false,
-                };
-            }
-        }
+        // Check system PATH for ngspice
         if let Ok(path) = which::which("ngspice") {
             if let Some(ver) = Self::probe_version(&path) {
                 return NgspiceStatus::Found {
@@ -463,7 +482,9 @@ mod tests {
                     "Version should identify ngspice, got: {}",
                     version
                 );
-                assert!(is_bundled, "Engine should detect bundled ngspice");
+                if NgspiceEngine::toolchains_root().join("ngspice").exists() {
+                    assert!(is_bundled, "Engine should detect bundled ngspice");
+                }
             }
             NgspiceStatus::Missing { reason } => {
                 panic!("ngspice should be detected: {}", reason);

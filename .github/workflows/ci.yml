@@ -11,6 +11,7 @@ jobs:
   ci:
     name: Clippy & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
