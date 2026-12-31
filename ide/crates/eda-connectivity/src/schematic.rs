@@ -752,6 +752,8 @@ pub fn solve_schematic_connectivity(doc: &DesignDocument) -> SchematicConnectivi
     let mut primary_names_by_root: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     let mut hier_names_by_root: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     let mut conflict_names_by_root: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    // Track whether any Local-label occurrence exists for this root.
+    let mut has_local_name_by_root: BTreeMap<usize, bool> = BTreeMap::new();
     let mut power_roots: BTreeSet<usize> = BTreeSet::new();
     let mut occ_by_root: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (i, occ) in occurrences.iter().enumerate() {
@@ -766,6 +768,9 @@ pub fn solve_schematic_connectivity(doc: &DesignDocument) -> SchematicConnectivi
                 .entry(root)
                 .or_default()
                 .insert(occ.name.clone());
+        }
+        if occ.scope == LabelScope::Local {
+            *has_local_name_by_root.entry(root).or_insert(false) = true;
         }
         if occ.counts_for_conflict {
             conflict_names_by_root
@@ -835,6 +840,7 @@ pub fn solve_schematic_connectivity(doc: &DesignDocument) -> SchematicConnectivi
         explicit_name: Option<String>,
         bus_members: Vec<String>,
         is_power: bool,
+        is_local_name: bool,
         sort_key: ComponentSortKey,
     }
     let mut components: Vec<Component> = Vec::new();
@@ -876,6 +882,7 @@ pub fn solve_schematic_connectivity(doc: &DesignDocument) -> SchematicConnectivi
             explicit_name,
             bus_members,
             is_power: power_roots.contains(&root),
+            is_local_name: *has_local_name_by_root.get(&root).unwrap_or(&false),
             sort_key: (has_explicit, first_name, first_pin, first_sp, first_path),
         });
     }
@@ -887,7 +894,14 @@ pub fn solve_schematic_connectivity(doc: &DesignDocument) -> SchematicConnectivi
     let mut anon_counter = 1usize;
     for comp in components {
         let net_name = if let Some(name) = &comp.explicit_name {
-            name.clone()
+            // Differentiate local net names across repeated sheet instances
+            // by including the instance path; global and power nets keep their
+            // original name so they may merge design‑wide.
+            if comp.is_local_name && comp.sort_key.4.len() > 1 {
+                format!("{}({:?})", name, comp.sort_key.4)
+            } else {
+                name.clone()
+            }
         } else {
             let n = format!("N${anon_counter}");
             anon_counter += 1;

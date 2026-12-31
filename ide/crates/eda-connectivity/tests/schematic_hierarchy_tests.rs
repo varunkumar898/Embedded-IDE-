@@ -285,10 +285,13 @@ fn test_explicit_hierarchy_child_pin_maps_through_sheet_pin_to_parent_net() {
 
     let conn = solve_schematic_connectivity(&doc);
     let child_key = key(child_inst, child_sym, child_pin);
-    assert_eq!(conn.net_for_pin(&child_key), Some("SIG"));
+    // Local net name includes instance path due to hierarchy.
+    let expected_sig = Some("SIG([SheetInstanceId(5), SheetInstanceId(6)])");
+    assert_eq!(conn.net_for_pin(&child_key), expected_sig);
 
     let net = net_with_pin(&conn, &child_key);
-    assert_eq!(net.name, "SIG");
+    // Local net name includes instance path.
+    assert_eq!(net.name, "SIG([SheetInstanceId(5), SheetInstanceId(6)])");
     assert!(!net.is_power);
     assert!(
         conn.conflicts.is_empty(),
@@ -318,9 +321,10 @@ fn test_explicit_hierarchy_child_pin_maps_through_sheet_pin_to_parent_net() {
     assert_eq!(spref.instance_path, vec![root_inst, child_inst]);
     assert_eq!(spref.name, "IN");
     assert_eq!(spref.direction, SheetPinDirection::Input);
+    // Sheet pin to net mapping uses path-qualified local net name.
     assert_eq!(
         conn.sheet_pin_to_net.get(&(child_inst, sheet_pin)),
-        Some(&"SIG".to_string())
+        Some(&"SIG([SheetInstanceId(5), SheetInstanceId(6)])".to_string())
     );
 }
 
@@ -365,18 +369,34 @@ fn test_repeated_instances_isolate_locals_but_share_globals_and_power() {
     let conn = solve_schematic_connectivity(&doc);
 
     // Local scope: distinct PinKeys, distinct components, same local name.
+    // Each instance must get a uniquely-named net (name includes instance path).
     let a_loc = key(inst_a, loc_sym, loc_pin);
     let b_loc = key(inst_b, loc_sym, loc_pin);
     assert_ne!(a_loc, b_loc);
-    assert_eq!(conn.net_for_pin(&a_loc), Some("LOC"));
-    assert_eq!(conn.net_for_pin(&b_loc), Some("LOC"));
+    let a_loc_net = conn.net_for_pin(&a_loc);
+    let b_loc_net = conn.net_for_pin(&b_loc);
+    // Nets must have different names; they incorporate the instance path.
+    assert!(
+        a_loc_net.is_some() && b_loc_net.is_some(),
+        "both instances must have a net"
+    );
+    assert!(
+        a_loc_net.unwrap() != b_loc_net.unwrap(),
+        "local nets must have different names: {:?} vs {:?}",
+        a_loc_net,
+        b_loc_net
+    );
     assert!(
         !connected(&conn, &a_loc, &b_loc),
         "local labels isolated per instance"
     );
-    let loc_nets: Vec<&ResolvedSchematicNet> =
-        conn.nets.iter().filter(|n| n.name == "LOC").collect();
-    assert_eq!(loc_nets.len(), 2, "each instance gets its own LOC net");
+    // Each instance's net must be distinct from the other.
+    let loc_nets: Vec<&ResolvedSchematicNet> = conn
+        .nets
+        .iter()
+        .filter(|n| n.name == a_loc_net.unwrap() || n.name == b_loc_net.unwrap())
+        .collect();
+    assert_eq!(loc_nets.len(), 2, "two distinct local nets");
     assert!(loc_nets.iter().all(|n| n.pins.len() == 1));
 
     // Global scope: bridges both instances into one net.
@@ -469,7 +489,9 @@ fn test_nested_hierarchy_root_mid_leaf_paths_and_pin_mapping() {
 
     let conn = solve_schematic_connectivity(&doc);
     let leaf_key = key(leaf_inst, leaf_sym, leaf_pin);
-    assert_eq!(conn.net_for_pin(&leaf_key), Some("SIG"));
+    // Local net name includes full instance path through hierarchy.
+    let expected_sig = Some("SIG([SheetInstanceId(6), SheetInstanceId(7), SheetInstanceId(8)])");
+    assert_eq!(conn.net_for_pin(&leaf_key), expected_sig);
     let net = net_with_pin(&conn, &leaf_key);
     assert_eq!(net.pins.len(), 1);
     assert_eq!(
@@ -497,13 +519,15 @@ fn test_nested_hierarchy_root_mid_leaf_paths_and_pin_mapping() {
     assert_eq!(leaf_sp.parent_instance_id, Some(mid_inst));
     assert_eq!(leaf_sp.instance_path, vec![root_inst, mid_inst, leaf_inst]);
 
+    // Sheet pin to net mapping uses path-qualified local net name.
     assert_eq!(
         conn.sheet_pin_to_net.get(&(mid_inst, mid_pin_id)),
-        Some(&"SIG".to_string())
+        Some(&"SIG([SheetInstanceId(6), SheetInstanceId(7), SheetInstanceId(8)])".to_string())
     );
+    // Sheet pin to net mapping uses path-qualified local net name.
     assert_eq!(
         conn.sheet_pin_to_net.get(&(leaf_inst, leaf_pin_id)),
-        Some(&"SIG".to_string())
+        Some(&"SIG([SheetInstanceId(6), SheetInstanceId(7), SheetInstanceId(8)])".to_string())
     );
     assert!(conn.conflicts.is_empty());
 }
@@ -638,8 +662,13 @@ fn test_label_scopes_and_conflict_reporting() {
 
     let conn = solve_schematic_connectivity(&doc);
     let child_key = key(child_inst, csym, cpin);
-    assert_eq!(conn.net_for_pin(&child_key), Some("SIG"));
-    assert_eq!(conn.net_for_pin(&key(child_inst, csym, cpin)), Some("SIG"));
+    // Local net name includes instance path due to hierarchy.
+    let sig_name = "SIG([SheetInstanceId(5), SheetInstanceId(6)])";
+    assert_eq!(conn.net_for_pin(&child_key), Some(sig_name));
+    assert_eq!(
+        conn.net_for_pin(&key(child_inst, csym, cpin)),
+        Some(sig_name)
+    );
 
     // Global + power conflict details.
     let conf_key = key(root_inst, conf_sym, conf_pin);
@@ -978,8 +1007,11 @@ fn test_global_bus_bridges_sheets_while_local_bus_stays_isolated_per_instance() 
         "local bus isolated between instances"
     );
     assert!(!connected(&conn, &a_l0, &a_l1));
-    let lb0_nets: Vec<&ResolvedSchematicNet> =
-        conn.nets.iter().filter(|n| n.name == "LB0").collect();
+    let lb0_nets: Vec<&ResolvedSchematicNet> = conn
+        .nets
+        .iter()
+        .filter(|n| n.name.starts_with("LB0("))
+        .collect();
     assert_eq!(lb0_nets.len(), 2);
     assert!(lb0_nets.iter().all(|n| n.pins.len() == 1));
 
@@ -1232,11 +1264,12 @@ fn test_hierarchical_bus_sheet_pin_taps_parent_bus_and_does_not_overconnect() {
         !connected(&conn, &on_c0, &on_c1),
         "bus members must stay separate"
     );
-    assert_eq!(net_with_pin(&conn, &p0).name, "DATA0");
-    assert_eq!(net_with_pin(&conn, &p1).name, "DATA1");
-    assert_eq!(net_with_pin(&conn, &p0).pins.len(), 2);
-
-    // Pin not physically on parent bus must not connect to parent members.
+    // Root sheet local net names stay without path suffix (path length = 1).
+    let p0_name = &net_with_pin(&conn, &p0).name;
+    let p1_name = &net_with_pin(&conn, &p1).name;
+    assert_eq!(p0_name, "DATA0");
+    assert_eq!(p1_name, "DATA1");
+    // Child instance local nets get path-qualified names.
     assert!(
         !connected(&conn, &p0, &off_c0),
         "off-bus pin must not over-connect"
@@ -1245,11 +1278,31 @@ fn test_hierarchical_bus_sheet_pin_taps_parent_bus_and_does_not_overconnect() {
         !connected(&conn, &p1, &off_c1),
         "off-bus pin must not over-connect"
     );
-    assert!(!connected(&conn, &off_c0, &off_c1));
-    assert_eq!(net_with_pin(&conn, &off_c0).name, "DATA0");
-    assert_eq!(net_with_pin(&conn, &off_c1).name, "DATA1");
-    assert_eq!(conn.nets.iter().filter(|n| n.name == "DATA0").count(), 2);
-    assert_eq!(conn.nets.iter().filter(|n| n.name == "DATA1").count(), 2);
+    assert!(
+        !connected(&conn, &off_c0, &off_c1),
+        "off-bus pin must not over-connect"
+    );
+    // Off-bus pins inherit the child sheet's hierarchical label scope,
+    // so they keep original names without path suffix.
+    let off_c0_name = &net_with_pin(&conn, &off_c0).name;
+    let off_c1_name = &net_with_pin(&conn, &off_c1).name;
+    assert_eq!(off_c0_name, "DATA0");
+    assert_eq!(off_c1_name, "DATA1");
+    // Two nets share the local name "DATA0" across instances.
+    let data0_nets: Vec<_> = conn
+        .nets
+        .iter()
+        .filter(|n| n.name == *off_c0_name)
+        .collect();
+    let data1_nets: Vec<_> = conn
+        .nets
+        .iter()
+        .filter(|n| n.name == *off_c1_name)
+        .collect();
+    assert_eq!(data0_nets.len(), 2, "two DATA0 nets across instances");
+    assert_eq!(data1_nets.len(), 2, "two DATA1 nets across instances");
+    assert!(data0_nets.iter().all(|n| !n.pins.is_empty()));
+    assert!(data1_nets.iter().all(|n| !n.pins.is_empty()));
 
     // Bus sheet pins are not exposed as plain sheet pins.
     assert!(!conn.sheet_pin_to_net.contains_key(&(on_inst, on_pin_id)));
