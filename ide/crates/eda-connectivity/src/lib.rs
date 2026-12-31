@@ -9,6 +9,7 @@ pub use board::{
     DanglingTrack, IsolatedCopper, NetOpen,
 };
 pub use schematic::{
-    expand_bus_name, solve_schematic_connectivity, symbol_pin_world_pos, PinRef,
-    ResolvedSchematicNet, SchematicConnectivity, SchematicNetConflict,
+    expand_bus_name, solve_schematic_connectivity, symbol_pin_world_pos, PinKey, PinRef,
+    ResolvedSchematicBus, ResolvedSchematicNet, SchematicConnectivity, SchematicNetConflict,
+    SheetPinRef,
 };

@@ -1,4 +1,6 @@
-use eda_connectivity::{expand_bus_name, solve_board_connectivity, solve_schematic_connectivity};
+use eda_connectivity::{
+    expand_bus_name, solve_board_connectivity, solve_schematic_connectivity, PinKey,
+};
 use eda_model::document::BusEntry;
 use eda_model::{
     AngleMillideg, BoardSide, CopperZone, DesignDocument, FootprintInstance, Junction, JunctionId,
@@ -7,6 +9,18 @@ use eda_model::{
     SymbolPin, TrackSegment, ViaDef, WireSegment,
 };
 use std::collections::BTreeMap;
+
+fn legacy_key(
+    sheet_id: SheetId,
+    symbol_id: eda_model::SymbolId,
+    pin_id: eda_model::PinId,
+) -> PinKey {
+    PinKey {
+        sheet_instance_id: eda_model::SheetInstanceId(sheet_id.raw()),
+        symbol_id,
+        pin_id,
+    }
+}
 
 fn make_two_pin_symbol(
     doc: &mut DesignDocument,
@@ -153,6 +167,7 @@ fn test_schematic_crossing_wires_require_junction_and_multi_sheet_labels() {
                 name: "DATA[0..3]".into(),
                 start: PointNm::from_mm(10.0, 10.0),
                 end: PointNm::from_mm(15.0, 10.0),
+                scope: LabelScope::Local,
             },
         );
     }
@@ -196,17 +211,25 @@ fn test_schematic_crossing_wires_require_junction_and_multi_sheet_labels() {
     let conn = solve_schematic_connectivity(&doc);
     // R1.1 is NOT connected to CLK/GND because there is no junction at (20,25)
     assert_ne!(
-        conn.pin_to_net.get(&(sheet1_id, r1.id, r1_p1)),
-        Some(&"CLK".to_string())
+        conn.net_for_pin(&legacy_key(sheet1_id, r1.id, r1_p1)),
+        Some("CLK")
     );
     // Global label "CLK" bridges R3.2 across sheets; power port "GND" & "CLK" share (20,22)-(20,30) -> conflict!
     assert_eq!(
-        conn.pin_to_net.get(&(sheet2_id, r3.id, r3_p2)),
-        conn.pin_to_net.get(&(sheet2_id, r3.id, r3_p2))
+        conn.net_for_pin(&legacy_key(sheet2_id, r3.id, r3_p2)),
+        Some("CLK")
+    );
+    assert_eq!(
+        conn.pin_to_net.get(&legacy_key(sheet2_id, r3.id, r3_p2)),
+        conn.pin_to_net.get(&legacy_key(sheet2_id, r3.id, r3_p2))
     );
     assert!(
         !conn.conflicts.is_empty(),
         "Wire connecting CLK label and GND power port must report conflict"
+    );
+    assert_eq!(
+        conn.conflicts[0].names,
+        vec!["CLK".to_string(), "GND".to_string()]
     );
     // R1.2 (local SIG) and R3.1 (local SIG) are on different sheets -> distinct nets!
     let r1_sig_net = conn
@@ -225,7 +248,9 @@ fn test_schematic_crossing_wires_require_junction_and_multi_sheet_labels() {
             .any(|p| p.symbol_id == r3.id && p.pin_id == r3_p1),
         "Local labels on different sheets must stay isolated"
     );
-    assert!(conn.no_connect_pins.contains(&(sheet1_id, r2.id, r2_p1)));
+    assert!(conn
+        .no_connect_pins
+        .contains(&legacy_key(sheet1_id, r2.id, r2_p1)));
 
     // Now add a Junction at (20, 25) on Sheet 1: R1.1 joins the crossing net!
     let j_id = JunctionId(doc.id_alloc.next_raw());
@@ -243,9 +268,13 @@ fn test_schematic_crossing_wires_require_junction_and_multi_sheet_labels() {
         );
     let conn_after_junc = solve_schematic_connectivity(&doc);
     assert_eq!(
-        conn_after_junc.pin_to_net.get(&(sheet1_id, r1.id, r1_p1)),
-        conn_after_junc.pin_to_net.get(&(sheet2_id, r3.id, r3_p2)),
+        conn_after_junc.net_for_pin(&legacy_key(sheet1_id, r1.id, r1_p1)),
+        conn_after_junc.net_for_pin(&legacy_key(sheet2_id, r3.id, r3_p2)),
         "Adding a junction at (20,25) must connect R1.1 to the global net"
+    );
+    assert_eq!(
+        conn_after_junc.net_for_pin(&legacy_key(sheet1_id, r1.id, r1_p1)),
+        Some("CLK")
     );
 }
 

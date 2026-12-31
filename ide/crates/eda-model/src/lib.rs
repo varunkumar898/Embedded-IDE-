@@ -8,16 +8,16 @@ pub mod storage;
 pub mod units;
 
 pub use document::{
-    BoardModel, BoardOutlineModel, BoardSide, CopperZone, DesignDocument, DesignMetadata,
+    BoardModel, BoardOutlineModel, BoardSide, BusEntry, CopperZone, DesignDocument, DesignMetadata,
     DesignRulesConfig, FootprintInstance, Junction, KeepoutZone, LabelScope, NetClassDef, NetDef,
     NoConnectFlag, PadDef, PadShapeNm, PadTypeNm, PinElectricalType, PowerPort, SchematicLabel,
-    SchematicModel, Sheet, SymbolInstance, SymbolPin, TrackSegment, ViaDef, WireSegment,
-    CURRENT_SCHEMA_VERSION,
+    SchematicModel, Sheet, SheetInstance, SheetPin, SheetPinDirection, SymbolInstance, SymbolPin,
+    TrackSegment, ViaDef, WireSegment, CURRENT_SCHEMA_VERSION,
 };
 pub use ids::{
     BusId, FootprintId, IdAllocator, JunctionId, KeepoutId, LabelId, NetClassId, NetId,
-    NoConnectId, PadId, PinId, PowerPortId, RuleId, SheetId, SymbolId, TrackId, ViaId, WireId,
-    ZoneId,
+    NoConnectId, PadId, PinId, PowerPortId, RuleId, SheetId, SheetInstanceId, SheetPinId, SymbolId,
+    TrackId, ViaId, WireId, ZoneId,
 };
 pub use layers::{Layer, Stackup, StackupLayer, StackupLayerKind};
 pub use storage::StorageError;

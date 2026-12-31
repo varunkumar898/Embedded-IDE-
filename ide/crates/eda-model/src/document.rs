@@ -120,8 +120,11 @@ pub struct Junction {
     pub pos: PointNm,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
 pub enum LabelScope {
+    #[default]
     Local,
     Global,
     Hierarchical,
@@ -156,6 +159,71 @@ pub struct BusEntry {
     pub name: String,
     pub start: PointNm,
     pub end: PointNm,
+    /// Bus scope follows schematic label scoping: local to a sheet instance,
+    /// global across the design, or exposed through hierarchical sheet pins.
+    #[serde(default)]
+    pub scope: LabelScope,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+pub enum SheetPinDirection {
+    Input,
+    Output,
+    Bidirectional,
+    TriState,
+    #[default]
+    Passive,
+}
+
+/// A hierarchical port on a sheet symbol in the parent sheet's coordinate space.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetPin {
+    pub id: SheetPinId,
+    pub name: String,
+    #[serde(default)]
+    pub direction: SheetPinDirection,
+    pub pos: PointNm,
+    #[serde(default)]
+    pub rotation_mdeg: AngleMillideg,
+}
+
+/// A placed occurrence of a `Sheet`. Multiple instances of the same sheet
+/// definition have independent local net scopes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetInstance {
+    pub id: SheetInstanceId,
+    pub parent_instance_id: Option<SheetInstanceId>,
+    pub sheet_id: SheetId,
+    pub name: String,
+    #[serde(default)]
+    pub pos: PointNm,
+    pub width_nm: Nm,
+    pub height_nm: Nm,
+    #[serde(default)]
+    pub pins: BTreeMap<SheetPinId, SheetPin>,
+}
+
+impl SheetInstance {
+    pub fn new(
+        id: SheetInstanceId,
+        parent_instance_id: Option<SheetInstanceId>,
+        sheet_id: SheetId,
+        name: impl Into<String>,
+    ) -> Self {
+        let name = name.into();
+        Self {
+            id,
+            parent_instance_id,
+            sheet_id,
+            name,
+            pos: PointNm::ZERO,
+            width_nm: Nm::from_mm(40.0),
+            height_nm: Nm::from_mm(30.0),
+            pins: BTreeMap::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +268,10 @@ impl Sheet {
 pub struct SchematicModel {
     pub root_sheet_id: SheetId,
     pub sheets: BTreeMap<SheetId, Sheet>,
+    #[serde(default)]
+    pub root_instance_id: Option<SheetInstanceId>,
+    #[serde(default)]
+    pub sheet_instances: BTreeMap<SheetInstanceId, SheetInstance>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,6 +488,8 @@ impl DesignDocument {
             schematic: SchematicModel {
                 root_sheet_id,
                 sheets,
+                root_instance_id: None,
+                sheet_instances: BTreeMap::new(),
             },
             board: BoardModel::default(),
             rules: DesignRulesConfig::default(),
@@ -500,6 +574,67 @@ impl DesignDocument {
 
     pub fn alloc_zone_id(&mut self) -> ZoneId {
         ZoneId(self.id_alloc.next_raw())
+    }
+
+    pub fn alloc_sheet_id(&mut self) -> SheetId {
+        SheetId(self.id_alloc.next_raw())
+    }
+
+    pub fn alloc_sheet_instance_id(&mut self) -> SheetInstanceId {
+        SheetInstanceId(self.id_alloc.next_raw())
+    }
+
+    pub fn alloc_sheet_pin_id(&mut self) -> SheetPinId {
+        SheetPinId(self.id_alloc.next_raw())
+    }
+
+    pub fn alloc_junction_id(&mut self) -> JunctionId {
+        JunctionId(self.id_alloc.next_raw())
+    }
+
+    pub fn alloc_no_connect_id(&mut self) -> NoConnectId {
+        NoConnectId(self.id_alloc.next_raw())
+    }
+
+    pub fn alloc_bus_id(&mut self) -> BusId {
+        BusId(self.id_alloc.next_raw())
+    }
+
+    /// Create and register the explicit root sheet instance for hierarchical solving.
+    pub fn instantiate_root_sheet(&mut self) -> SheetInstanceId {
+        if let Some(id) = self.schematic.root_instance_id {
+            if self.schematic.sheet_instances.contains_key(&id) {
+                return id;
+            }
+        }
+        let id = self.alloc_sheet_instance_id();
+        let root_sheet_id = self.schematic.root_sheet_id;
+        let name = self
+            .schematic
+            .sheets
+            .get(&root_sheet_id)
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| "Root".into());
+        self.schematic
+            .sheet_instances
+            .insert(id, SheetInstance::new(id, None, root_sheet_id, name));
+        self.schematic.root_instance_id = Some(id);
+        id
+    }
+
+    /// Place a child sheet instance under an existing parent instance.
+    pub fn instantiate_child_sheet(
+        &mut self,
+        parent_instance_id: SheetInstanceId,
+        sheet_id: SheetId,
+        name: impl Into<String>,
+        pos: PointNm,
+    ) -> SheetInstanceId {
+        let id = self.alloc_sheet_instance_id();
+        let mut instance = SheetInstance::new(id, Some(parent_instance_id), sheet_id, name);
+        instance.pos = pos;
+        self.schematic.sheet_instances.insert(id, instance);
+        id
     }
 }
 

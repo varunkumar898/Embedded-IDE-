@@ -82,6 +82,19 @@ impl Layer {
         }
     }
 
+    /// Position in the copper stack, or `None` for non-copper layers.
+    pub fn copper_rank(self) -> Option<u8> {
+        match self {
+            Self::TopCopper => Some(0),
+            Self::InnerCopper1 => Some(1),
+            Self::InnerCopper2 => Some(2),
+            Self::InnerCopper3 => Some(3),
+            Self::InnerCopper4 => Some(4),
+            Self::BottomCopper => Some(5),
+            _ => None,
+        }
+    }
+
     pub fn is_copper(self) -> bool {
         matches!(
             self,
@@ -145,6 +158,33 @@ impl Default for Stackup {
 }
 
 impl Stackup {
+    /// Copper layers that physically exist in this stackup, ordered top-to-bottom.
+    pub fn copper_layers(&self) -> Vec<Layer> {
+        let mut layers: Vec<Layer> = self
+            .layers
+            .iter()
+            .filter(|l| l.kind == StackupLayerKind::Copper)
+            .filter_map(|l| Layer::from_kicad_name(&l.name))
+            .filter(|l| l.is_copper())
+            .collect();
+        layers.sort_by_key(|l| l.copper_rank().unwrap_or(u8::MAX));
+        layers.dedup();
+        if !layers.is_empty() {
+            return layers;
+        }
+        match self.copper_layer_count {
+            1 => vec![Layer::TopCopper],
+            0 | 2 => vec![Layer::TopCopper, Layer::BottomCopper],
+            3 | 4 => vec![
+                Layer::TopCopper,
+                Layer::InnerCopper1,
+                Layer::InnerCopper2,
+                Layer::BottomCopper,
+            ],
+            _ => Layer::COPPER_LAYERS.to_vec(),
+        }
+    }
+
     pub fn two_layer_fr4() -> Self {
         Self {
             copper_layer_count: 2,

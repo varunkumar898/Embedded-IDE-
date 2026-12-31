@@ -117,7 +117,9 @@ impl Div<i64> for Nm {
 }
 
 /// Exact 2D point in integer nanometres.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct PointNm {
     pub x: Nm,
     pub y: Nm,
@@ -157,7 +159,9 @@ impl PointNm {
 }
 
 /// Axis-aligned bounding rectangle in integer nanometres.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct RectNm {
     pub min: PointNm,
     pub max: PointNm,

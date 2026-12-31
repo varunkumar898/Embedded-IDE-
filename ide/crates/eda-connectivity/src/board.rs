@@ -1,16 +1,19 @@
 //! Board-level copper connectivity solver:
-//! - Computes connected copper islands per layer, through vias, through-hole pads, and filled zones
-//! - Detects shorts between distinct nets
-//! - Computes deterministic Prim's MST opens (ratsnest)
-//! - Detects dangling track endpoints and isolated copper islands
+//! - Computes connected copper islands per layer, through vias, through-hole pads,
+//!   stackup-aware SMD/T/H pads, and each filled zone polygon.
+//! - Detects shorts between distinct nets with a precise contact location.
+//! - Computes deterministic Prim's MST opens (ratsnest).
+//! - Detects dangling track endpoints and isolated copper islands.
 
 use crate::geom::{
-    circle_touches_pad, pad_spans_layer, pad_world_pos, point_in_polygon,
-    point_to_segment_distance_nm, segment_to_segment_distance_nm, segment_touches_pad,
-    segment_touches_polygon, via_spans_layer,
+    capsule_capsule_contact_point, capsule_polygon_contact_point, capsule_touches_polygon,
+    circle_touches_pad, pad_capsule_world, pad_touches_polygon, pad_world_polygon, pad_world_pos,
+    pads_touch, point_on_segment, point_segment_within, polygons_contact_point, polygons_intersect,
+    segment_touches_pad, segments_within,
 };
 use eda_model::{
-    DesignDocument, FootprintId, Layer, NetId, PadId, PointNm, TrackId, ViaId, ZoneId,
+    BoardSide, CopperZone, DesignDocument, FootprintId, FootprintInstance, Layer, NetId, PadDef,
+    PadId, PadTypeNm, PointNm, TrackId, TrackSegment, ViaDef, ViaId, ZoneId,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +37,7 @@ pub struct CopperIsland {
     pub layers: BTreeSet<Layer>,
     pub net_ids: BTreeSet<NetId>,
     pub objects: Vec<CopperObjectRef>,
+    pub location: PointNm,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +75,7 @@ pub struct IsolatedCopper {
     pub island_id: usize,
     pub net_ids: Vec<NetId>,
     pub layers: Vec<Layer>,
+    pub location: PointNm,
     pub objects: Vec<CopperObjectRef>,
 }
 
@@ -92,10 +97,10 @@ struct CopperNode<'a> {
 }
 
 enum CopperNodeKind<'a> {
-    Pad(&'a eda_model::FootprintInstance, &'a eda_model::PadDef),
-    Track(&'a eda_model::TrackSegment),
-    Via(&'a eda_model::ViaDef),
-    Zone(&'a eda_model::CopperZone),
+    Pad(&'a FootprintInstance, &'a PadDef),
+    Track(&'a TrackSegment),
+    Via(&'a ViaDef),
+    Zone(&'a [PointNm]),
 }
 
 struct UnionFind {
@@ -108,7 +113,6 @@ impl UnionFind {
             parent: (0..n).collect(),
         }
     }
-
     fn find(&mut self, mut x: usize) -> usize {
         while self.parent[x] != x {
             self.parent[x] = self.parent[self.parent[x]];
@@ -116,7 +120,6 @@ impl UnionFind {
         }
         x
     }
-
     fn union(&mut self, a: usize, b: usize) {
         let ra = self.find(a);
         let rb = self.find(b);
@@ -126,17 +129,40 @@ impl UnionFind {
     }
 }
 
+fn pad_copper_layers(pad: &PadDef, active: &[Layer]) -> BTreeSet<Layer> {
+    match pad.pad_type {
+        PadTypeNm::NpTh { .. } => BTreeSet::new(),
+        PadTypeNm::Smd => {
+            if pad.layer.is_copper() && active.contains(&pad.layer) {
+                [pad.layer].into_iter().collect()
+            } else {
+                BTreeSet::new()
+            }
+        }
+        PadTypeNm::ThroughHole { .. } => active.iter().copied().collect(),
+    }
+}
+
+fn via_copper_layers(via: &ViaDef, active: &[Layer]) -> BTreeSet<Layer> {
+    let (Some(a), Some(b)) = (via.start_layer.copper_rank(), via.end_layer.copper_rank()) else {
+        return BTreeSet::new();
+    };
+    let (lo, hi) = (a.min(b), a.max(b));
+    active
+        .iter()
+        .copied()
+        .filter(|l| l.copper_rank().is_some_and(|r| r >= lo && r <= hi))
+        .collect()
+}
+
 pub fn solve_board_connectivity(doc: &DesignDocument) -> BoardConnectivity {
+    let active_copper = doc.board.stackup.copper_layers();
     let mut nodes: Vec<CopperNode<'_>> = Vec::new();
     let mut pad_node_indices: BTreeMap<(FootprintId, PadId), usize> = BTreeMap::new();
 
     for (&fp_id, fp) in &doc.board.footprints {
         for pad in &fp.pads {
-            let layers: BTreeSet<Layer> = Layer::COPPER_LAYERS
-                .iter()
-                .copied()
-                .filter(|&l| pad_spans_layer(pad, l))
-                .collect();
+            let layers = pad_copper_layers(pad, &active_copper);
             if layers.is_empty() {
                 continue;
             }
@@ -158,11 +184,10 @@ pub fn solve_board_connectivity(doc: &DesignDocument) -> BoardConnectivity {
     }
 
     for (&tid, tr) in &doc.board.tracks {
-        if !tr.layer.is_copper() {
+        if !tr.layer.is_copper() || !active_copper.contains(&tr.layer) {
             continue;
         }
-        let mut layers = BTreeSet::new();
-        layers.insert(tr.layer);
+        let layers = [tr.layer].into_iter().collect();
         nodes.push(CopperNode {
             obj: CopperObjectRef::Track(tid),
             net_id: tr.net_id,
@@ -173,11 +198,7 @@ pub fn solve_board_connectivity(doc: &DesignDocument) -> BoardConnectivity {
     }
 
     for (&vid, via) in &doc.board.vias {
-        let layers: BTreeSet<Layer> = Layer::COPPER_LAYERS
-            .iter()
-            .copied()
-            .filter(|&l| via_spans_layer(via, l))
-            .collect();
+        let layers = via_copper_layers(via, &active_copper);
         if layers.is_empty() {
             continue;
         }
@@ -191,27 +212,26 @@ pub fn solve_board_connectivity(doc: &DesignDocument) -> BoardConnectivity {
     }
 
     for (&zid, zone) in &doc.board.zones {
-        if !zone.layer.is_copper() || zone.filled_polygons.is_empty() {
+        if !zone.layer.is_copper() || !active_copper.contains(&zone.layer) {
             continue;
         }
-        let mut layers = BTreeSet::new();
-        layers.insert(zone.layer);
-        let pos = zone.filled_polygons[0]
-            .first()
-            .copied()
-            .unwrap_or(PointNm::ZERO);
-        nodes.push(CopperNode {
-            obj: CopperObjectRef::Zone(zid),
-            net_id: zone.net_id,
-            layers,
-            pos,
-            kind: CopperNodeKind::Zone(zone),
-        });
+        for poly in &zone.filled_polygons {
+            if poly.len() < 3 {
+                continue;
+            }
+            let layers = [zone.layer].into_iter().collect();
+            nodes.push(CopperNode {
+                obj: CopperObjectRef::Zone(zid),
+                net_id: zone.net_id,
+                layers,
+                pos: poly[0],
+                kind: CopperNodeKind::Zone(poly.as_slice()),
+            });
+        }
     }
 
     let n = nodes.len();
     let mut uf = UnionFind::new(n);
-
     for i in 0..n {
         for j in (i + 1)..n {
             if nodes[i].layers.is_disjoint(&nodes[j].layers) {
@@ -223,20 +243,25 @@ pub fn solve_board_connectivity(doc: &DesignDocument) -> BoardConnectivity {
         }
     }
 
-    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut raw_groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for i in 0..n {
-        groups.entry(uf.find(i)).or_default().push(i);
+        raw_groups.entry(uf.find(i)).or_default().push(i);
     }
+    let mut groups: Vec<Vec<usize>> = raw_groups.into_values().collect();
+    for m in &mut groups {
+        m.sort_unstable();
+    }
+    groups.sort_by_key(|m| m.first().copied().unwrap_or(usize::MAX));
 
     let mut islands = Vec::new();
     let mut shorts = Vec::new();
     let mut isolated_copper = Vec::new();
     let mut island_of_node = vec![0usize; n];
 
-    for (island_id, (_, members)) in groups.into_iter().enumerate() {
+    for (island_id, members) in groups.into_iter().enumerate() {
         let mut layers = BTreeSet::new();
         let mut net_ids = BTreeSet::new();
-        let mut objects = Vec::new();
+        let mut object_set = BTreeSet::new();
         let mut has_pad = false;
 
         for &idx in &members {
@@ -248,22 +273,40 @@ pub fn solve_board_connectivity(doc: &DesignDocument) -> BoardConnectivity {
             if matches!(nodes[idx].kind, CopperNodeKind::Pad(_, _)) {
                 has_pad = true;
             }
-            objects.push(nodes[idx].obj.clone());
+            object_set.insert(nodes[idx].obj.clone());
         }
+        let objects: Vec<CopperObjectRef> = object_set.into_iter().collect();
+        let location = nodes[members[0]].pos;
 
         if net_ids.len() >= 2 {
+            let mut short_location = location;
+            'pair: for ai in 0..members.len() {
+                for bi in (ai + 1)..members.len() {
+                    let a = &nodes[members[ai]];
+                    let b = &nodes[members[bi]];
+                    let (Some(na), Some(nb)) = (a.net_id, b.net_id) else {
+                        continue;
+                    };
+                    if na == nb || a.layers.is_disjoint(&b.layers) {
+                        continue;
+                    }
+                    if copper_nodes_touch(a, b) {
+                        short_location = node_contact_point(a, b).unwrap_or(a.pos);
+                        break 'pair;
+                    }
+                }
+            }
             let net_vec: Vec<NetId> = net_ids.iter().copied().collect();
             let net_names: Vec<String> = net_vec
                 .iter()
                 .map(|nid| doc.net_name(Some(*nid)).to_string())
                 .collect();
-            let loc = nodes[members[0]].pos;
             shorts.push(CopperShort {
                 island_id,
                 net_ids: net_vec,
                 net_names,
                 layers: layers.iter().copied().collect(),
-                location: loc,
+                location: short_location,
                 objects: objects.clone(),
             });
         }
@@ -273,6 +316,7 @@ pub fn solve_board_connectivity(doc: &DesignDocument) -> BoardConnectivity {
                 island_id,
                 net_ids: net_ids.iter().copied().collect(),
                 layers: layers.iter().copied().collect(),
+                location,
                 objects: objects.clone(),
             });
         }
@@ -282,20 +326,29 @@ pub fn solve_board_connectivity(doc: &DesignDocument) -> BoardConnectivity {
             layers,
             net_ids,
             objects,
+            location,
         });
     }
 
     // Deterministic Prim's MST opens per net across distinct copper islands.
-    let mut pads_by_net: BTreeMap<NetId, Vec<(FootprintId, PadId, PointNm, usize)>> =
-        BTreeMap::new();
+    #[derive(Clone)]
+    struct PadEntry {
+        fp: FootprintId,
+        pad: PadId,
+        pos: PointNm,
+        island: usize,
+    }
+    type EdgeKey = (i128, u64, u64, u64, u64);
+    type EdgeCandidate = (EdgeKey, usize, PadEntry, PadEntry);
+    let mut pads_by_net: BTreeMap<NetId, Vec<PadEntry>> = BTreeMap::new();
     for (&(fp_id, pad_id), &node_idx) in &pad_node_indices {
         if let Some(nid) = nodes[node_idx].net_id {
-            pads_by_net.entry(nid).or_default().push((
-                fp_id,
-                pad_id,
-                nodes[node_idx].pos,
-                island_of_node[node_idx],
-            ));
+            pads_by_net.entry(nid).or_default().push(PadEntry {
+                fp: fp_id,
+                pad: pad_id,
+                pos: nodes[node_idx].pos,
+                island: island_of_node[node_idx],
+            });
         }
     }
 
@@ -304,42 +357,33 @@ pub fn solve_board_connectivity(doc: &DesignDocument) -> BoardConnectivity {
         if pads.len() < 2 {
             continue;
         }
-        // Group pads by island; if all pads share one island, net is 100% routed.
-        let mut unique_islands: BTreeMap<usize, Vec<(FootprintId, PadId, PointNm)>> =
-            BTreeMap::new();
-        for (fp_id, pad_id, pos, isl) in pads {
-            unique_islands
-                .entry(isl)
-                .or_default()
-                .push((fp_id, pad_id, pos));
+        let mut by_island: BTreeMap<usize, Vec<PadEntry>> = BTreeMap::new();
+        for p in pads {
+            by_island.entry(p.island).or_default().push(p);
         }
-        if unique_islands.len() <= 1 {
+        if by_island.len() <= 1 {
             continue;
         }
-
-        type PadNode = (FootprintId, PadId, PointNm);
-        type MstCandidate = (i128, usize, PadNode, PadNode);
-
-        let island_list: Vec<Vec<PadNode>> = unique_islands.into_values().collect();
+        let island_list: Vec<Vec<PadEntry>> = by_island.into_values().collect();
         let m = island_list.len();
         let mut in_tree = vec![false; m];
         in_tree[0] = true;
-
         for _ in 1..m {
-            let mut best: Option<MstCandidate> = None;
-            for (i, &is_in) in in_tree.iter().enumerate() {
-                if !is_in {
+            let mut best: Option<EdgeCandidate> = None;
+            for i in 0..m {
+                if !in_tree[i] {
                     continue;
                 }
-                for (j, &j_in) in in_tree.iter().enumerate() {
-                    if j_in {
+                for j in 0..m {
+                    if in_tree[j] {
                         continue;
                     }
-                    for &p1 in &island_list[i] {
-                        for &p2 in &island_list[j] {
-                            let d2 = p1.2.distance_sq_i128(p2.2);
-                            if best.as_ref().is_none_or(|b| d2 < b.0) {
-                                best = Some((d2, j, p1, p2));
+                    for p1 in &island_list[i] {
+                        for p2 in &island_list[j] {
+                            let d2 = p1.pos.distance_sq_i128(p2.pos);
+                            let key = (d2, p1.fp.0, p1.pad.0, p2.fp.0, p2.pad.0);
+                            if best.as_ref().is_none_or(|b| key < b.0) {
+                                best = Some((key, j, p1.clone(), p2.clone()));
                             }
                         }
                     }
@@ -350,47 +394,44 @@ pub fn solve_board_connectivity(doc: &DesignDocument) -> BoardConnectivity {
                 opens.push(NetOpen {
                     net_id,
                     net_name: doc.net_name(Some(net_id)).to_string(),
-                    from_footprint: p1.0,
-                    from_pad: p1.1,
-                    from_pos: p1.2,
-                    to_footprint: p2.0,
-                    to_pad: p2.1,
-                    to_pos: p2.2,
+                    from_footprint: p1.fp,
+                    from_pad: p1.pad,
+                    from_pos: p1.pos,
+                    to_footprint: p2.fp,
+                    to_pad: p2.pad,
+                    to_pos: p2.pos,
                 });
             }
         }
     }
+    opens.sort_by_key(|o| {
+        (
+            o.net_id,
+            o.from_footprint,
+            o.from_pad,
+            o.to_footprint,
+            o.to_pad,
+        )
+    });
 
-    // Dangling track endpoints: an endpoint that touches no other track, pad, via, or filled zone.
+    // Dangling track endpoints: a track end that touches no other copper on its layer.
     let mut dangling_tracks = Vec::new();
     for (idx, node) in nodes.iter().enumerate() {
         let CopperNodeKind::Track(tr) = node.kind else {
             continue;
         };
-        for &endpoint in &[tr.start, tr.end] {
+        let endpoints: Vec<PointNm> = if tr.start == tr.end {
+            vec![tr.start]
+        } else {
+            vec![tr.start, tr.end]
+        };
+        for endpoint in endpoints {
             let mut connected = false;
             for (other_idx, other) in nodes.iter().enumerate() {
                 if other_idx == idx || !other.layers.contains(&tr.layer) {
                     continue;
                 }
-                let touches = match other.kind {
-                    CopperNodeKind::Track(otr) => {
-                        let tol = (tr.width_nm.0.max(otr.width_nm.0) as f64) * 0.5;
-                        point_to_segment_distance_nm(endpoint, otr.start, otr.end) <= tol
-                    }
-                    CopperNodeKind::Pad(fp, pad) => {
-                        segment_touches_pad(endpoint, endpoint, tr.width_nm.0 / 2, fp, pad)
-                    }
-                    CopperNodeKind::Via(via) => {
-                        let tol = (tr.width_nm.0 as f64 + via.diameter_nm.0 as f64) * 0.5;
-                        (endpoint.distance_sq_i128(via.pos) as f64).sqrt() <= tol
-                    }
-                    CopperNodeKind::Zone(zone) => zone
-                        .filled_polygons
-                        .iter()
-                        .any(|poly| point_in_polygon(endpoint, poly)),
-                };
-                if touches {
+                if track_tip_touches(tr, endpoint, other) {
                     connected = true;
                     break;
                 }
@@ -415,55 +456,191 @@ pub fn solve_board_connectivity(doc: &DesignDocument) -> BoardConnectivity {
     }
 }
 
+fn zone_touches_node(poly: &[PointNm], other: &CopperNode<'_>) -> bool {
+    match other.kind {
+        CopperNodeKind::Track(t) => capsule_touches_polygon(t.start, t.end, t.width_nm.0 / 2, poly),
+        CopperNodeKind::Via(v) => capsule_touches_polygon(v.pos, v.pos, v.diameter_nm.0 / 2, poly),
+        CopperNodeKind::Pad(fp, pad) => pad_touches_polygon(fp, pad, poly),
+        CopperNodeKind::Zone(op) => polygons_intersect(poly, op),
+    }
+}
+
 fn copper_nodes_touch(a: &CopperNode<'_>, b: &CopperNode<'_>) -> bool {
     match (&a.kind, &b.kind) {
-        (CopperNodeKind::Track(t1), CopperNodeKind::Track(t2)) => {
-            let dist = segment_to_segment_distance_nm(t1.start, t1.end, t2.start, t2.end);
-            let sum_half = (t1.width_nm.0 as f64 + t2.width_nm.0 as f64) * 0.5;
-            dist <= sum_half
-        }
+        (CopperNodeKind::Track(t1), CopperNodeKind::Track(t2)) => segments_within(
+            t1.start,
+            t1.end,
+            t2.start,
+            t2.end,
+            (t1.width_nm.0 + t2.width_nm.0) / 2,
+        ),
         (CopperNodeKind::Track(t), CopperNodeKind::Pad(fp, pad))
         | (CopperNodeKind::Pad(fp, pad), CopperNodeKind::Track(t)) => {
             segment_touches_pad(t.start, t.end, t.width_nm.0 / 2, fp, pad)
         }
         (CopperNodeKind::Track(t), CopperNodeKind::Via(v))
-        | (CopperNodeKind::Via(v), CopperNodeKind::Track(t)) => {
-            let dist = point_to_segment_distance_nm(v.pos, t.start, t.end);
-            let sum_half = (t.width_nm.0 as f64 + v.diameter_nm.0 as f64) * 0.5;
-            dist <= sum_half
-        }
-        (CopperNodeKind::Via(v1), CopperNodeKind::Via(v2)) => {
-            let d2 = v1.pos.distance_sq_i128(v2.pos) as f64;
-            let sum_r = (v1.diameter_nm.0 as f64 + v2.diameter_nm.0 as f64) * 0.5;
-            d2 <= sum_r * sum_r
-        }
+        | (CopperNodeKind::Via(v), CopperNodeKind::Track(t)) => segments_within(
+            t.start,
+            t.end,
+            v.pos,
+            v.pos,
+            (t.width_nm.0 + v.diameter_nm.0) / 2,
+        ),
+        (CopperNodeKind::Via(v1), CopperNodeKind::Via(v2)) => segments_within(
+            v1.pos,
+            v1.pos,
+            v2.pos,
+            v2.pos,
+            (v1.diameter_nm.0 + v2.diameter_nm.0) / 2,
+        ),
         (CopperNodeKind::Via(v), CopperNodeKind::Pad(fp, pad))
         | (CopperNodeKind::Pad(fp, pad), CopperNodeKind::Via(v)) => {
             circle_touches_pad(v.pos, v.diameter_nm.0 / 2, fp, pad)
         }
         (CopperNodeKind::Pad(fp1, p1), CopperNodeKind::Pad(fp2, p2)) => {
-            let pos1 = pad_world_pos(fp1, p1);
-            circle_touches_pad(pos1, 0, fp2, p2)
+            pads_touch(fp1, p1, fp2, p2)
         }
-        (CopperNodeKind::Zone(z), _) => zone_touches_other(z, b),
-        (_, CopperNodeKind::Zone(z)) => zone_touches_other(z, a),
+        (CopperNodeKind::Zone(poly), _) => zone_touches_node(poly, b),
+        (_, CopperNodeKind::Zone(poly)) => zone_touches_node(poly, a),
     }
 }
 
-fn zone_touches_other(zone: &eda_model::CopperZone, other: &CopperNode<'_>) -> bool {
-    for poly in &zone.filled_polygons {
-        let touches = match other.kind {
-            CopperNodeKind::Track(t) => segment_touches_polygon(t.start, t.end, poly),
-            CopperNodeKind::Pad(fp, pad) => point_in_polygon(pad_world_pos(fp, pad), poly),
-            CopperNodeKind::Via(v) => point_in_polygon(v.pos, poly),
-            CopperNodeKind::Zone(oz) => oz
-                .filled_polygons
-                .iter()
-                .any(|opoly| opoly.iter().any(|&pt| point_in_polygon(pt, poly))),
-        };
-        if touches {
-            return true;
+fn pad_capsule_contact(
+    fp: &FootprintInstance,
+    pad: &PadDef,
+    a: PointNm,
+    b: PointNm,
+    r: i64,
+) -> Option<PointNm> {
+    if let Some((pa, pb, pr)) = pad_capsule_world(fp, pad) {
+        capsule_capsule_contact_point(a, b, r, pa, pb, pr)
+    } else {
+        let poly = pad_world_polygon(fp, pad)?;
+        capsule_polygon_contact_point(a, b, r, &poly)
+    }
+}
+
+fn pad_pad_contact(
+    fp1: &FootprintInstance,
+    p1: &PadDef,
+    fp2: &FootprintInstance,
+    p2: &PadDef,
+) -> Option<PointNm> {
+    let cap1 = pad_capsule_world(fp1, p1);
+    let cap2 = pad_capsule_world(fp2, p2);
+    match (cap1, cap2) {
+        (Some((a1, b1, r1)), Some((a2, b2, r2))) => {
+            capsule_capsule_contact_point(a1, b1, r1, a2, b2, r2)
+        }
+        (Some((a, b, r)), None) => pad_capsule_contact(fp2, p2, a, b, r),
+        (None, Some((a, b, r))) => pad_capsule_contact(fp1, p1, a, b, r),
+        (None, None) => {
+            let poly1 = pad_world_polygon(fp1, p1)?;
+            let poly2 = pad_world_polygon(fp2, p2)?;
+            polygons_contact_point(&poly1, &poly2)
         }
     }
-    false
+}
+
+fn node_contact_point(a: &CopperNode<'_>, b: &CopperNode<'_>) -> Option<PointNm> {
+    match (&a.kind, &b.kind) {
+        (CopperNodeKind::Track(t1), CopperNodeKind::Track(t2)) => capsule_capsule_contact_point(
+            t1.start,
+            t1.end,
+            t1.width_nm.0 / 2,
+            t2.start,
+            t2.end,
+            t2.width_nm.0 / 2,
+        ),
+        (CopperNodeKind::Track(t), CopperNodeKind::Pad(fp, pad))
+        | (CopperNodeKind::Pad(fp, pad), CopperNodeKind::Track(t)) => {
+            pad_capsule_contact(fp, pad, t.start, t.end, t.width_nm.0 / 2)
+        }
+        (CopperNodeKind::Track(t), CopperNodeKind::Via(v))
+        | (CopperNodeKind::Via(v), CopperNodeKind::Track(t)) => capsule_capsule_contact_point(
+            t.start,
+            t.end,
+            t.width_nm.0 / 2,
+            v.pos,
+            v.pos,
+            v.diameter_nm.0 / 2,
+        ),
+        (CopperNodeKind::Via(v1), CopperNodeKind::Via(v2)) => capsule_capsule_contact_point(
+            v1.pos,
+            v1.pos,
+            v1.diameter_nm.0 / 2,
+            v2.pos,
+            v2.pos,
+            v2.diameter_nm.0 / 2,
+        ),
+        (CopperNodeKind::Via(v), CopperNodeKind::Pad(fp, pad))
+        | (CopperNodeKind::Pad(fp, pad), CopperNodeKind::Via(v)) => {
+            pad_capsule_contact(fp, pad, v.pos, v.pos, v.diameter_nm.0 / 2)
+        }
+        (CopperNodeKind::Pad(fp1, p1), CopperNodeKind::Pad(fp2, p2)) => {
+            pad_pad_contact(fp1, p1, fp2, p2)
+        }
+        (CopperNodeKind::Zone(poly), _) => zone_contact_with(poly, b),
+        (_, CopperNodeKind::Zone(poly)) => zone_contact_with(poly, a),
+    }
+}
+
+fn zone_contact_with(poly: &[PointNm], other: &CopperNode<'_>) -> Option<PointNm> {
+    let fallback = poly.first().copied().unwrap_or(PointNm::ZERO);
+    match other.kind {
+        CopperNodeKind::Track(t) => {
+            capsule_polygon_contact_point(t.start, t.end, t.width_nm.0 / 2, poly).or(Some(fallback))
+        }
+        CopperNodeKind::Via(v) => {
+            capsule_polygon_contact_point(v.pos, v.pos, v.diameter_nm.0 / 2, poly)
+                .or(Some(fallback))
+        }
+        CopperNodeKind::Pad(fp, pad) => {
+            if let Some((pa, pb, pr)) = pad_capsule_world(fp, pad) {
+                capsule_polygon_contact_point(pa, pb, pr, poly)
+            } else {
+                pad_world_polygon(fp, pad).and_then(|p| polygons_contact_point(&p, poly))
+            }
+        }
+        CopperNodeKind::Zone(op) => polygons_contact_point(poly, op),
+    }
+}
+
+fn track_tip_touches(tr: &TrackSegment, endpoint: PointNm, other: &CopperNode<'_>) -> bool {
+    match other.kind {
+        CopperNodeKind::Track(otr) => point_segment_within(
+            endpoint,
+            otr.start,
+            otr.end,
+            (tr.width_nm.0 + otr.width_nm.0) / 2,
+        ),
+        CopperNodeKind::Pad(fp, pad) => circle_touches_pad(endpoint, tr.width_nm.0 / 2, fp, pad),
+        CopperNodeKind::Via(v) => point_segment_within(
+            endpoint,
+            v.pos,
+            v.pos,
+            (tr.width_nm.0 + v.diameter_nm.0) / 2,
+        ),
+        CopperNodeKind::Zone(poly) => {
+            capsule_touches_polygon(endpoint, endpoint, tr.width_nm.0 / 2, poly)
+        }
+    }
+}
+
+// Keep these public helpers available for downstream consumers/tests.
+#[allow(dead_code)]
+pub fn point_on_track(p: PointNm, tr: &TrackSegment) -> bool {
+    point_on_segment(p, tr.start, tr.end)
+}
+
+#[allow(dead_code)]
+pub fn zone_outline_contains(zone: &CopperZone, p: PointNm) -> bool {
+    zone.filled_polygons
+        .iter()
+        .any(|poly| crate::geom::point_in_polygon(p, poly))
+}
+
+#[allow(dead_code)]
+pub fn footprint_side_is_back(fp: &FootprintInstance) -> bool {
+    fp.side == BoardSide::Back
 }
