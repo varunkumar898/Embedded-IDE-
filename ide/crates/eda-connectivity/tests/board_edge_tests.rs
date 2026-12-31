@@ -2889,3 +2889,94 @@ fn connected_floating_track_and_via_form_one_isolated_island() {
     assert_eq!(conn.dangling_tracks.len(), 1);
     assert_eq!(conn.dangling_tracks[0].endpoint, p(0, 0));
 }
+
+#[test]
+fn short_between_nets_via_floating_copper_no_net() {
+    let mut doc = DesignDocument::new("ShortViaNoNet");
+    let net_a = doc.ensure_net("A");
+    let net_b = doc.ensure_net("B");
+
+    let _fp_a = smd_pad(
+        &mut doc,
+        "A1",
+        p(0, 0),
+        circle(500),
+        Layer::TopCopper,
+        Some(net_a),
+    );
+    let _fp_b = smd_pad(
+        &mut doc,
+        "B1",
+        p(2000, 0),
+        circle(500),
+        Layer::TopCopper,
+        Some(net_b),
+    );
+
+    // Route a track from pad A to a via with no net_id, then another track to pad B.
+    // The via and intermediate track have no net_id (floating copper).
+    let t1 = add_track(
+        &mut doc,
+        Some(net_a),
+        Layer::TopCopper,
+        p(500, 0),
+        p(1500, 0),
+        200,
+    );
+    let via = add_via(
+        &mut doc,
+        None,
+        p(1500, 0),
+        300,
+        500,
+        Layer::TopCopper,
+        Layer::TopCopper,
+    );
+    let _t2 = add_track(
+        &mut doc,
+        Some(net_b),
+        Layer::TopCopper,
+        p(2000, 0),
+        p(1500, 0),
+        200,
+    );
+
+    let conn = solve_board_connectivity(&doc);
+    // The two nets should be reported as shorted through the floating copper.
+    assert!(
+        !conn.shorts.is_empty(),
+        "expected a short between nets A and B via floating copper, shorts: {:#?}",
+        conn.shorts
+    );
+    let short = &conn.shorts[0];
+    assert_eq!(
+        short.net_ids,
+        vec![net_a, net_b],
+        "short should be between nets A and B"
+    );
+    assert_eq!(
+        short.net_names,
+        vec!["A".to_string(), "B".to_string()],
+        "short net names should be A and B"
+    );
+    // The contact location should be precise (at the via position or tangent point).
+    assert!(
+        short.location.x.0 >= 1400 && short.location.x.0 <= 1600,
+        "short location x should be near the via: {:?}",
+        short.location
+    );
+    assert!(
+        short.location.y.0 >= -100 && short.location.y.0 <= 100,
+        "short location y should be near the via: {:?}",
+        short.location
+    );
+    // The short should reference the touching objects.
+    assert!(
+        short.objects.contains(&CopperObjectRef::Track(t1)),
+        "short should reference track t1"
+    );
+    assert!(
+        short.objects.contains(&CopperObjectRef::Via(via)),
+        "short should reference via"
+    );
+}

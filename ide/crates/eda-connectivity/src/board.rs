@@ -284,10 +284,22 @@ pub fn solve_board_connectivity(doc: &DesignDocument) -> BoardConnectivity {
                 for bi in (ai + 1)..members.len() {
                     let a = &nodes[members[ai]];
                     let b = &nodes[members[bi]];
-                    let (Some(na), Some(nb)) = (a.net_id, b.net_id) else {
-                        continue;
-                    };
+                    // Detect shorts even when touching copper has no net_id,
+                    // as long as the island contains multiple distinct net_ids.
+                    let na = a.net_id;
+                    let nb = b.net_id;
                     if na == nb || a.layers.is_disjoint(&b.layers) {
+                        // If both have no net_id, they don't create a net short,
+                        // but we still need to check for contact location tracking.
+                        if na.is_none() && nb.is_none() {
+                            // Both floating: skip net short but still track contact
+                            // if it might help identify the short later.
+                            if copper_nodes_touch(a, b) {
+                                short_location = node_contact_point(a, b).unwrap_or(a.pos);
+                                break 'pair;
+                            }
+                            continue;
+                        }
                         continue;
                     }
                     if copper_nodes_touch(a, b) {

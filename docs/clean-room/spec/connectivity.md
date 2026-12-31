@@ -6,6 +6,7 @@
 | Date | 2026-12-31 |
 | Scope | Headless schematic and PCB copper connectivity (`eda-connectivity` over `eda-model`) |
 | Related | ADR-0005 (Unified EDA Design Core), schema version 1 |
+| Generated | Derived from code analysis of `eda-connectivity` and `eda-model` crates; implementation-dependent specification matching the `7f90d6b` commit. |
 
 ## 1. Scope and Normative Language
 

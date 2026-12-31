@@ -403,7 +403,7 @@ fn test_repeated_instances_isolate_locals_but_share_globals_and_power() {
     assert!(pwr_net.is_power);
     assert_eq!(pwr_net.pins.len(), 2);
 
-    // Paths are distinct and explicitly rooted at the root instance.
+    // Global and power nets still merge across instances.
     for pref in glb_net.pins.iter() {
         match pref.sheet_instance_id {
             id if id == inst_a => assert_eq!(pref.instance_path, vec![root_inst, inst_a]),
