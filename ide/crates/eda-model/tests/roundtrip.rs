@@ -1,7 +1,8 @@
 use eda_model::{
-    AngleMillideg, BoardSide, CopperZone, DesignDocument, FootprintInstance, LabelScope, Layer, Nm,
-    PadDef, PadShapeNm, PadTypeNm, PinElectricalType, PointNm, SchematicLabel, StorageError,
-    SymbolInstance, SymbolPin, TrackSegment, ViaDef, WireSegment, CURRENT_SCHEMA_VERSION,
+    AngleMillideg, BoardSide, BusEntry, CopperZone, DesignDocument, FootprintInstance, LabelScope,
+    Layer, Nm, PadDef, PadShapeNm, PadTypeNm, PinElectricalType, PointNm, SchematicLabel, Sheet,
+    SheetPin, SheetPinDirection, Stackup, StorageError, SymbolInstance, SymbolPin, TrackSegment,
+    ViaDef, WireSegment, CURRENT_SCHEMA_VERSION,
 };
 use std::collections::BTreeMap;
 
@@ -247,6 +248,144 @@ fn test_unsupported_schema_version_returns_clear_error() {
             max_supported: CURRENT_SCHEMA_VERSION
         }
     ));
+}
+
+#[test]
+fn test_hierarchy_instances_sheet_pins_and_bus_scope_roundtrip() {
+    let mut doc = DesignDocument::new("Hierarchy");
+    let root_inst = doc.instantiate_root_sheet();
+    let child_sheet_id = doc.alloc_sheet_id();
+    doc.schematic
+        .sheets
+        .insert(child_sheet_id, Sheet::new(child_sheet_id, "Child", 1));
+    let child_a = doc.instantiate_child_sheet(
+        root_inst,
+        child_sheet_id,
+        "ChannelA",
+        PointNm::from_mm(50.0, 40.0),
+    );
+    let child_b = doc.instantiate_child_sheet(
+        root_inst,
+        child_sheet_id,
+        "ChannelB",
+        PointNm::from_mm(50.0, 80.0),
+    );
+    let pin_id = doc.alloc_sheet_pin_id();
+    let pin = SheetPin {
+        id: pin_id,
+        name: "IN".into(),
+        direction: SheetPinDirection::Input,
+        pos: PointNm::from_mm(60.0, 40.0),
+        rotation_mdeg: AngleMillideg::from_deg(90.0),
+    };
+    doc.schematic
+        .sheet_instances
+        .get_mut(&child_a)
+        .unwrap()
+        .pins
+        .insert(pin_id, pin);
+
+    let bus_id = doc.alloc_bus_id();
+    let root_sheet = doc.schematic.root_sheet_id;
+    doc.schematic
+        .sheets
+        .get_mut(&root_sheet)
+        .unwrap()
+        .buses
+        .insert(
+            bus_id,
+            BusEntry {
+                id: bus_id,
+                name: "DATA[0..7]".into(),
+                start: PointNm::from_mm(10.0, 10.0),
+                end: PointNm::from_mm(40.0, 10.0),
+                scope: LabelScope::Global,
+            },
+        );
+
+    assert_eq!(doc.schematic.root_instance_id, Some(root_inst));
+    assert_eq!(doc.schematic.sheet_instances.len(), 3);
+    assert_eq!(
+        doc.schematic.sheet_instances[&child_a].parent_instance_id,
+        Some(root_inst)
+    );
+    assert_eq!(
+        doc.schematic.sheet_instances[&child_b].sheet_id,
+        child_sheet_id
+    );
+
+    let json = doc.to_json_pretty().unwrap();
+    let loaded = DesignDocument::from_json_str(&json).unwrap();
+    assert_eq!(loaded, doc);
+    assert_eq!(loaded.to_json_pretty().unwrap(), json);
+    assert_eq!(
+        loaded.schematic.sheet_instances[&child_a].pins[&pin_id].direction,
+        SheetPinDirection::Input
+    );
+    assert_eq!(
+        loaded.schematic.sheets[&root_sheet].buses[&bus_id].scope,
+        LabelScope::Global
+    );
+}
+
+#[test]
+fn test_schema_v1_legacy_json_without_new_fields_loads_with_defaults() {
+    let mut doc = DesignDocument::new("LegacyJson");
+    let root = doc.schematic.root_sheet_id;
+    let bus_id = doc.alloc_bus_id();
+    doc.schematic.sheets.get_mut(&root).unwrap().buses.insert(
+        bus_id,
+        BusEntry {
+            id: bus_id,
+            name: "A[0..1]".into(),
+            start: PointNm::ZERO,
+            end: PointNm::from_mm(5.0, 0.0),
+            scope: LabelScope::Global,
+        },
+    );
+    let json = doc.to_json_pretty().unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let sch = value["schematic"].as_object_mut().unwrap();
+    sch.remove("root_instance_id");
+    sch.remove("sheet_instances");
+    let bus_key = bus_id.0.to_string();
+    let buses = value["schematic"]["sheets"][root.0.to_string()]["buses"]
+        .as_object_mut()
+        .unwrap();
+    buses[&bus_key].as_object_mut().unwrap().remove("scope");
+    let legacy_json = value.to_string();
+
+    let loaded = DesignDocument::from_json_str(&legacy_json).unwrap();
+    assert_eq!(loaded.schema_version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(loaded.schematic.root_instance_id, None);
+    assert!(loaded.schematic.sheet_instances.is_empty());
+    assert_eq!(
+        loaded.schematic.sheets[&root].buses[&bus_id].scope,
+        LabelScope::Local
+    );
+}
+
+#[test]
+fn test_stackup_copper_layers_are_stackup_aware() {
+    assert_eq!(
+        Stackup::default().copper_layers(),
+        vec![Layer::TopCopper, Layer::BottomCopper]
+    );
+    assert_eq!(
+        Stackup::four_layer_fr4().copper_layers(),
+        vec![
+            Layer::TopCopper,
+            Layer::InnerCopper1,
+            Layer::InnerCopper2,
+            Layer::BottomCopper
+        ]
+    );
+    let fallback = Stackup {
+        copper_layer_count: 6,
+        board_thickness_nm: Nm::from_mm(1.6),
+        layers: Vec::new(),
+    };
+    assert_eq!(fallback.copper_layers(), Layer::COPPER_LAYERS.to_vec());
 }
 
 fn tempfile_path(name: &str) -> std::path::PathBuf {

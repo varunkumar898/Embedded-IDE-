@@ -19,6 +19,8 @@ macro_rules! define_id {
 }
 
 define_id!(SheetId);
+define_id!(SheetInstanceId);
+define_id!(SheetPinId);
 define_id!(SymbolId);
 define_id!(PinId);
 define_id!(WireId);

@@ -1,0 +1,11 @@
+[package]
+name = "eda-connectivity"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+eda-model = { path = "../eda-model" }
+serde = { workspace = true }
+thiserror = { workspace = true }
